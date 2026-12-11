@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createServer } from 'node:net'
+import type { MachineId } from '../../shared/types'
+import { buildViceArgs, findViceBinary, probeGtkBackend, VICE_BINARIES } from './discovery'
+import { viceSpawnEnv } from './roms'
+
+export const HEADLESS_UNSUPPORTED_MESSAGE =
+  'VICE could not start headless on this build. VICE >= 3.6 required (3.8 for GTK headless).'
+
+const registeredChildren = new Set<ChildProcess>()
+let quitHookRegistered = false
+
+/** Ask every registered VICE child to terminate. */
+function killRegisteredChildren(): void {
+  for (const child of registeredChildren) {
+    if (child.exitCode !== null || child.signalCode !== null || child.killed) continue
+    child.kill('SIGTERM')
+  }
+}
+
+function hookHostQuit(): void {
+  // The standalone server keeps its own child list; there is no host app to hook.
+}
+
+/**
+ * Track a spawned VICE process so app quit can terminate it. Children remove
+ * themselves when they exit.
+ */
+export function registerChildForCleanup(child: ChildProcess): void {
+  registeredChildren.add(child)
+  child.once('exit', () => {
+    registeredChildren.delete(child)
+  })
+  hookHostQuit()
+}
+
+/** Reserve an ephemeral loopback TCP port and release it for VICE to bind. */
+export function allocateFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.unref()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      if (!address || typeof address === 'string') {
+        server.close(() => reject(new Error('Could not allocate a local port for VICE.')))
+        return
+      }
+      const { port } = address
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function waitForSpawn(child: ChildProcess): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onSpawn = (): void => {
+      child.off('error', onError)
+      resolve()
+    }
+    const onError = (error: Error): void => {
+      child.off('spawn', onSpawn)
+      reject(error)
+    }
+    child.once('spawn', onSpawn)
+    child.once('error', onError)
+  })
+}
+
+function removeRegisteredChild(child: ChildProcess): void {
+  registeredChildren.delete(child)
+}
+
+export interface SpawnViceOptions {
+  machine: MachineId
+  prg?: string
+  headless: boolean
+}
+
+export interface SpawnViceResult {
+  child: ChildProcess
+  port: number
+  env: NodeJS.ProcessEnv
+}
+
+/**
+ * Whether a windowed emulator can be shown at all. On CI, SSH sessions and
+ * agents there is no display, so VICE must fall back to its windowless console
+ * mode — otherwise it exits before the binary monitor answers.
+ */
+export function hasDisplay(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  if (platform === 'linux') return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY)
+  return true
+}
+
+/**
+ * Start VICE with the binary monitor enabled and return as soon as the child is
+ * spawned. Callers retry the monitor connection until the emulator is ready.
+ */
+export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceResult> {
+  const binary = findViceBinary(options.machine)
+  if (!binary) {
+    throw new Error(
+      `VICE (${VICE_BINARIES[options.machine]}) was not found. Install VICE 3.6 or newer, ` +
+        'or set COMMODORE_STUDIO_VICE_PATH to the VICE directory or executable.'
+    )
+  }
+
+  const port = await allocateFreePort()
+  const baseEnv: NodeJS.ProcessEnv = { ...process.env }
+  if (options.headless) {
+    // SDL builds use these; GTK builds ignore them and rely on -gtkbackend.
+    baseEnv.SDL_VIDEODRIVER = 'dummy'
+    baseEnv.SDL_AUDIODRIVER = 'dummy'
+  }
+
+  // Linux: point the child at the bundled VICE libraries. This stays on the
+  // child env only — assigning it to process.env would make desktop itself
+  // load the bundled libX11/libsystemd.
+  const env = viceSpawnEnv(process.platform, binary, baseEnv)
+  // The GTK probe spawns the same binary, so it needs the same child-only env
+  // (notably LD_LIBRARY_PATH) to work on a clean host.
+  const gtkBackend = options.headless ? await probeGtkBackend(binary, env) : false
+
+  const args = buildViceArgs({
+    prg: options.prg,
+    port,
+    headless: options.headless,
+    gtkBackend,
+    console: !hasDisplay()
+  })
+  const child = spawn(binary, args, {
+    shell: false,
+    windowsHide: true,
+    stdio: 'ignore',
+    env
+  })
+  registerChildForCleanup(child)
+
+  const exitInfo = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+    (resolve) => {
+      child.once('exit', (code, signal) => resolve({ code, signal }))
+    }
+  )
+
+  try {
+    await waitForSpawn(child)
+  } catch (error) {
+    removeRegisteredChild(child)
+    child.removeAllListeners()
+    throw new Error(`VICE (${binary}) could not be started: ${(error as Error).message}`, {
+      cause: error
+    })
+  }
+
+  if (options.headless && !gtkBackend) {
+    // Give classic builds a moment to report that headless startup is impossible
+    // without blocking on monitor readiness for builds that do start.
+    const earlyExit = await Promise.race([exitInfo, delay(1000).then(() => null)])
+    if (earlyExit && earlyExit.code !== 0) {
+      throw new Error(HEADLESS_UNSUPPORTED_MESSAGE)
+    }
+  }
+
+  return { child, port, env }
+}
