@@ -6,19 +6,19 @@
  * entry path.
  */
 import { Buffer } from 'node:buffer'
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   accessSync,
+  chmodSync,
   constants,
   mkdirSync,
-  mkdtempSync,
-  rmSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 
 export const TOOLCHAIN_VERSION = '3.9'
 
@@ -224,6 +224,96 @@ export function applyToolchainEnv(
   process.env.COMMODORE_STUDIO_64TASS_PATH = tassPath
 }
 
+interface ArchiveEntry {
+  name: string
+  mode: number
+  type: string
+  data: Buffer
+  link: string
+}
+
+/**
+ * Reads a gzipped ustar archive in-process. The Windows runners ship a
+ * different tar implementation that rejects archives GNU tar accepts, so both
+ * validation and extraction avoid spawning `tar`.
+ */
+function readArchiveEntries(archive: Buffer): ArchiveEntry[] | null {
+  let tar: Buffer
+  try {
+    tar = gunzipSync(archive)
+  } catch {
+    return null
+  }
+  const entries: ArchiveEntry[] = []
+  let offset = 0
+  const field = (start: number, length: number): string => {
+    const slice = tar.subarray(start, start + length)
+    const end = slice.indexOf(0)
+    return slice.subarray(0, end === -1 ? slice.length : end).toString('utf8')
+  }
+  while (offset + 512 <= tar.length) {
+    const header = tar.subarray(offset, offset + 512)
+    if (header.every((byte) => byte === 0)) break
+    const name = field(offset, 100)
+    const prefix = field(offset + 345, 155)
+    const sizeText = field(offset + 124, 12).trim()
+    const size = sizeText.length > 0 ? parseInt(sizeText, 8) : 0
+    if (!Number.isFinite(size) || size < 0) return null
+    const modeText = field(offset + 100, 8).trim()
+    const mode = modeText.length > 0 ? parseInt(modeText, 8) : 0
+    const type = field(offset + 156, 1)
+    const link = field(offset + 157, 100)
+    const bodyStart = offset + 512
+    const bodyEnd = bodyStart + size
+    if (bodyEnd > tar.length) return null
+    if (name.length > 0) {
+      entries.push({
+        name: prefix.length > 0 ? `${prefix}/${name}` : name,
+        mode: Number.isFinite(mode) ? mode : 0,
+        type: type.length > 0 ? type : '0',
+        data: Buffer.from(tar.subarray(bodyStart, bodyEnd)),
+        link
+      })
+    }
+    offset = bodyStart + Math.ceil(size / 512) * 512
+  }
+  return entries
+}
+
+/** Validates every entry path, then writes the archive into `destination`. */
+function extractArchive(archive: Buffer, destination: string): void {
+  const entries = readArchiveEntries(archive)
+  if (entries === null) throw new Error('The toolchain archive could not be read.')
+  if (entries.some((entry) => isUnsafeEntry(entry.name))) throw new Error(UNSAFE_PATH_MESSAGE)
+  // A link target is resolved relative to the entry's directory, so validate it
+  // the same way as a path; the macOS bundle carries a few relative symlinks.
+  if (entries.some((entry) => entry.type === '2' && isUnsafeEntry(entry.link))) {
+    throw new Error(UNSAFE_PATH_MESSAGE)
+  }
+
+  mkdirSync(destination, { recursive: true })
+  const links: Array<{ target: string; link: string }> = []
+  for (const entry of entries) {
+    const target = join(destination, entry.name)
+    if (entry.type === '5') {
+      mkdirSync(target, { recursive: true })
+      continue
+    }
+    if (entry.type === '2') {
+      links.push({ target, link: entry.link })
+      continue
+    }
+    if (entry.type !== '0') continue
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, entry.data)
+    chmodSync(target, entry.mode > 0 ? entry.mode & 0o777 : 0o644)
+  }
+  for (const { target, link } of links) {
+    mkdirSync(dirname(target), { recursive: true })
+    symlinkSync(link, target)
+  }
+}
+
 function isUnsafeEntry(entry: string): boolean {
   const normal = entry.replace(/\\/g, '/')
   if (normal.startsWith('/') || /^[A-Za-z]:\//.test(normal)) return true
@@ -301,33 +391,7 @@ export async function installToolchain(options: {
   const actual = createHash('sha256').update(archive).digest('hex')
   if (!expected || expected !== actual) throw new Error(CHECKSUM_MESSAGE)
 
-  const workDir = mkdtempSync(join(tmpdir(), 'commodore-studio-toolchain-'))
-  const archivePath = join(workDir, archiveName)
-  try {
-    writeFileSync(archivePath, archive)
-
-    const listing = spawnSync('tar', ['-tzf', archivePath], {
-      shell: false,
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024
-    })
-    if (listing.status !== 0) throw new Error('The toolchain archive could not be read.')
-
-    const entries = (listing.stdout ?? '').split('\n').filter((entry) => entry.length > 0)
-    if (entries.some(isUnsafeEntry)) throw new Error(UNSAFE_PATH_MESSAGE)
-
-    mkdirSync(destination, { recursive: true })
-    const extracted = spawnSync('tar', ['-xzf', archivePath, '-C', destination], {
-      shell: false,
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024
-    })
-    if (extracted.status !== 0) {
-      throw new Error('The toolchain archive could not be extracted.')
-    }
-  } finally {
-    rmSync(workDir, { recursive: true, force: true })
-  }
+  extractArchive(archive, destination)
 
   if (!isToolchainRoot(destination, platform)) {
     throw new Error('The downloaded toolchain is missing VICE or 64tass.')

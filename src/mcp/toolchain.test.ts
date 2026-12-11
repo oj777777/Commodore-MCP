@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
@@ -68,6 +77,39 @@ function tarEntry(name: string, content = ''): Buffer {
   const body = Buffer.alloc(Math.ceil(content.length / 512) * 512)
   Buffer.from(content, 'utf8').copy(body, 0)
   return Buffer.concat([header, body])
+}
+
+/** A ustar symlink entry (typeflag 2) whose target is stored at 157..256. */
+function tarSymlink(name: string, target: string): Buffer {
+  const header = Buffer.alloc(512)
+  Buffer.from(name, 'utf8').copy(header, 0, 0, Math.min(Buffer.byteLength(name), 100))
+  Buffer.from('0000755\0', 'ascii').copy(header, 100)
+  Buffer.from('0000000\0', 'ascii').copy(header, 108)
+  Buffer.from('0000000\0', 'ascii').copy(header, 116)
+  Buffer.from('00000000000\0', 'ascii').copy(header, 124)
+  Buffer.from('00000000000\0', 'ascii').copy(header, 136)
+  header.fill(0x20, 148, 156)
+  header.write('2', 156, 'ascii')
+  Buffer.from(target, 'utf8').copy(header, 157, 0, Math.min(Buffer.byteLength(target), 100))
+  Buffer.from('ustar\0', 'ascii').copy(header, 257)
+  Buffer.from('00', 'ascii').copy(header, 263)
+  let sum = 0
+  for (const byte of header) sum += byte
+  Buffer.from(`${sum.toString(8).padStart(6, '0')}\0 `, 'ascii').copy(header, 148)
+  return header
+}
+
+function makeArchiveWithLink(target: string): ArchiveFixture {
+  const bytes = gzipSync(
+    Buffer.concat([
+      tarEntry('vice/bin/x64sc', ''),
+      tarEntry('vice/lib/libmp3lame.0.dylib', 'x'),
+      tarSymlink('vice/lib/libmp3lame.dylib', target),
+      tarEntry('64tass', ''),
+      Buffer.alloc(1024)
+    ])
+  )
+  return { bytes, sha: createHash('sha256').update(bytes).digest('hex') }
 }
 
 /** Hand-built tar.gz so the fixture works with GNU, BSD and Windows tar alike. */
@@ -369,6 +411,64 @@ describe('installToolchain', () => {
         download: downloadFor(fixture)
       })
     ).rejects.toThrow(UNSAFE_MESSAGE)
+  })
+
+  test('extracts without a system tar on the PATH', async () => {
+    const fixture = makeArchive()
+    const destination = join(root, 'install-no-tar')
+    const savedPath = process.env.PATH
+
+    process.env.PATH = ''
+    try {
+      const resolved = await installToolchain({
+        platform: 'linux',
+        cacheDir: destination,
+        download: downloadFor(fixture)
+      })
+
+      expect(resolved.root).toBe(destination)
+      expect(existsSync(join(destination, 'vice', 'bin', 'x64sc'))).toBe(true)
+      expect(existsSync(join(destination, 'vice', 'share', 'vice', '.keep'))).toBe(true)
+      expect(existsSync(join(destination, '64tass'))).toBe(true)
+    } finally {
+      if (savedPath === undefined) delete process.env.PATH
+      else process.env.PATH = savedPath
+    }
+  })
+
+  test('writes nothing when an entry escapes the archive root', async () => {
+    const fixture = makeArchive({ unsafe: true })
+    const destination = join(root, 'unsafe-writes-nothing')
+
+    await expect(
+      installToolchain({ platform: 'linux', cacheDir: destination, download: downloadFor(fixture) })
+    ).rejects.toThrow(UNSAFE_MESSAGE)
+    expect(existsSync(destination)).toBe(false)
+  })
+
+  test('recreates the relative symlinks a macOS bundle contains', async () => {
+    const fixture = makeArchiveWithLink('libmp3lame.0.dylib')
+    const destination = join(root, 'install-with-link')
+
+    await installToolchain({
+      platform: 'linux',
+      cacheDir: destination,
+      download: downloadFor(fixture)
+    })
+
+    const link = join(destination, 'vice', 'lib', 'libmp3lame.dylib')
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(readlinkSync(link)).toBe('libmp3lame.0.dylib')
+  })
+
+  test('writes nothing when a symlink points outside the archive root', async () => {
+    const fixture = makeArchiveWithLink('../../../etc/passwd')
+    const destination = join(root, 'unsafe-link')
+
+    await expect(
+      installToolchain({ platform: 'linux', cacheDir: destination, download: downloadFor(fixture) })
+    ).rejects.toThrow(UNSAFE_MESSAGE)
+    expect(existsSync(destination)).toBe(false)
   })
 
   test('refuses to install on Windows', async () => {
