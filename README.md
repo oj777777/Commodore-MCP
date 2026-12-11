@@ -11,6 +11,9 @@ repository; do not edit this package by hand.
 Requires Node.js 22.22.2 or newer. The package is not published to npm; install
 it from a checkout.
 
+For a full walkthrough — installation, toolchain setup, client configuration,
+every tool, worked recipes and troubleshooting — read [`MANUAL.md`](MANUAL.md).
+
 ## Install and run
 
 ```bash
