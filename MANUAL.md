@@ -324,6 +324,17 @@ requires `--full`.
   the CPU.
 - `type_text` writes at most 255 PETSCII bytes per keyboard feed and chunks
   longer text automatically. CRLF is normalised to LF.
+- `type_text` types into the KERNAL keyboard buffer, which is what BASIC, the
+  editor and any program using `GETIN`/`CHRIN` read. It does **not** press keys
+  for programs that scan the keyboard matrix (`$dc00`/`$dc01`) or poll the
+  joystick ports — many games do exactly that, so `type_text` cannot press
+  "fire" or move a sprite in them. VICE's binary monitor exposes no
+  matrix-level or joystick input, so that limitation cannot be worked around
+  from the server.
+- `screenshot` captures the emulator's framebuffer at the moment it is called.
+  Right after `run` the machine is still booting or the program is still
+  drawing, so take it after a short wait (typically 1–6 s depending on the
+  program) or poll `screen_text` until the expected text appears.
 - `file_write` refuses paths inside `.git` (including via a symlink) and can
   create parent directories inside the project.
 - File paths are always confined to the project; `../` and absolute paths
@@ -417,6 +428,8 @@ screenshot   {}
 | `The emulator is not stopped.` | `run_until` and `step` need a halted CPU; wait for a breakpoint or call `stop` then `start`. |
 | `VICE could not start headless on this build.` | The build lacks a headless UI. Use `--windowed` on a machine with a display, or install the current toolchain. |
 | Nothing appears on screen / screenshots are black | The program was built but `run` was not called, or the CPU is halted on a breakpoint. |
+| A screenshot shows a half-drawn or garbled frame | It was taken while the machine was still booting or the program was mid-redraw. Wait a moment (or poll `screen_text`) and take it again. |
+| `type_text` has no effect in a game | The game reads the keyboard matrix or joystick directly, not the KERNAL buffer. Matrix/joystick injection is not available over the binary monitor. |
 | A tool call never returns | `run_until` without a reachable address waits 10 s by default; pass `timeoutMs`. The client can send `notifications/cancelled` with the request id. |
 | Client shows no tools | Wrong `command`/`args`, or the server failed to start. Run the same command in a terminal and check stderr. |
 | `Server not initialized.` | The client skipped `initialize`; every client does this automatically. |
@@ -438,3 +451,8 @@ toolchain, the ROM install result and the tool count on stderr.
   a window.
 - `screen_text` decodes text glyphs; graphics characters show as their text
   equivalents.
+- No matrix-level keyboard or joystick input: `type_text` reaches the KERNAL
+  buffer only, so input-driven games cannot be played or driven through the
+  server.
+- Screenshots are instantaneous, not synchronized with drawing: give the
+  program time to finish its frame before capturing.
