@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-# commodore-studio-mcp
+# commodore-mcp
 
-A headless [Model Context Protocol](https://modelcontextprotocol.io) server for
-Commodore Studio. Version 2.0 exposes 45 tools that let an MCP client write 6502
+A headless [Model Context Protocol](https://modelcontextprotocol.io) server for Commodore. Version 2.0 exposes 45 tools that let an MCP client write 6502
 or BASIC, build a project, run it in VICE, and debug or test it deterministically
 — without opening the desktop application. It speaks newline-delimited JSON-RPC
 over stdio and is generated from the Commodore Studio repository; do not edit
