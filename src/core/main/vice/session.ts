@@ -354,21 +354,20 @@ export class ViceSession extends EventEmitter {
     let textPort: number | undefined
 
     /*
-     * A PRG with an entry breakpoint must not be autostarted by VICE.
-     * Autostart runs the program as soon as the emulator boots, and on a slow
-     * host the program can reach its entry (or even finish) before the first
-     * monitor command arms the checkpoint; a one-shot entry breakpoint armed
-     * after that never fires, and a debug start would report "stopped at the
-     * entry" only after the entry side effects already ran. On the C64 only,
-     * boot to BASIC instead, then load the PRG through the monitor and arm the
-     * checkpoint. The READY screen scan and $2d/$2e VARTAB write are C64
-     * specific; every other machine keeps the previous autostart behaviour
-     * because per-machine screen/VARTAB handling is future work.
+     * A C64 PRG that must stop at an entry breakpoint or be entered through
+     * BASIC SYS must not be autostarted by VICE. Autostart runs the program as
+     * soon as the emulator boots: on a slow host it can reach (or finish) its
+     * entry before the first monitor command arms the checkpoint, and it races
+     * the READY/SYS handshake when readyAndSys runs concurrently. Boot to BASIC
+     * instead, load the PRG through the monitor, then arm the checkpoint or
+     * type SYS. The READY screen scan and $2d/$2e VARTAB write are C64 specific;
+     * every other machine keeps the previous autostart behaviour because
+     * per-machine screen/VARTAB handling is future work.
      */
     const useMonitorLoad =
       options.machine === 'c64' &&
-      options.breakpointAddr !== undefined &&
-      options.prgPath !== undefined
+      options.prgPath !== undefined &&
+      (options.breakpointAddr !== undefined || options.runAddress !== undefined)
     const prgPath = options.prgPath
 
     try {

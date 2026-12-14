@@ -228,7 +228,9 @@ export class McpSession {
       this.videoStandardValue = videoStandard === 'ntsc' ? 'NTSC' : 'PAL'
       this.control.reconfigure(options.machine, this.videoStandardValue)
       try {
-        await this.control.resetEpoch()
+        // Remote-monitor commands halt the CPU; resume a machine that start()
+        // left running (the run path) once the stopwatch epoch is reset.
+        await this.withResume(() => this.control.resetEpoch())
       } catch (error) {
         // The emulator is already running; a missing text monitor only leaves
         // cycles relative to its boot epoch, so start must still succeed.
