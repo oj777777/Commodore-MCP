@@ -49,7 +49,7 @@ export function projectTools(): McpToolDef[] {
   const listTool: McpToolDef<NoArgs> = {
     name: 'project_list',
     description:
-      'List the files in the open project (files only, no directories). Paths are relative to the project root and the walk is bounded to 500 files at four levels deep, skipping dependency and output directories.',
+      'List the files in the open project (no directories). Paths are relative to the root and the walk is bounded to 500 files at four levels deep, skipping dependency and output directories.',
     parameters: {
       type: 'object',
       properties: {},

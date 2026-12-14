@@ -14,7 +14,7 @@ export function docsTools(): McpToolDef[] {
   const searchTool: McpToolDef<SearchArgs> = {
     name: 'search_docs',
     description:
-      'Search the bundled Commodore 64 and assembler reference. Covers the memory map, VIC-II/SID/CIA registers, screen and colour RAM, sprite pointers, KERNAL routines, BASIC entry points and 64tass/KickAss/ACME directives. Returns up to five matching sections.',
+      'Search the bundled C64 and assembler reference for memory map, VIC-II/SID/CIA registers, screen/colour RAM, sprites, KERNAL, BASIC and assembler directives. Returns up to five sections.',
     parameters: {
       type: 'object',
       properties: {

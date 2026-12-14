@@ -8,6 +8,7 @@ export interface CliOptions {
   toolchainDir?: string
   entryFile?: string
   machine?: MachineId
+  artifactDir?: string
   headless: boolean
   verbose: boolean
   permissions: ReadonlySet<ToolPermission>
@@ -44,9 +45,14 @@ Options:
                         the GTK3 build cannot run headless.
   --windowed            Run VICE with a window (the default).
   --verbose             Write diagnostics to stderr.
-  --read-only           Reset permissions to read-only (the default).
-  --project-write       Allow file_write in the project.
-  --emulator-control    Allow starting, stopping and typing into VICE.
+  --read-only           Reset permissions to read only; clears earlier permission flags
+                        (the default).
+  --project-write       Allow file_write and project exports of snapshots and audio.
+  --agent               Enable emulator control and emulator writes (not project writes).
+  --artifact-dir <dir>  Use this directory as the artifact root (default: per-project
+                        cache under ~/.cache/commodore-studio-mcp).
+  --emulator-control    Allow emulator control tools (run, input, capture, snapshots,
+                        cpu_profile and frame control).
   --full                Allow read, write, emulator-control and emulator-write.
   -h, --help            Print this help and exit.
   -v, --version         Print the server version and exit.
@@ -141,6 +147,10 @@ export function parseArgs(
         options.machine = machineFrom(valueAfter(argv, index, '--machine'))
         index += 1
         break
+      case '--artifact-dir':
+        options.artifactDir = valueAfter(argv, index, '--artifact-dir')
+        index += 1
+        break
       case '--headless':
         // The bundled Windows GTK3 build cannot run windowless.
         options.headless = platform !== 'win32'
@@ -156,6 +166,13 @@ export function parseArgs(
         break
       case '--project-write':
         options.permissions = new Set([...options.permissions, 'write'])
+        break
+      case '--agent':
+        options.permissions = new Set([
+          ...options.permissions,
+          'emulator-control',
+          'emulator-write'
+        ])
         break
       case '--emulator-control':
         options.permissions = new Set([...options.permissions, 'emulator-control'])

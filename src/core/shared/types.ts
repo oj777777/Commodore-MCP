@@ -53,6 +53,16 @@ export interface ViceStartOptions {
   breakpointAddr?: number
   /** Entry address to invoke with `SYS` after the BASIC READY prompt appears. */
   runAddress?: number
+  /** VICE video standard; omitted leaves the binary's default. */
+  videoStandard?: 'pal' | 'ntsc'
+  /** Enable VICE's remote text monitor on an independent loopback port. */
+  textMonitor?: boolean
+  /** VICE sound device backend passed as `-sounddev`. */
+  soundDevice?: string
+  /** Backend-specific argument passed as `-soundarg` (for example a WAV path). */
+  soundArg?: string
+  /** Explicit VICE machine model passed as `-model` (for example `c64c`). */
+  model?: string
 }
 
 export type UpdateState =
@@ -73,6 +83,7 @@ export interface UpdateStatus {
 export type ViceSessionState = 'idle' | 'starting' | 'running' | 'stopped' | 'error'
 
 export type ViceWatchpointKind = 'read' | 'write'
+export type ViceWatchpointAction = 'read' | 'write' | 'access'
 
 /** A live execution breakpoint, identified by its VICE checkpoint number. */
 export interface ViceBreakpoint {
@@ -86,6 +97,11 @@ export interface ViceWatchpoint {
   start: number
   end: number
   kind: ViceWatchpointKind
+  /** Groups the checkpoints created by a single `access` watchpoint. */
+  groupId?: string
+  condition?: string
+  temporary?: boolean
+  hits?: number
 }
 
 /** Where a resolved toolchain binary came from. */
@@ -168,7 +184,12 @@ export const viceStartOptionsSchema = z.object({
   prgPath: z.string().optional(),
   headless: z.boolean(),
   breakpointAddr: z.number().int().min(0).max(0xffff).optional(),
-  runAddress: z.number().int().min(0).max(0xffff).optional()
+  runAddress: z.number().int().min(0).max(0xffff).optional(),
+  videoStandard: z.enum(['pal', 'ntsc']).optional(),
+  textMonitor: z.boolean().optional(),
+  soundDevice: z.string().optional(),
+  soundArg: z.string().optional(),
+  model: z.string().optional()
 })
 
 export const viceBreakpointSchema = z.number().int().min(0).max(0xffff)

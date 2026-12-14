@@ -29,7 +29,8 @@ export const CMD = {
   VICE_INFO: 0x85,
   CPU_HISTORY: 0x86,
   PALETTE_GET: 0x91,
-  EXIT: 0xaa
+  EXIT: 0xaa,
+  QUIT: 0xbb
 } as const
 
 /** Asynchronous event types; their frames carry requestId 0xffffffff. */

@@ -74,6 +74,44 @@ describe('parseArgs', () => {
     expect(HELP_TEXT).toMatch(/Windows runs windowed/)
   })
 
+  test('--agent grants emulator control and emulator write but never project write', () => {
+    const options = parseArgs(['--project', PROJECT, '--agent'])
+
+    expect(permissions(...options.permissions)).toEqual([
+      'emulator-control',
+      'emulator-write',
+      'read'
+    ])
+    expect(options.permissions.has('write')).toBe(false)
+  })
+
+  test('--agent combines with --project-write but not implicitly', () => {
+    expect(
+      permissions(...parseArgs(['--project', PROJECT, '--agent', '--project-write']).permissions)
+    ).toEqual(['emulator-control', 'emulator-write', 'read', 'write'])
+    expect(
+      permissions(...parseArgs(['--project', PROJECT, '--project-write', '--agent']).permissions)
+    ).toEqual(['emulator-control', 'emulator-write', 'read', 'write'])
+  })
+
+  test('--read-only after --agent resets to read only and a later --agent re-adds the emulator permissions', () => {
+    expect(
+      permissions(...parseArgs(['--project', PROJECT, '--agent', '--read-only']).permissions)
+    ).toEqual(['read'])
+    expect(
+      permissions(
+        ...parseArgs(['--project', PROJECT, '--agent', '--read-only', '--agent']).permissions
+      )
+    ).toEqual(['emulator-control', 'emulator-write', 'read'])
+  })
+
+  test('--artifact-dir parses and requires a value', () => {
+    expect(parseArgs(['--project', PROJECT, '--artifact-dir', '/tmp/x']).artifactDir).toBe('/tmp/x')
+    expect(() => parseArgs(['--project', PROJECT, '--artifact-dir'])).toThrow(
+      /--artifact-dir needs a value/
+    )
+  })
+
   test('grants permissions incrementally and resets with --read-only', () => {
     expect(
       permissions(...parseArgs(['--project', PROJECT, '--project-write']).permissions)
@@ -112,11 +150,23 @@ describe('parseArgs', () => {
     expect(parseArgs(['--project', PROJECT, '--help']).command).toBe('help')
   })
 
-  test('HELP_TEXT documents the public flags', () => {
+  test('HELP_TEXT documents the public flags, agent scope and permission reset semantics', () => {
     expect(HELP_TEXT).toContain('--project')
     expect(HELP_TEXT).toContain('--read-only')
     expect(HELP_TEXT).toContain('--full')
+    expect(HELP_TEXT).toContain('--agent')
+    expect(HELP_TEXT).toContain('--artifact-dir')
     expect(HELP_TEXT).toContain('toolchain install')
+    expect(HELP_TEXT).toMatch(
+      /--agent\s+Enable emulator control and emulator writes \(not project writes\)/i
+    )
+    expect(HELP_TEXT).toMatch(/--artifact-dir <dir>\s+Use this directory as the artifact root/)
+    expect(HELP_TEXT).toMatch(/--read-only\s+Reset permissions to read only/i)
+    expect(HELP_TEXT).toMatch(/clears earlier permission flags/i)
+    expect(HELP_TEXT).toMatch(
+      /--project-write\s+Allow file_write and project exports of snapshots and audio/i
+    )
+    expect(HELP_TEXT).toMatch(/--emulator-control\s+Allow emulator control tools[\s\S]*cpu_profile/)
   })
 
   test('requires --project for serve', () => {
@@ -130,6 +180,9 @@ describe('parseArgs', () => {
 
   test('rejects unknown flags, missing values and unknown machines', () => {
     expect(() => parseArgs(['--project', PROJECT, '--bogus'])).toThrow(/Unknown option/)
+    expect(() => parseArgs(['--project', PROJECT, '--emulator-write'])).toThrow(
+      /Unknown option "--emulator-write"/
+    )
     expect(() => parseArgs(['--project'])).toThrow(/--project needs a value/)
     expect(() => parseArgs(['--project', PROJECT, '--machine'])).toThrow(/--machine needs a value/)
     expect(() => parseArgs(['--project', PROJECT, '--machine', 'amiga'])).toThrow(/Unknown machine/)

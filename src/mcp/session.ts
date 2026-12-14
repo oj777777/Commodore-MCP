@@ -2,7 +2,7 @@
 import { stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, resolve } from 'node:path'
 import type { ToolPermission } from '../core/shared/ai'
-import type { MachineId, ProjectConfig, ToolchainId } from '../core/shared/types'
+import type { BuildResult, MachineId, ProjectConfig, ToolchainId } from '../core/shared/types'
 import type { ToolContext } from '../core/main/ai/tools/registry'
 import { tass64Adapter } from '../core/main/build/adapters/64tass'
 import { PetcatAdapter } from '../core/main/build/adapters/petcat'
@@ -11,7 +11,10 @@ import type { ToolchainAdapter } from '../core/main/build/toolchain'
 import { resolveInsideProject } from '../core/main/fs'
 import { collectProjectFiles } from '../core/main/project/files'
 import { loadConfig, setActiveProjectDir } from '../core/main/project/manager'
+import { ArtifactStore } from '../core/main/vice/artifacts'
+import { ViceControl } from '../core/main/vice/control'
 import { ViceSession } from '../core/main/vice/session'
+import { SymbolIndex } from '../core/main/vice/symbols'
 
 export const NO_PROJECT_MESSAGE = 'No project is open. Call project_open first.'
 export const NO_SOURCE_MESSAGE = 'No source file to build. Pass --entry or create main.asm.'
@@ -22,6 +25,9 @@ export interface McpSessionOptions {
   permissions: ReadonlySet<ToolPermission>
   entryFile?: string
   machine?: MachineId
+  artifactDir?: string
+  /** VICE video standard; defaults to PAL when the session does not name one. */
+  videoStandard?: 'pal' | 'ntsc'
   /** Test seam: production owns one real ViceSession. */
   vice?: ViceSession
 }
@@ -33,12 +39,20 @@ export interface McpSessionOptions {
  */
 export class McpSession {
   readonly vice: ViceSession
+  /** Rebuilt by openProject so it never serves the previous project's files. */
+  artifacts: ArtifactStore
+  /** Timing, frame and execution facade shared by the v2 control tools. */
+  readonly control: ViceControl
   private readonly headlessFlag: boolean
   private readonly permissionSet: ReadonlySet<ToolPermission>
   private readonly entryFile?: string
   private readonly machine?: MachineId
+  private readonly artifactDir?: string
+  private videoStandardValue: 'PAL' | 'NTSC'
   private projectDirValue: string | null = null
   private configValue: ProjectConfig | null = null
+  private lastBuildValue: BuildResult | undefined
+  private symbolIndex: SymbolIndex | undefined
 
   constructor(options: McpSessionOptions) {
     this.vice = options.vice ?? new ViceSession()
@@ -46,12 +60,24 @@ export class McpSession {
     this.permissionSet = options.permissions
     this.entryFile = options.entryFile
     this.machine = options.machine
+    this.artifactDir = options.artifactDir ? resolve(options.artifactDir) : undefined
+    this.videoStandardValue = options.videoStandard === 'ntsc' ? 'NTSC' : 'PAL'
+    this.artifacts = this.createArtifactStore(
+      options.projectDir ? resolve(options.projectDir) : process.cwd()
+    )
 
     if (options.projectDir) {
       const dir = resolve(options.projectDir)
       this.activate(dir)
       setActiveProjectDir(dir)
     }
+
+    this.control = new ViceControl({
+      session: this.vice,
+      artifacts: this.artifacts,
+      machine: options.machine ?? this.configValue?.machine ?? 'c64',
+      videoStandard: this.videoStandardValue
+    })
   }
 
   get projectDir(): string | null {
@@ -66,12 +92,40 @@ export class McpSession {
     return this.headlessFlag
   }
 
+  /** The video standard in use by the session and its control facade. */
+  get videoStandard(): 'PAL' | 'NTSC' {
+    return this.videoStandardValue
+  }
+
   get permissions(): ReadonlySet<ToolPermission> {
     return this.permissionSet
   }
 
   allows(permission: ToolPermission): boolean {
     return this.permissionSet.has(permission)
+  }
+
+  /** The last successful build; failed builds never replace it. */
+  get lastBuild(): BuildResult | undefined {
+    return this.lastBuildValue
+  }
+
+  /** Labels from the last successful build that supplied them. */
+  get symbols(): SymbolIndex | undefined {
+    return this.symbolIndex
+  }
+
+  /**
+   * Record a completed build. Failures change nothing; a successful build
+   * without labels keeps the previous symbol index so lookup still works.
+   */
+  recordBuild(result: BuildResult): void {
+    if (!result.ok) return
+
+    this.lastBuildValue = result
+    this.control.setBuild(result)
+    const labels = result.artifacts.labels
+    if (labels) this.symbolIndex = new SymbolIndex(labels)
   }
 
   /**
@@ -83,6 +137,15 @@ export class McpSession {
     if (this.vice.state !== 'idle') await this.vice.stop()
     const config = this.activate(dir)
     setActiveProjectDir(dir)
+    // Artifacts, the last build and its symbols belong to the project that
+    // produced them; keep an explicit --artifact-dir override, but never let
+    // the previous project's root or build state leak into the new one.
+    this.artifacts = this.createArtifactStore(dir)
+    this.control.setArtifacts(this.artifacts)
+    this.control.reconfigure(config.machine, this.videoStandardValue)
+    this.control.setBuild(undefined)
+    this.lastBuildValue = undefined
+    this.symbolIndex = undefined
     return config
   }
 
@@ -145,12 +208,32 @@ export class McpSession {
 
   buildDeps(): BuildAndRunDeps {
     const startVice = async (options: BuildAndRunStartOptions): Promise<void> => {
+      // start() is a no-op while a session is live (running or stopped with a
+      // client). Only a fresh spawn may replace geometry or clear the epoch.
+      const restarted = this.vice.state !== 'starting' && !this.vice.live
+      const videoStandard =
+        options.videoStandard ?? (this.videoStandardValue === 'NTSC' ? 'ntsc' : 'pal')
       await this.vice.start({
         machine: options.machine,
         prgPath: options.prgPath,
         headless: this.headlessFlag,
-        runAddress: options.runAddress
+        runAddress: options.runAddress,
+        textMonitor: true,
+        videoStandard,
+        ...(options.soundDevice !== undefined ? { soundDevice: options.soundDevice } : {}),
+        ...(options.soundArg !== undefined ? { soundArg: options.soundArg } : {}),
+        ...(options.model !== undefined ? { model: options.model } : {})
       })
+      if (!restarted) return
+      this.videoStandardValue = videoStandard === 'ntsc' ? 'NTSC' : 'PAL'
+      this.control.reconfigure(options.machine, this.videoStandardValue)
+      try {
+        await this.control.resetEpoch()
+      } catch (error) {
+        // The emulator is already running; a missing text monitor only leaves
+        // cycles relative to its boot epoch, so start must still succeed.
+        console.warn('Could not reset the VICE stopwatch epoch:', error)
+      }
     }
 
     return {
@@ -172,6 +255,14 @@ export class McpSession {
     this.projectDirValue = dir
     this.configValue = config
     return config
+  }
+
+  private createArtifactStore(projectDir: string): ArtifactStore {
+    return new ArtifactStore({
+      projectDir,
+      root: this.artifactDir,
+      projectWrite: this.permissionSet.has('write')
+    })
   }
 
   private requireProjectDir(): string {

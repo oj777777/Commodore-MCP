@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
@@ -12,6 +12,7 @@ import { SERVER_NAME, McpServer } from './server'
 import { docsTools } from './tools/docs'
 import { MAX_FILE_BYTES, fileTools } from './tools/file'
 import { projectTools } from './tools/project'
+import { buildToolRegistry } from './tools/registry'
 import type { McpToolContext, McpToolDef } from './tools/types'
 
 const SERVER_VERSION = '9.9.9'
@@ -23,7 +24,7 @@ const ALL_PERMISSIONS: ReadonlySet<ToolPermission> = new Set([
   'emulator-write'
 ])
 const PINNED_WRITE_MESSAGE =
-  'Tool "file_write" needs the write permission. Start the server with --project-write.'
+  'Tool "file_write" needs the write permission; start the server with --project-write.'
 
 interface RpcError {
   code: number
@@ -130,6 +131,7 @@ function makeServer(options: MakeServerOptions = {}): {
     projectDir: options.projectDir,
     headless: true,
     permissions: options.permissions ?? READ_ONLY,
+    artifactDir: join(root, 'artifacts'),
     vice: fake.vice
   })
   const tools = options.tools ?? [...projectTools(), ...fileTools(), ...docsTools()]
@@ -199,7 +201,9 @@ describe('initialize lifecycle', () => {
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION }
     })
     const result = response.result as { instructions?: unknown }
-    expect(typeof result.instructions).toBe('string')
+    expect(result.instructions).toBe(
+      'Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore Studio.'
+    )
     expect(server.initialized).toBe(true)
   })
 
@@ -391,6 +395,118 @@ describe('tools/list', () => {
   })
 })
 
+describe('tool registry wiring', () => {
+  async function listedNames(permissions: ReadonlySet<ToolPermission>): Promise<string[]> {
+    const { server } = makeServer({ permissions, tools: buildToolRegistry() })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/list')
+    const tools = (response.result as { tools: { name: string }[] }).tools
+    return tools.map((tool) => tool.name)
+  }
+
+  test('lists all 45 registry tools when every permission is granted', async () => {
+    const registryNames = buildToolRegistry().map((tool) => tool.name)
+    const names = await listedNames(ALL_PERMISSIONS)
+
+    expect(names).toHaveLength(45)
+    expect(new Set(names).size).toBe(45)
+    expect(new Set(names)).toEqual(new Set(registryNames))
+  })
+
+  test('filters the registry by each permission set', async () => {
+    const registry = buildToolRegistry()
+    const expectedFor = (permission: ToolPermission): string[] =>
+      registry.filter((tool) => tool.permission === permission).map((tool) => tool.name)
+
+    const cases: ReadonlyArray<readonly [ToolPermission[], ToolPermission[]]> = [
+      [['read'], ['read']],
+      [['emulator-control'], ['emulator-control']],
+      [['emulator-write'], ['emulator-write']],
+      [['write'], ['write']],
+      [
+        ['read', 'emulator-control'],
+        ['read', 'emulator-control']
+      ]
+    ]
+
+    for (const [granted, expectedPermissions] of cases) {
+      const permissions = new Set<ToolPermission>(granted)
+      const names = await listedNames(permissions)
+      const expected = expectedPermissions.flatMap(expectedFor)
+      expect(new Set(names), granted.join('+')).toEqual(new Set(expected))
+      expect(names).toHaveLength(expected.length)
+    }
+
+    const readOnly = await listedNames(new Set<ToolPermission>(['read']))
+    expect(readOnly).toContain('memory_read')
+    expect(readOnly).not.toContain('file_write')
+    expect(readOnly).not.toContain('run')
+    expect(readOnly).not.toContain('memory_write')
+  })
+
+  test('batch_execute denied steps name the step, tool and enabling flags', async () => {
+    const { server } = makeServer({
+      permissions: new Set<ToolPermission>(['read']),
+      tools: buildToolRegistry()
+    })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'batch_execute',
+      arguments: {
+        steps: [{ tool: 'frame_advance' }, { tool: 'memory_write' }],
+        continueOnError: true
+      }
+    })
+    const result = callResult(response)
+
+    expect(result.isError).toBeUndefined()
+    const payload = JSON.parse(firstText(response)) as {
+      steps: Array<{ tool: string; ok: boolean; error?: string }>
+      summary: { ok: number; failed: number }
+    }
+    expect(payload.summary).toEqual({ ok: 0, failed: 2 })
+    expect(payload.steps[0]).toMatchObject({ tool: 'frame_advance', ok: false })
+    expect(payload.steps[0].error).toContain('Step 1 (frame_advance)')
+    expect(payload.steps[0].error).toContain('--emulator-control or --agent')
+    expect(payload.steps[1]).toMatchObject({ tool: 'memory_write', ok: false })
+    expect(payload.steps[1].error).toContain('Step 2 (memory_write)')
+    expect(payload.steps[1].error).toContain('--full or --agent')
+  })
+
+  test('batch_execute receives the full registry map, including non-allowlisted tools', async () => {
+    const tools = buildToolRegistry()
+    const registryNames = tools.map((tool) => tool.name)
+    const projectAnalyzeIndex = tools.findIndex((tool) => tool.name === 'project_analyze')
+    if (projectAnalyzeIndex === -1) throw new Error('Expected project_analyze in the registry.')
+    const projectAnalyze = tools[projectAnalyzeIndex]
+    let seen: ReadonlyMap<string, McpToolDef> | undefined
+    tools[projectAnalyzeIndex] = {
+      ...projectAnalyze,
+      execute: async (args, ctx) => {
+        seen = ctx.tools
+        return projectAnalyze.execute(args, ctx)
+      }
+    }
+
+    const { server } = makeServer({ permissions: ALL_PERMISSIONS, projectDir, tools })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'batch_execute',
+      arguments: { steps: [{ tool: 'project_analyze', arguments: {} }] }
+    })
+    const result = callResult(response)
+    const payload = JSON.parse(firstText(response)) as { summary: { ok: number; failed: number } }
+
+    expect(result.isError).toBeUndefined()
+    expect(payload.summary).toEqual({ ok: 1, failed: 0 })
+    expect(seen).toBeDefined()
+    expect([...(seen?.keys() ?? [])].sort()).toEqual([...registryNames].sort())
+    expect(seen?.has('build')).toBe(true)
+    expect(seen?.has('file_read')).toBe(true)
+    expect(seen?.has('memory_read')).toBe(true)
+  })
+})
+
 interface InputSchema {
   properties: Record<string, { description: string }>
 }
@@ -433,10 +549,11 @@ describe('tools/call', () => {
     expect(existsSync(join(projectDir, 'blocked.asm'))).toBe(false)
   })
 
-  test('maps each permission to its CLI flag', async () => {
+  test('maps each permission to its exact enabling flags', async () => {
     const tools = [
       fakeTool({ name: 'control', permission: 'emulator-control' }),
-      fakeTool({ name: 'memwrite', permission: 'emulator-write' })
+      fakeTool({ name: 'memwrite', permission: 'emulator-write' }),
+      fakeTool({ name: 'project', permission: 'write' })
     ]
     const { server } = makeServer({ tools })
     await initialize(server)
@@ -446,7 +563,7 @@ describe('tools/call', () => {
       arguments: {}
     })
     expect(firstText(control)).toBe(
-      'Tool "control" needs the emulator-control permission. Start the server with --emulator-control.'
+      'Tool "control" needs the emulator-control permission; start the server with --emulator-control or --agent.'
     )
 
     const memory = await request(server, 2, 'tools/call', {
@@ -454,7 +571,15 @@ describe('tools/call', () => {
       arguments: {}
     })
     expect(firstText(memory)).toBe(
-      'Tool "memwrite" needs the emulator-write permission. Start the server with --full.'
+      'Tool "memwrite" needs the emulator-write permission; start the server with --full or --agent.'
+    )
+
+    const project = await request(server, 3, 'tools/call', {
+      name: 'project',
+      arguments: {}
+    })
+    expect(firstText(project)).toBe(
+      'Tool "project" needs the write permission; start the server with --project-write.'
     )
   })
 
@@ -545,6 +670,312 @@ describe('tools/call', () => {
       throw new Error('Expected a text block after the image.')
     }
     expect(JSON.parse(textBlock.text)).toEqual({ width: 320, height: 200 })
+  })
+
+  test('emits one image block per __mcpImages entry and the remaining fields as text', async () => {
+    const tools = [
+      fakeTool({
+        name: 'capture',
+        execute: async () => ({
+          __mcpImages: [
+            { data: 'RlJBTUUw', mimeType: 'image/png' },
+            { data: 'RlJBTUUx', mimeType: 'image/png' }
+          ],
+          width: 1
+        })
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'capture',
+      arguments: {}
+    })
+    const result = callResult(response)
+
+    expect(result.content).toHaveLength(3)
+    expect(result.content[0]).toEqual({
+      type: 'image',
+      data: 'RlJBTUUw',
+      mimeType: 'image/png'
+    })
+    expect(result.content[1]).toEqual({
+      type: 'image',
+      data: 'RlJBTUUx',
+      mimeType: 'image/png'
+    })
+    const textBlock = result.content[2]
+    if (!textBlock || typeof textBlock.text !== 'string') {
+      throw new Error('Expected a text block after the images.')
+    }
+    expect(JSON.parse(textBlock.text)).toEqual({ width: 1 })
+  })
+
+  test('treats an empty __mcpImages array as absent and falls back to __mcpImage', async () => {
+    const tools = [
+      fakeTool({
+        name: 'capture',
+        execute: async () => ({
+          __mcpImage: { data: 'RkFMTEJBQ0s=', mimeType: 'image/png' },
+          __mcpImages: [],
+          width: 320
+        })
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'capture',
+      arguments: {}
+    })
+    const result = callResult(response)
+
+    expect(result.isError).toBeUndefined()
+    expect(result.content).toHaveLength(2)
+    expect(result.content[0]).toEqual({
+      type: 'image',
+      data: 'RkFMTEJBQ0s=',
+      mimeType: 'image/png'
+    })
+    const textBlock = result.content[1]
+    if (!textBlock || typeof textBlock.text !== 'string') {
+      throw new Error('Expected a text block after the image.')
+    }
+    expect(JSON.parse(textBlock.text)).toEqual({ width: 320 })
+  })
+
+  test('rejects a result that uses both image seams', async () => {
+    const tools = [
+      fakeTool({
+        name: 'capture',
+        execute: async () => ({
+          __mcpImage: { data: 'T05F', mimeType: 'image/png' },
+          __mcpImages: [{ data: 'VFdP', mimeType: 'image/png' }]
+        })
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'capture',
+      arguments: {}
+    })
+    const result = callResult(response)
+
+    expect(result.isError).toBe(true)
+    expect(result.content).toEqual([
+      {
+        type: 'text',
+        text: 'A tool must return __mcpImage or __mcpImages, not both.'
+      }
+    ])
+  })
+
+  test('rejects a non-array __mcpImages value', async () => {
+    const tools = [
+      fakeTool({
+        name: 'capture',
+        execute: async () => ({
+          __mcpImages: { data: 'Tk9U', mimeType: 'image/png' }
+        })
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'capture',
+      arguments: {}
+    })
+
+    expect(callResult(response).isError).toBe(true)
+    expect(firstText(response)).toBe('A tool must return __mcpImages as an array.')
+  })
+
+  test('rejects a malformed __mcpImages entry instead of dropping it', async () => {
+    const tools = [
+      fakeTool({
+        name: 'capture',
+        execute: async () => ({
+          __mcpImages: [
+            { data: 'R09PRA==', mimeType: 'image/png' },
+            { data: 42, mimeType: 'image/png' }
+          ],
+          width: 1
+        })
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'capture',
+      arguments: {}
+    })
+
+    expect(callResult(response).isError).toBe(true)
+    expect(firstText(response)).toBe(
+      'A tool returned an invalid __mcpImages entry: expected { data: string, mimeType: string }.'
+    )
+  })
+
+  test('validates every entry before enforcing the eight-image cap', async () => {
+    const images = Array.from({ length: 8 }, (_value, index) => ({
+      data: `SU1BR0U${index}`,
+      mimeType: 'image/png'
+    }))
+    const tools = [
+      fakeTool({
+        name: 'capture',
+        execute: async () => ({
+          __mcpImages: [...images, { data: 'QkFE' }]
+        })
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'capture',
+      arguments: {}
+    })
+
+    expect(callResult(response).isError).toBe(true)
+    expect(firstText(response)).toBe(
+      'A tool returned an invalid __mcpImages entry: expected { data: string, mimeType: string }.'
+    )
+    expect(firstText(response)).not.toBe('A tool can return at most 8 inline images.')
+  })
+
+  test('preserves Date and Buffer values while stripping image seams', async () => {
+    const tools = [
+      fakeTool({
+        name: 'inspect',
+        execute: async () => ({
+          __mcpImage: { data: 'SU1H', mimeType: 'image/png' },
+          at: new Date('2026-12-13T10:20:30.000Z'),
+          bytes: Buffer.from([1, 2, 3])
+        })
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'inspect',
+      arguments: {}
+    })
+    const result = callResult(response)
+
+    expect(result.content).toHaveLength(2)
+    expect(result.content[0]).toEqual({ type: 'image', data: 'SU1H', mimeType: 'image/png' })
+    const textBlock = result.content[1]
+    if (!textBlock || typeof textBlock.text !== 'string') {
+      throw new Error('Expected a text block after the image.')
+    }
+    expect(JSON.parse(textBlock.text)).toEqual({
+      at: '2026-12-13T10:20:30.000Z',
+      bytes: { type: 'Buffer', data: [1, 2, 3] }
+    })
+  })
+
+  test('strips nested image seams before serialising the text block', async () => {
+    const nestedImage = { data: 'TkVTVEVE', mimeType: 'image/png' }
+    const tools = [
+      fakeTool({
+        name: 'batch',
+        execute: async () => ({
+          __mcpImages: [{ data: 'VE9Q', mimeType: 'image/png' }],
+          steps: [
+            {
+              tool: 'screenshot',
+              ok: true,
+              result: {
+                __mcpImage: nestedImage,
+                __mcpImages: [nestedImage],
+                width: 320
+              }
+            }
+          ]
+        })
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'batch',
+      arguments: {}
+    })
+    const result = callResult(response)
+
+    expect(result.content).toHaveLength(2)
+    expect(result.content[0]).toMatchObject({ type: 'image', data: 'VE9Q' })
+    const textBlock = result.content[1]
+    if (!textBlock || typeof textBlock.text !== 'string') {
+      throw new Error('Expected a text block after the image.')
+    }
+    const text = textBlock.text
+    expect(text).not.toContain('__mcpImage')
+    expect(JSON.parse(text)).toEqual({
+      steps: [{ tool: 'screenshot', ok: true, result: { width: 320 } }]
+    })
+  })
+
+  test('allows eight inline images and rejects the ninth with one clear sentence', async () => {
+    const images = Array.from({ length: 8 }, (_value, index) => ({
+      data: `SU1BR0U${index}`,
+      mimeType: 'image/png'
+    }))
+    const atCap = [
+      fakeTool({
+        name: 'capture',
+        execute: async () => ({ __mcpImages: images, count: 8 })
+      })
+    ]
+    const capServer = makeServer({ tools: atCap })
+    await initialize(capServer.server)
+    const capResponse = await request(capServer.server, 1, 'tools/call', {
+      name: 'capture',
+      arguments: {}
+    })
+    expect(callResult(capResponse).content).toHaveLength(9)
+    expect(callResult(capResponse).isError).toBeUndefined()
+
+    const overCap = [
+      fakeTool({
+        name: 'capture',
+        execute: async () => ({
+          __mcpImages: [...images, { data: 'TklOVEg=', mimeType: 'image/png' }]
+        })
+      })
+    ]
+    const overServer = makeServer({ tools: overCap })
+    await initialize(overServer.server)
+    const overResponse = await request(overServer.server, 1, 'tools/call', {
+      name: 'capture',
+      arguments: {}
+    })
+    const overResult = callResult(overResponse)
+
+    expect(overResult.isError).toBe(true)
+    expect(firstText(overResponse)).toBe('A tool can return at most 8 inline images.')
+  })
+
+  test('passes the registered tools to the tool context', async () => {
+    let seen: ReadonlyMap<string, McpToolDef> | undefined
+    const tools = [
+      fakeTool({ name: 'alpha' }),
+      fakeTool({
+        name: 'beta',
+        execute: async (_args, ctx) => {
+          seen = ctx.tools
+          return { ok: true }
+        }
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    await request(server, 1, 'tools/call', { name: 'beta', arguments: {} })
+
+    expect(seen).toBeDefined()
+    expect([...(seen?.keys() ?? [])].sort()).toEqual(['alpha', 'beta'])
+    expect(seen?.get('alpha')?.name).toBe('alpha')
   })
 
   test('answers ping while a tool is still running', async () => {
@@ -855,6 +1286,84 @@ interface ResourceContent {
   mimeType: string
   text?: string
 }
+
+interface ManualToolRow {
+  name: string
+  permission: ToolPermission
+}
+
+function parseManualToolRows(manual: string): ManualToolRow[] {
+  const start = manual.indexOf('## 9. Tool reference')
+  const end = manual.indexOf('## 10.', start)
+  expect(start, 'manual §9').toBeGreaterThanOrEqual(0)
+  expect(end, 'manual §10').toBeGreaterThan(start)
+  const section = manual.slice(start, end)
+  const permissions = new Set<ToolPermission>([
+    'read',
+    'write',
+    'emulator-control',
+    'emulator-write'
+  ])
+  const rows: ManualToolRow[] = []
+
+  for (const line of section.split('\n')) {
+    const match = /^\|\s*`([^`]+)`\s*\|\s*([^|]+?)\s*\|/.exec(line)
+    if (!match) continue
+    const permission = match[2].split(/[,(\s]/)[0] as ToolPermission
+    if (!permissions.has(permission)) continue
+    rows.push({ name: match[1], permission })
+  }
+  return rows
+}
+
+describe('documentation', () => {
+  test('the manual covers all 45 tools, v2 flags, artifacts, timing and the text-monitor bind address', () => {
+    const manualPath = existsSync(join(process.cwd(), 'docs', 'mcp-manual.md'))
+      ? join(process.cwd(), 'docs', 'mcp-manual.md')
+      : join(process.cwd(), 'MANUAL.md')
+    const manual = readFileSync(manualPath, 'utf8')
+    const registry = buildToolRegistry()
+
+    const rows = parseManualToolRows(manual)
+    expect(rows).toHaveLength(45)
+    expect(new Set(rows.map((row) => row.name)).size).toBe(45)
+    expect(new Map(rows.map((row) => [row.name, row.permission]))).toEqual(
+      new Map(registry.map((tool) => [tool.name, tool.permission]))
+    )
+
+    for (const tool of registry) {
+      expect(manual, tool.name).toContain(tool.name)
+    }
+    for (const flag of [
+      '--agent',
+      '--artifact-dir',
+      '--read-only',
+      '--project-write',
+      '--emulator-control',
+      '--full'
+    ]) {
+      expect(manual, flag).toContain(flag)
+    }
+    expect(manual).toContain('~/.cache/commodore-studio-mcp')
+    expect(manual).toContain('19,656')
+    expect(manual).toContain('17,095')
+    expect(manual).toContain('127.0.0.1')
+    expect(manual).toContain('r pc=<addr>')
+  })
+
+  test('README guidance covers v2 tools, flags, artifact paths and text-monitor limits', () => {
+    const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8')
+
+    expect(readme).toContain('45')
+    expect(readme).toContain('--agent')
+    expect(readme).toContain('--artifact-dir')
+    expect(readme).toContain('~/.cache/commodore-studio-mcp')
+    expect(readme).toMatch(/docs\/mcp-manual\.md|MANUAL\.md/)
+    expect(readme).toContain('r pc=<addr>')
+    expect(readme).toContain('entryResolved: false')
+    expect(readme).toMatch(/--emulator-control[^\n]*CPU profiling/)
+  })
+})
 
 describe('dispose', () => {
   test('aborts in-flight calls, waits for them and disposes the session once', async () => {

@@ -96,6 +96,14 @@ export interface ViceArgsOptions {
    * emulator must still run.
    */
   console?: boolean
+  /** Enable VICE's text monitor and point it at this independent loopback port. */
+  textMonitor?: boolean
+  textPort?: number
+  soundDevice?: string
+  soundArg?: string
+  videoStandard?: 'pal' | 'ntsc'
+  /** Explicit VICE machine model passed as `-model`. */
+  model?: string
 }
 
 /**
@@ -116,15 +124,35 @@ export function buildViceArgs(options: ViceArgsOptions): string[] {
   const args = windowless ? ['-console'] : []
   args.push('-binarymonitor', '-binarymonitoraddress', `ip4://127.0.0.1:${options.port}`)
 
+  if (options.textMonitor) {
+    if (options.textPort === undefined) {
+      throw new Error('A text-monitor port is required when the text monitor is enabled.')
+    }
+    args.push('-remotemonitor', '-remotemonitoraddress', `ip4://127.0.0.1:${options.textPort}`)
+  }
+
   if (options.prg) {
     args.push('-autostart', options.prg)
   }
 
-  if (options.headless) {
+  if (options.videoStandard === 'pal') args.push('-pal')
+  else if (options.videoStandard === 'ntsc') args.push('-ntsc')
+
+  if (options.model !== undefined) {
+    args.push('-model', options.model)
+  }
+
+  if (options.headless || options.soundDevice !== undefined || options.soundArg !== undefined) {
     args.push('-sound')
-    if (options.gtkBackend) {
-      args.push('-gtkbackend', 'headless')
-    }
+  }
+  if (options.soundDevice !== undefined) {
+    args.push('-sounddev', options.soundDevice)
+  }
+  if (options.soundArg !== undefined) {
+    args.push('-soundarg', options.soundArg)
+  }
+  if (options.headless && options.gtkBackend) {
+    args.push('-gtkbackend', 'headless')
   }
 
   return args

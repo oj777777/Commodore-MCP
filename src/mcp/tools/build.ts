@@ -46,6 +46,10 @@ export function buildTools(): McpToolDef[] {
         ctx.session.buildDeps()
       )
 
+      // recordBuild ignores failed builds, preserving the previous good build
+      // and symbol index for later lookups.
+      ctx.session.recordBuild(result)
+
       const output: BuildToolResult = { ok: result.ok, problems: result.problems }
       if (result.artifacts.prg) {
         output.prg = toProjectRelative(projectDir, result.artifacts.prg)

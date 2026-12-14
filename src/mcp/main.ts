@@ -21,11 +21,7 @@ import {
 import { McpServer } from './server'
 import { McpSession } from './session'
 import { applyToolchainEnv, installToolchain, resolveToolchain } from './toolchain'
-import { buildTools } from './tools/build'
-import { docsTools } from './tools/docs'
-import { emulatorTools } from './tools/emulator'
-import { fileTools } from './tools/file'
-import { projectTools } from './tools/project'
+import { buildToolRegistry } from './tools/registry'
 import { SERVER_VERSION } from './version'
 
 function diagnostic(message: string): void {
@@ -79,11 +75,12 @@ async function serve(options: CliOptions): Promise<void> {
     headless: options.headless,
     permissions: options.permissions,
     entryFile: options.entryFile,
-    machine: options.machine
+    machine: options.machine,
+    artifactDir: options.artifactDir
   })
   const server = new McpServer({
     session,
-    tools: [...projectTools(), ...fileTools(), ...docsTools(), ...buildTools(), ...emulatorTools()],
+    tools: buildToolRegistry(),
     version: SERVER_VERSION
   })
 

@@ -194,6 +194,7 @@ export function emulatorTools(): McpToolDef[] {
       const entryFile = await ctx.session.resolveEntry()
       const request = buildRequest(ctx, entryFile)
       const result = await buildAndRun(request, ctx.session.buildDeps())
+      ctx.session.recordBuild(result)
       return withPrg(request.projectDir, result, {
         ok: result.ok,
         state: ctx.session.vice.state,
@@ -217,6 +218,9 @@ export function emulatorTools(): McpToolDef[] {
       const entryFile = await ctx.session.resolveEntry()
       const request = buildRequest(ctx, entryFile)
       const result = await buildProject(request, ctx.session.buildDeps())
+      // Failed builds are recorded as a no-op so the previous successful build
+      // and its symbols stay available.
+      ctx.session.recordBuild(result)
       if (!result.ok) {
         return {
           ok: false,
@@ -232,13 +236,27 @@ export function emulatorTools(): McpToolDef[] {
 
       // A fresh emulator must never inherit the previous program's memory.
       await ctx.session.vice.stop()
+      const videoStandard = ctx.session.videoStandard === 'NTSC' ? 'ntsc' : 'pal'
       await ctx.session.vice.start({
         machine: request.machine,
         prgPath,
         headless: ctx.session.headless,
         runAddress: entry,
-        breakpointAddr: entry
+        breakpointAddr: entry,
+        textMonitor: true,
+        videoStandard
       })
+
+      // This path starts VICE directly instead of through buildDeps.startVice,
+      // so it must reset the control epoch itself or the previous program's
+      // frame count and geometry leak into the new run.
+      ctx.session.control.reconfigure(request.machine, ctx.session.videoStandard)
+      try {
+        await ctx.session.control.resetEpoch()
+      } catch (error) {
+        // A missing text monitor must not turn a live start into a failure.
+        console.warn('Could not reset the VICE stopwatch epoch:', error)
+      }
 
       const output: StartResult = {
         ok: true,

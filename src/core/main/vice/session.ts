@@ -10,18 +10,25 @@ import type {
   ViceStartOptions,
   ViceStateEvent,
   ViceWatchpoint,
+  ViceWatchpointAction,
   ViceWatchpointKind
 } from '../../shared/types'
 import {
   encodePng,
   ViceClient,
+  type CheckpointInfo,
+  type CheckpointOptions,
+  type ViceBank,
   type ViceClientOptions,
   type ViceInfo,
   type ViceRegisterMap,
-  type ViceDisplay
+  type ViceDisplay,
+  type ViceResource
 } from './client'
+import type { MemoryWatchpointGroup, MemoryWatchpointInfo } from './conditions'
 import { findViceBinary } from './discovery'
 import { spawnVice as spawnViceProcess, type SpawnViceOptions, type SpawnViceResult } from './spawn'
+import { TextMonitorClient, type TextCommandOptions } from './textMonitor'
 
 export type { ViceSessionState }
 
@@ -31,6 +38,14 @@ export const VICE_NOT_FOUND_MESSAGE =
 
 /** Event name for state broadcasts; the payload mirrors IPC `vice:state`. */
 export const VICE_SESSION_EVENT = 'state'
+
+/**
+ * Event emitted when the emulator instance is started, stopped, restored from a
+ * snapshot or replaced after a disconnect. Caches that mirror VICE resource
+ * values (such as the joystick port device selection) must reset. An in-place
+ * VICE RESET preserves resources, so it does not emit this event.
+ */
+export const VICE_EMULATOR_CHANGE_EVENT = 'emulator-change'
 
 const CONNECT_TIMEOUT_MS = 10000
 const CONNECT_RETRY = { attempts: 20, delayMs: 250 }
@@ -56,6 +71,43 @@ interface MonitorLoadPrg {
   end: number
 }
 
+/** Start options with the v2 spawn extensions. */
+export interface ViceSessionStartOptions extends ViceStartOptions {
+  textMonitor?: boolean
+  soundDevice?: string
+  soundArg?: string
+  videoStandard?: 'pal' | 'ntsc'
+  /**
+   * Load address of the PRG the session is running, captured by `start()` (and
+   * refreshed after a hot reload) so a rebuild never has to trust the mutable
+   * artifact file for the layout that is actually loaded.
+   */
+  prgLoadAddress?: number
+  /** Payload length (without the two-byte header) of that same running PRG. */
+  prgPayloadLength?: number
+}
+
+/** The result of waiting for the emulator to stop. */
+export interface StopInfo {
+  registers: ViceRegisterMap
+  pc: number
+  checkpoint?: number
+}
+
+/** User checkpoints captured before a snapshot restore invalidates their IDs. */
+export interface KnownCheckpointState {
+  breakpoints: ViceBreakpoint[]
+  watchpoints: ViceWatchpoint[]
+  groups: MemoryWatchpointGroup[]
+}
+
+/** Pinned capability error for text-monitor-backed tools. */
+export const TEXT_MONITOR_UNAVAILABLE_MESSAGE =
+  'This VICE build does not expose the text monitor needed for cycles and profiling.'
+
+const WAIT_FOR_STOP_TIMEOUT_MS = 10000
+const WAIT_FOR_STOP_CANCELLED_MESSAGE = 'Wait for stop was cancelled.'
+
 function formatAddress(address: number): string {
   return `$${address.toString(16).padStart(4, '0')}`
 }
@@ -69,7 +121,21 @@ export interface ViceSessionClient extends EventEmitter {
   getRegisters(): Promise<ViceRegisterMap>
   setExecBreakpoint(start: number, end: number): Promise<number>
   setWatchpoint(start: number, end: number, kind: ViceWatchpointKind): Promise<number>
+  setCheckpoint(options: CheckpointOptions): Promise<number>
+  /** Optional so existing structural fakes remain valid. */
+  listCheckpoints?(): Promise<CheckpointInfo[]>
+  setCondition(checkpoint: number, expression: string): Promise<void>
   deleteCheckpoint(checkpoint: number): Promise<void>
+  dumpSnapshot(
+    filename: string,
+    options?: { saveRoms?: boolean; saveDisks?: boolean }
+  ): Promise<void>
+  undumpSnapshot(filename: string): Promise<number>
+  getResource(name: string): Promise<ViceResource>
+  setResource(name: string, value: string | number, type?: 0 | 1): Promise<void>
+  reset(): Promise<void>
+  setJoyport(port: 1 | 2, value: number): Promise<void>
+  banksAvailable(): Promise<ViceBank[]>
   advanceInstructions(count: number, options?: { stepOver?: boolean }): Promise<void>
   getDisplay(): Promise<ViceDisplay>
   memGet(start: number, end: number, bank?: number): Promise<Buffer>
@@ -87,13 +153,16 @@ export interface ViceSessionDeps {
   connect(options: ViceClientOptions): Promise<ViceSessionClient>
   /** Read a PRG for monitor loading; injected so session tests use no real file. */
   readPrgFile(path: string): Buffer
+  /** Connect the optional text-monitor sidecar; injected for session tests. */
+  connectText?: (port: number) => Promise<TextMonitorClient>
 }
 
 const defaultDeps: ViceSessionDeps = {
   findViceBinary: (machine) => findViceBinary(machine),
   spawnVice: (options) => spawnViceProcess(options),
   connect: (options) => ViceClient.connect(options),
-  readPrgFile: (path) => readFileSync(path)
+  readPrgFile: (path) => readFileSync(path),
+  connectText: (port) => TextMonitorClient.connect({ port })
 }
 
 const NO_SESSION_MESSAGE = 'No VICE session is running. Start the emulator first.'
@@ -168,10 +237,17 @@ export class ViceSession extends EventEmitter {
   breakpoints: ViceBreakpoint[] = []
   watchpoints: ViceWatchpoint[] = []
 
+  private watchpointGroups: MemoryWatchpointGroup[] = []
+  private nextWatchpointGroup = 0
+  /** Cleanup promises keyed by group so concurrent cleanup is idempotent. */
+  private readonly watchpointCleanup = new Map<string, Promise<void>>()
   private readonly deps: ViceSessionDeps
   private client?: ViceSessionClient
   private child?: ChildProcess
-  private lastStartOptions?: ViceStartOptions
+  private text?: TextMonitorClient
+  private textReady = false
+  private lastTextError?: string
+  private lastStartOptions?: ViceSessionStartOptions
   private stopping = false
   /** True once `SYS <runAddress>` has been fed for the current emulator. */
   private sysInjected = false
@@ -198,8 +274,48 @@ export class ViceSession extends EventEmitter {
    * Copy of the most recent start options. Reset/load flows reuse them so an
    * agent cannot silently change machine or headless mode.
    */
-  get lastOptions(): ViceStartOptions | undefined {
+  get lastOptions(): ViceSessionStartOptions | undefined {
     return this.lastStartOptions ? { ...this.lastStartOptions } : undefined
+  }
+
+  /**
+   * Replace fields of the start options a later reset/restart reuses without
+   * spawning a new emulator. Hot reload calls this after injecting a new PRG so
+   * a restart loads that build and its entry address.
+   */
+  updateStartOptions(options: Partial<ViceSessionStartOptions>): void {
+    if (!this.lastStartOptions) return
+    this.lastStartOptions = { ...this.lastStartOptions, ...options }
+  }
+
+  /**
+   * Mark the current program as started so a later `run()` continues it instead
+   * of replaying the READY + `SYS <entry>` or BASIC `RUN` bootstrap. Hot reload
+   * calls this after it jumps to a newly resolved entry point.
+   */
+  markProgramStarted(): void {
+    this.sysInjected = true
+    this.basicRunPending = false
+  }
+
+  /** True when the text-monitor sidecar is connected and usable. */
+  get textAvailable(): boolean {
+    return this.textReady && this.text?.available === true
+  }
+
+  /** True when a monitor client is attached to a running or stopped machine. */
+  get live(): boolean {
+    return this.client !== undefined && (this.state === 'running' || this.state === 'stopped')
+  }
+
+  /** The text-monitor client, or null when the sidecar is unavailable. */
+  get textClient(): TextMonitorClient | null {
+    return this.textAvailable ? (this.text ?? null) : null
+  }
+
+  /** Last text-monitor connection error, for diagnostics. */
+  get textError(): string | undefined {
+    return this.lastTextError
   }
 
   /**
@@ -207,21 +323,25 @@ export class ViceSession extends EventEmitter {
    * calling start again while a session is live is a no-op. An error state can
    * be retried; the previous child (if any) has already been cleaned up.
    */
-  async start(options: ViceStartOptions): Promise<void> {
+  async start(options: ViceSessionStartOptions): Promise<void> {
     if (this.state === 'starting') return
-    if (this.client && (this.state === 'running' || this.state === 'stopped')) {
-      return
-    }
+    if (this.live) return
 
+    this.emitEmulatorChange()
     this.lastStartOptions = options
     this.lastError = undefined
     this.lastRegisters = undefined
     this.checkpoint = undefined
     this.breakpoints = []
     this.watchpoints = []
+    this.watchpointGroups = []
+    this.watchpointCleanup.clear()
+    this.nextWatchpointGroup = 0
     this.lastScreenshot = undefined
     this.sysInjected = false
     this.basicRunPending = false
+    this.lastTextError = undefined
+    this.closeText()
     this.setState('starting')
     const generation = ++this.generation
 
@@ -231,6 +351,7 @@ export class ViceSession extends EventEmitter {
 
     let child: ChildProcess | undefined
     let client: ViceSessionClient | undefined
+    let textPort: number | undefined
 
     /*
      * A PRG with an entry breakpoint must not be autostarted by VICE.
@@ -255,26 +376,80 @@ export class ViceSession extends EventEmitter {
       // immediately instead of after booting a real emulator.
       const monitorPrg =
         useMonitorLoad && prgPath !== undefined ? this.readPrgForMonitorLoad(prgPath) : undefined
+      // Capture the layout of the program VICE is about to load. A rebuild may
+      // delete or overwrite the artifact, so hot reload must never read it back
+      // to learn what is currently running.
+      this.captureStartLayout(prgPath, monitorPrg)
 
-      const spawned = await this.deps.spawnVice({
-        machine: options.machine,
-        prg: monitorPrg ? undefined : options.prgPath,
-        headless: options.headless
-      })
-      child = spawned.child
+      let textRequested = options.textMonitor === true
+      let spawnAttempt = 0
 
-      if (generation !== this.generation) {
-        await this.cleanup(undefined, child, false)
-        return
+      for (;;) {
+        let spawned: SpawnViceResult
+        try {
+          spawned = await this.deps.spawnVice({
+            machine: options.machine,
+            prg: monitorPrg ? undefined : options.prgPath,
+            headless: options.headless,
+            ...(options.textMonitor ? { textMonitor: textRequested } : {}),
+            ...(options.soundDevice !== undefined ? { soundDevice: options.soundDevice } : {}),
+            ...(options.soundArg !== undefined ? { soundArg: options.soundArg } : {}),
+            ...(options.videoStandard !== undefined
+              ? { videoStandard: options.videoStandard }
+              : {}),
+            ...(options.model !== undefined ? { model: options.model } : {})
+          })
+        } catch (error) {
+          if (generation !== this.generation) return
+          // Some VICE builds reject the spawn itself when given the text
+          // monitor, before a child exists to observe exiting. Retry exactly
+          // once with the sidecar off so the binary session still works.
+          if (textRequested && spawnAttempt === 0) {
+            spawnAttempt += 1
+            textRequested = false
+            continue
+          }
+          throw error
+        }
+        child = spawned.child
+        textPort = textRequested ? spawned.textPort : undefined
+
+        if (generation !== this.generation) {
+          await this.cleanup(undefined, child, false)
+          return
+        }
+        this.child = child
+
+        let exited = hasExited(child)
+        const onExit = (): void => {
+          exited = true
+        }
+        child.once('exit', onExit)
+
+        try {
+          client = await this.deps.connect({
+            host: '127.0.0.1',
+            port: spawned.port,
+            timeoutMs: CONNECT_TIMEOUT_MS,
+            retry: CONNECT_RETRY
+          })
+        } catch (error) {
+          child.removeListener('exit', onExit)
+          // The text monitor can make a VICE build exit before the binary
+          // monitor ever listens. Retry exactly once with the sidecar off so
+          // the binary session still works.
+          if (textRequested && spawnAttempt === 0 && exited) {
+            spawnAttempt += 1
+            textRequested = false
+            await this.cleanup(undefined, child, false)
+            child = undefined
+            continue
+          }
+          throw error
+        }
+        child.removeListener('exit', onExit)
+        break
       }
-      this.child = child
-
-      client = await this.deps.connect({
-        host: '127.0.0.1',
-        port: spawned.port,
-        timeoutMs: CONNECT_TIMEOUT_MS,
-        retry: CONNECT_RETRY
-      })
 
       // stop() bumped the generation while the connect was in flight: the
       // client is stale, so tear it down instead of attaching it.
@@ -284,6 +459,51 @@ export class ViceSession extends EventEmitter {
       }
       this.client = client
       this.attachClient(client)
+
+      if (textRequested) {
+        const connectText = this.deps.connectText
+        if (textPort === undefined) {
+          this.lastTextError = 'VICE did not report the text-monitor port requested at spawn.'
+        } else if (connectText) {
+          try {
+            const text = await connectText(textPort)
+            if (generation !== this.generation) {
+              text.close()
+              await this.cleanup(client, child, true)
+              return
+            }
+
+            // Some VICE builds send the greeting prompt only after the first
+            // command. Warm up before marking the sidecar ready so the first
+            // real command cannot receive the delayed prompt-only reply.
+            if (typeof text.warmUp === 'function') {
+              try {
+                await text.warmUp()
+              } catch (error) {
+                // Warm-up is non-fatal: keep the sidecar when it is still
+                // usable and record the diagnostic for the UI.
+                this.lastTextError = error instanceof Error ? error.message : String(error)
+              }
+              if (generation !== this.generation) {
+                text.close()
+                await this.cleanup(client, child, true)
+                return
+              }
+            }
+
+            if (text.available) {
+              this.text = text
+              this.textReady = true
+            } else {
+              text.close()
+            }
+          } catch (error) {
+            // Startup is non-fatal: binary-monitor tools keep working.
+            this.closeText()
+            this.lastTextError = error instanceof Error ? error.message : String(error)
+          }
+        }
+      }
 
       const info = await client.getViceInfo()
 
@@ -395,6 +615,33 @@ export class ViceSession extends EventEmitter {
     if (this.state !== 'running' && this.stopEpoch === stopEpoch) this.setState('running')
   }
 
+  /**
+   * Resume a halted CPU without the READY poll, `SYS` injection or BASIC `RUN`
+   * keyboard feed. Hot reload uses this so resuming a Build & Debug session
+   * cannot type into the program or time out the READY bootstrap.
+   */
+  async resumeCpu(): Promise<void> {
+    const client = this.requireClient()
+    const stopEpoch = this.stopEpoch
+    await client.run()
+    // A stop event can arrive in the same socket tick as the resume reply.
+    if (this.state !== 'running' && this.stopEpoch === stopEpoch) this.setState('running')
+  }
+
+  /**
+   * Halt a running emulator without closing its monitor client. A register read
+   * is a normal monitor command, so it both halts the CPU and supplies the
+   * registers for the stopped state. Already-stopped, idle and error sessions
+   * are a no-op.
+   */
+  async pause(): Promise<void> {
+    if (this.state !== 'running') return
+    const client = this.requireClient()
+    const registers = await this.safeGetRegisters(client)
+    if (this.client !== client) return
+    this.setState('stopped', { registers: registers ?? this.lastRegisters })
+  }
+
   /** Step one instruction; monitor semantics leave the emulator paused. */
   async step(): Promise<void> {
     const client = this.requireClient()
@@ -476,6 +723,180 @@ export class ViceSession extends EventEmitter {
     if (this.client !== client) return
   }
 
+  /**
+   * Resolve on the next stopped event. The checkpoint id arrives in a
+   * companion `breakpointHit` frame, so resolution is deferred by one
+   * `setImmediate` after `stopped` to give it a chance to attach. An optional
+   * signal rejects promptly and removes every listener and timer, so a caller
+   * whose resume fails can abandon the wait without leaking them.
+   */
+  async waitForStop(timeoutMs = WAIT_FOR_STOP_TIMEOUT_MS, signal?: AbortSignal): Promise<StopInfo> {
+    const client = this.requireClient()
+    if (signal?.aborted) throw new Error(WAIT_FOR_STOP_CANCELLED_MESSAGE)
+
+    return new Promise<StopInfo>((resolve, reject) => {
+      let registers: ViceRegisterMap = {}
+      let checkpoint: number | undefined
+      let settled = false
+
+      const cleanup = (): void => {
+        clearTimeout(timer)
+        client.removeListener('stopped', onStopped)
+        client.removeListener('breakpointHit', onHit)
+        client.removeListener('disconnected', onDisconnected)
+        signal?.removeEventListener('abort', onAbort)
+      }
+      const finish = async (): Promise<void> => {
+        if (settled) return
+        settled = true
+        cleanup()
+        // VICE can split the register snapshot and the stop frame across TCP
+        // chunks, so a stop event may carry no registers. Fetch them (or fall
+        // back to the last snapshot) before resolving; callers must never see
+        // an empty register map or a phantom PC of 0.
+        if (registers.PC === undefined) {
+          const fetched = await this.safeGetRegisters(client)
+          if (fetched && Object.keys(fetched).length > 0) registers = fetched
+          else if (this.lastRegisters) registers = this.lastRegisters
+        }
+        resolve({
+          registers,
+          pc: registers.PC ?? 0,
+          ...(checkpoint !== undefined ? { checkpoint } : {})
+        })
+      }
+      const onStopped = (event: { registers?: ViceRegisterMap }): void => {
+        registers = event.registers ?? {}
+        // One tick gives the companion breakpointHit frame time to attach.
+        setImmediate(() => {
+          void finish()
+        })
+      }
+      const onHit = (event: { checkpoint: number; pc?: number }): void => {
+        checkpoint = event.checkpoint
+        if (event.pc !== undefined && registers.PC === undefined) {
+          registers = { ...registers, PC: event.pc }
+        }
+      }
+      const onDisconnected = (event: { reason: string }): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(new Error(`VICE disconnected while waiting for a stop (${event.reason}).`))
+      }
+      const onAbort = (): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(new Error(WAIT_FOR_STOP_CANCELLED_MESSAGE))
+      }
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(new Error(`VICE did not stop within ${timeoutMs} ms.`))
+      }, timeoutMs)
+
+      client.on('stopped', onStopped)
+      client.on('breakpointHit', onHit)
+      client.on('disconnected', onDisconnected)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      // Cover an abort that landed between the early check and listener setup.
+      if (signal?.aborted) onAbort()
+    })
+  }
+
+  /** Read an inclusive range through a named VICE memory bank. */
+  async readMemoryBank(bank: string, start: number, end: number): Promise<Buffer> {
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      start > 0xffff ||
+      end < 0 ||
+      end > 0xffff ||
+      end < start
+    ) {
+      throw new Error(
+        `Invalid memory range 0x${start.toString(16)}-0x${end.toString(16)}; ` +
+          'use addresses 0x0000-0xffff with start <= end.'
+      )
+    }
+
+    const client = this.requireClient()
+    const target = (await client.banksAvailable()).find((entry) => entry.name === bank)
+    if (!target) {
+      throw new Error(
+        `VICE did not report a "${bank}" memory bank. Use a bank name from banksAvailable().`
+      )
+    }
+    return client.memGet(start, end, target.id)
+  }
+
+  /** Send a command to the text-monitor sidecar. */
+  async textCommand(
+    command: string,
+    timeoutMs?: number,
+    options?: TextCommandOptions
+  ): Promise<string> {
+    const client = this.textClient
+    if (!client) throw new Error(TEXT_MONITOR_UNAVAILABLE_MESSAGE)
+    return client.command(command, timeoutMs, options)
+  }
+
+  /** Create a v2 checkpoint with explicit flags, operation and memory space. */
+  async setCheckpoint(options: CheckpointOptions): Promise<number> {
+    return this.requireClient().setCheckpoint(options)
+  }
+
+  /** Attach a condition expression to a checkpoint. */
+  async setCondition(checkpoint: number, expression: string): Promise<void> {
+    await this.requireClient().setCondition(checkpoint, expression)
+  }
+
+  /** Save a snapshot to the given path. */
+  async dumpSnapshot(
+    filename: string,
+    options?: { saveRoms?: boolean; saveDisks?: boolean }
+  ): Promise<void> {
+    await this.requireClient().dumpSnapshot(filename, options)
+  }
+
+  /** Read the running VICE version and revision. */
+  async getViceInfo(): Promise<ViceInfo> {
+    return this.requireClient().getViceInfo()
+  }
+
+  /** Restore a snapshot and return its program counter. */
+  async undumpSnapshot(filename: string): Promise<number> {
+    const pc = await this.requireClient().undumpSnapshot(filename)
+    this.emitEmulatorChange()
+    return pc
+  }
+
+  /** Read a live VICE resource. */
+  async getResource(name: string): Promise<ViceResource> {
+    return this.requireClient().getResource(name)
+  }
+
+  /** Write a VICE resource. */
+  async setResource(name: string, value: string | number, type?: 0 | 1): Promise<void> {
+    await this.requireClient().setResource(name, value, type)
+  }
+
+  /**
+   * Reset the emulated machine in place. VICE RESET preserves live resource
+   * values, so this does not emit an emulator-change event.
+   */
+  async resetMachine(): Promise<void> {
+    await this.requireClient().reset()
+  }
+
+  /** Set a joystick port's simulated output (VICE JOYPORT_SET). */
+  async setJoyport(port: 1 | 2, value: number): Promise<void> {
+    await this.requireClient().setJoyport(port, value)
+  }
+
   /** Set an execution breakpoint at one address and remember its checkpoint. */
   async setBreakpoint(addr: number): Promise<void> {
     const id = await this.addBreakpoint(addr)
@@ -512,27 +933,455 @@ export class ViceSession extends EventEmitter {
   /** Remove an execution breakpoint by checkpoint number. */
   async removeBreakpoint(id: number): Promise<void> {
     const client = this.requireClient()
+    if (this.watchpoints.some((watchpoint) => watchpoint.id === id)) {
+      throw new Error(
+        `Checkpoint ${id} is a memory watchpoint; remove it with the memory_watchpoint tool instead.`
+      )
+    }
     await client.deleteCheckpoint(id)
     this.breakpoints = this.breakpoints.filter((breakpoint) => breakpoint.id !== id)
     if (this.checkpoint === id) this.checkpoint = undefined
     this.broadcastMetadata()
   }
 
-  /** Add a load/store watchpoint and record it for the debugger panel. */
+  /** Add a v1 load/store watchpoint and return its checkpoint number. */
   async addWatchpoint(start: number, end: number, kind: ViceWatchpointKind): Promise<number> {
-    const client = this.requireClient()
-    const id = await client.setWatchpoint(start, end, kind)
-    this.watchpoints = [...this.watchpoints, { id, start, end, kind }]
-    this.broadcastMetadata()
-    return id
+    const group = await this.addWatchpointGroup({ start, end, kind })
+    return group.ids[0]
   }
 
-  /** Remove a watchpoint by checkpoint number. */
-  async removeWatchpoint(id: number): Promise<void> {
+  /**
+   * Create one grouped memory watchpoint. `access` is two checkpoints (load and
+   * store) sharing a group ID.
+   *
+   * Checkpoints are always created non-temporarily on the wire: VICE 3.9
+   * resumes the CPU as soon as `CHECKPOINT_SET` carries the temporary flag, so
+   * a temporary watchpoint could be consumed before `add` returns. Temporary
+   * groups keep the requested flag in local metadata and are deleted by
+   * `cleanupTemporaryGroup` after their first hit.
+   */
+  async addWatchpointGroup(options: {
+    start: number
+    end: number
+    kind: ViceWatchpointAction
+    condition?: string
+    temporary?: boolean
+  }): Promise<MemoryWatchpointGroup> {
+    return this.createWatchpointGroup(options, true)
+  }
+
+  private async createWatchpointGroup(
+    options: {
+      start: number
+      end: number
+      kind: ViceWatchpointAction
+      condition?: string
+      temporary?: boolean
+    },
+    broadcast: boolean
+  ): Promise<MemoryWatchpointGroup> {
     const client = this.requireClient()
-    await client.deleteCheckpoint(id)
-    this.watchpoints = this.watchpoints.filter((watchpoint) => watchpoint.id !== id)
+    const { start, end, kind } = options
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      start > 0xffff ||
+      end < 0 ||
+      end > 0xffff
+    ) {
+      throw new Error('Watchpoint addresses must be integers between 0 and 65535.')
+    }
+    if (start > end) {
+      throw new Error('Watchpoint start must be less than or equal to end.')
+    }
+    if (kind !== 'read' && kind !== 'write' && kind !== 'access') {
+      throw new Error('Watchpoint kind must be read, write or access.')
+    }
+    const condition = options.condition
+    if (condition !== undefined && Buffer.byteLength(condition, 'utf8') > 255) {
+      throw new Error(
+        `Condition expression is ${Buffer.byteLength(condition, 'utf8')} bytes; ` +
+          'VICE accepts at most 255.'
+      )
+    }
+
+    const temporary = options.temporary === true
+    const groupId = `wp-${this.nextWatchpointGroup++}`
+    const operations: Array<0x01 | 0x02> =
+      kind === 'access' ? [0x01, 0x02] : [kind === 'read' ? 0x01 : 0x02]
+    const ids: number[] = []
+
+    try {
+      for (const operation of operations) {
+        const id = await client.setCheckpoint({ start, end, operation, temporary: false })
+        ids.push(id)
+        if (condition !== undefined) await client.setCondition(id, condition)
+      }
+    } catch (error) {
+      // VICE has no transaction for a two-checkpoint access group. Delete the
+      // checkpoints that already exist so a failure does not leak a half group.
+      for (const id of ids) {
+        try {
+          await client.deleteCheckpoint(id)
+        } catch {
+          // Best effort: the original failure is the actionable error.
+        }
+      }
+      throw error
+    }
+
+    const entries: ViceWatchpoint[] = ids.map((id, index) => ({
+      id,
+      start,
+      end,
+      kind: index === 0 ? (kind === 'access' ? 'read' : kind) : 'write',
+      groupId,
+      ...(condition !== undefined ? { condition } : {}),
+      temporary,
+      hits: 0
+    }))
+    const group: MemoryWatchpointGroup = {
+      groupId,
+      ids: [...ids],
+      start,
+      end,
+      kind,
+      ...(condition !== undefined ? { condition } : {}),
+      temporary,
+      hits: 0
+    }
+
+    this.watchpoints = [...this.watchpoints, ...entries]
+    this.watchpointGroups = [...this.watchpointGroups, group]
+    if (broadcast) this.broadcastMetadata()
+    return { ...group, ids: [...ids] }
+  }
+
+  /** Remove a v1 watchpoint by checkpoint number. */
+  async removeWatchpoint(id: number): Promise<void> {
+    const { failed } = await this.removeWatchpointGroup(id)
+    if (failed.length > 0) {
+      throw new Error(`VICE failed to delete checkpoint ${failed.join(', ')}.`)
+    }
+  }
+
+  /**
+   * Remove a whole watchpoint group by group ID or any member checkpoint ID.
+   * A numeric or synthetic `checkpoint-<number>` ID VICE knows about but the
+   * session does not is deleted directly so externally-created watchpoints can
+   * still be removed. Every member is attempted; failures are reported instead
+   * of being hidden, and local metadata is dropped either way.
+   */
+  async removeWatchpointGroup(
+    id: number | string
+  ): Promise<{ removed: number[]; failed: number[] }> {
+    const client = this.requireClient()
+
+    if (typeof id === 'string') {
+      const synthetic = /^checkpoint-(\d+)$/.exec(id)
+      if (synthetic) {
+        const checkpoint = Number(synthetic[1])
+        if (!Number.isSafeInteger(checkpoint) || checkpoint > 0xffffffff) {
+          throw new Error(`Invalid checkpoint number ${synthetic[1]}.`)
+        }
+        // A synthetic ID usually names a VICE-only checkpoint, but if local
+        // metadata still knows it, remove its whole group so siblings do not
+        // linger behind stale metadata.
+        const localGroup = this.watchpointGroups.find((entry) => entry.ids.includes(checkpoint))
+        if (localGroup) return this.deleteWatchpointGroup(client, localGroup)
+        if (this.breakpoints.some((breakpoint) => breakpoint.id === checkpoint)) {
+          throw new Error(
+            `Checkpoint ${checkpoint} is an execution breakpoint; remove it with the breakpoint tool instead.`
+          )
+        }
+        const result = await this.deleteWatchpointCheckpoints([checkpoint], client)
+        this.removeWatchpointGroupMetadata(id)
+        this.broadcastMetadata()
+        return result
+      }
+      const group = this.watchpointGroups.find((entry) => entry.groupId === id)
+      if (!group) throw new Error(`No memory watchpoint matches "${id}".`)
+      return this.deleteWatchpointGroup(client, group)
+    }
+
+    if (!Number.isInteger(id) || id < 0 || id > 0xffffffff) {
+      throw new Error(`Invalid checkpoint number ${id}.`)
+    }
+    const group = this.watchpointGroups.find((entry) => entry.ids.includes(id))
+    if (!group) {
+      if (this.breakpoints.some((breakpoint) => breakpoint.id === id)) {
+        throw new Error(
+          `Checkpoint ${id} is an execution breakpoint; remove it with the breakpoint tool instead.`
+        )
+      }
+      const result = await this.deleteWatchpointCheckpoints([id], client)
+      this.broadcastMetadata()
+      return result
+    }
+    return this.deleteWatchpointGroup(client, group)
+  }
+
+  private async deleteWatchpointGroup(
+    client: ViceSessionClient,
+    group: MemoryWatchpointGroup
+  ): Promise<{ removed: number[]; failed: number[] }> {
+    const result = await this.deleteWatchpointCheckpoints([...group.ids], client)
+    this.removeWatchpointGroupMetadata(group.groupId)
     this.broadcastMetadata()
+    return result
+  }
+
+  /** Delete every checkpoint, collecting per-checkpoint failures. */
+  private async deleteWatchpointCheckpoints(
+    ids: readonly number[],
+    client: ViceSessionClient = this.requireClient()
+  ): Promise<{ removed: number[]; failed: number[] }> {
+    const removed: number[] = []
+    const failed: number[] = []
+    for (const checkpoint of ids) {
+      try {
+        await client.deleteCheckpoint(checkpoint)
+        removed.push(checkpoint)
+      } catch {
+        failed.push(checkpoint)
+      }
+    }
+    return { removed, failed }
+  }
+
+  /**
+   * Delete a temporary group after its first hit. Metadata goes away and the
+   * list is broadcast immediately; checkpoint deletes are best-effort but every
+   * member is attempted, so an access sibling is never left behind because the
+   * first delete failed. Concurrent callers share the in-flight cleanup so the
+   * control `wait` path can await deletes the hit event already started.
+   */
+  cleanupTemporaryGroup(groupId: string): Promise<void> {
+    const inFlight = this.watchpointCleanup.get(groupId)
+    if (inFlight !== undefined) return inFlight
+    const group = this.watchpointGroups.find((entry) => entry.groupId === groupId)
+    if (!group) return Promise.resolve()
+
+    const ids = [...group.ids]
+    this.removeWatchpointGroupMetadata(groupId)
+    this.broadcastMetadata()
+    const client = this.client
+
+    const cleanup = (async (): Promise<void> => {
+      if (!client) return
+      await this.deleteWatchpointCheckpoints(ids, client)
+    })().finally(() => {
+      this.watchpointCleanup.delete(groupId)
+    })
+    this.watchpointCleanup.set(groupId, cleanup)
+    return cleanup
+  }
+
+  /** Copies of the grouped watchpoint metadata (Task 16 reuses this). */
+  watchpointGroupsSnapshot(): MemoryWatchpointGroup[] {
+    return this.watchpointGroups.map((group) => ({ ...group, ids: [...group.ids] }))
+  }
+
+  /**
+   * Capture the user checkpoints whose VICE IDs a snapshot restore can
+   * invalidate. The returned arrays and group ID lists are copies so callers
+   * cannot mutate the session's live metadata.
+   */
+  snapshotKnownCheckpoints(): KnownCheckpointState {
+    return {
+      breakpoints: this.breakpoints.map((breakpoint) => ({ ...breakpoint })),
+      watchpoints: this.watchpoints.map((watchpoint) => ({ ...watchpoint })),
+      groups: this.watchpointGroupsSnapshot()
+    }
+  }
+
+  /**
+   * Delete every known user checkpoint before an UNDUMP. Deletes are
+   * best-effort: an ID VICE no longer knows must not stop the remaining
+   * deletes, and only successful deletions are counted. Local metadata is
+   * cleared and broadcast once even when some deletes fail.
+   */
+  async clearKnownCheckpoints(): Promise<number> {
+    const client = this.requireClient()
+    const ids = new Set<number>()
+    for (const breakpoint of this.breakpoints) ids.add(breakpoint.id)
+    for (const watchpoint of this.watchpoints) ids.add(watchpoint.id)
+
+    let removed = 0
+    for (const id of ids) {
+      try {
+        await client.deleteCheckpoint(id)
+        removed += 1
+      } catch {
+        // Already invalid in VICE; the restore still supersedes it.
+      }
+    }
+
+    this.clearCheckpointMetadata()
+    this.broadcastMetadata()
+    return removed
+  }
+
+  /**
+   * Recreate the checkpoints captured by `snapshotKnownCheckpoints` after an
+   * UNDUMP. Groups always get fresh checkpoint IDs. Individual failures are
+   * counted rather than thrown so the caller can report exactly what was
+   * restored. The CPU is left stopped by the caller.
+   */
+  async rearmKnownCheckpoints(
+    state: KnownCheckpointState
+  ): Promise<{ rearmed: number; failed: number }> {
+    const client = this.requireClient()
+    this.clearCheckpointMetadata()
+    let rearmed = 0
+    let failed = 0
+
+    for (const breakpoint of state.breakpoints) {
+      try {
+        const id = await client.setExecBreakpoint(breakpoint.addr, breakpoint.addr)
+        this.breakpoints = [...this.breakpoints, { id, addr: breakpoint.addr }]
+        this.checkpoint = id
+        rearmed += 1
+      } catch {
+        failed += 1
+      }
+    }
+
+    for (const group of state.groups) {
+      try {
+        const created = await this.createWatchpointGroup(
+          {
+            start: group.start,
+            end: group.end,
+            kind: group.kind,
+            ...(group.condition !== undefined ? { condition: group.condition } : {}),
+            temporary: group.temporary
+          },
+          false
+        )
+        rearmed += created.ids.length
+      } catch {
+        // One failed group can invalidate both checkpoints of an access pair.
+        failed += group.ids.length
+      }
+    }
+
+    for (const watchpoint of state.watchpoints) {
+      if (watchpoint.groupId !== undefined) continue
+      let id: number | undefined
+      try {
+        id = await client.setCheckpoint({
+          start: watchpoint.start,
+          end: watchpoint.end,
+          operation: watchpoint.kind === 'read' ? 0x01 : 0x02,
+          temporary: false
+        })
+        if (watchpoint.condition !== undefined) {
+          await client.setCondition(id, watchpoint.condition)
+        }
+        this.watchpoints = [
+          ...this.watchpoints,
+          {
+            id,
+            start: watchpoint.start,
+            end: watchpoint.end,
+            kind: watchpoint.kind,
+            ...(watchpoint.condition !== undefined ? { condition: watchpoint.condition } : {}),
+            // The wire checkpoint is always non-temporary (VICE 3.9 resumes on
+            // a temporary CHECKPOINT_SET), but local metadata keeps the requested
+            // flag so a restored temporary watchpoint is cleaned up after a hit.
+            temporary: watchpoint.temporary === true,
+            hits: 0
+          }
+        ]
+        rearmed += 1
+      } catch {
+        // A condition failure happens after CHECKPOINT_SET succeeded, so delete
+        // the orphaned checkpoint instead of leaking it in VICE.
+        if (id !== undefined) await client.deleteCheckpoint(id).catch(() => undefined)
+        failed += 1
+      }
+    }
+
+    this.broadcastMetadata()
+    return { rearmed, failed }
+  }
+
+  /** Drop every local checkpoint record without touching VICE. */
+  private clearCheckpointMetadata(): void {
+    this.checkpoint = undefined
+    this.breakpoints = []
+    this.watchpoints = []
+    this.watchpointGroups = []
+    this.watchpointCleanup.clear()
+  }
+
+  /**
+   * List load/store watchpoints, preferring VICE's authoritative checkpoint
+   * table and falling back to local metadata when VICE cannot list them.
+   * Execution checkpoints are never included.
+   */
+  async listWatchpoints(): Promise<{
+    groups: MemoryWatchpointGroup[]
+    watchpoints: MemoryWatchpointInfo[]
+  }> {
+    let checkpoints: CheckpointInfo[] | undefined
+    if (this.client?.listCheckpoints) {
+      try {
+        checkpoints = await this.client.listCheckpoints()
+      } catch {
+        checkpoints = undefined
+      }
+    }
+    if (checkpoints === undefined) return this.watchpointsFromMetadata()
+
+    const watchpoints: MemoryWatchpointInfo[] = []
+    for (const info of checkpoints) {
+      if (info.operation !== 0x01 && info.operation !== 0x02) continue
+      const metadata = this.watchpoints.find((entry) => entry.id === info.number)
+      watchpoints.push({
+        id: info.number,
+        groupId: metadata?.groupId ?? `checkpoint-${info.number}`,
+        start: info.start,
+        end: info.end,
+        kind: info.operation === 0x01 ? 'read' : 'write',
+        ...(metadata?.condition !== undefined ? { condition: metadata.condition } : {}),
+        temporary: metadata?.temporary ?? info.temporary,
+        hits: info.hitCount
+      })
+    }
+
+    return { groups: this.aggregateWatchpointGroups(watchpoints), watchpoints }
+  }
+
+  /**
+   * Increment local hit metadata for one checkpoint. A temporary group is
+   * scheduled for cleanup here, not only by the control wait path, so hits from
+   * `run`, timing tools or the desktop Run button also disappear after their
+   * first hit.
+   */
+  recordWatchpointHit(id: number): void {
+    const entry = this.watchpoints.find((watchpoint) => watchpoint.id === id)
+    if (!entry) return
+    entry.hits = (entry.hits ?? 0) + 1
+    if (entry.groupId === undefined) return
+    const group = this.watchpointGroups.find((candidate) => candidate.groupId === entry.groupId)
+    if (group) {
+      group.hits += 1
+      if (group.temporary) void this.cleanupTemporaryGroup(group.groupId)
+    }
+  }
+
+  /**
+   * Set the program counter through the text monitor. Hot reload uses this to
+   * jump to the newly injected entry point without restarting the machine.
+   */
+  async setPc(pc: number): Promise<void> {
+    if (!Number.isInteger(pc) || pc < 0 || pc > 0xffff) {
+      throw new Error(`Invalid program counter 0x${pc.toString(16)}; use 0x0000-0xffff.`)
+    }
+    await this.textCommand(`r pc=$${pc.toString(16).padStart(4, '0')}`)
   }
 
   /**
@@ -600,6 +1449,7 @@ export class ViceSession extends EventEmitter {
    */
   async stop(): Promise<void> {
     this.generation += 1
+    this.emitEmulatorChange()
     const client = this.client
     const child = this.child
     this.client = undefined
@@ -607,9 +1457,13 @@ export class ViceSession extends EventEmitter {
     this.checkpoint = undefined
     this.breakpoints = []
     this.watchpoints = []
+    this.watchpointGroups = []
+    this.watchpointCleanup.clear()
+    this.nextWatchpointGroup = 0
     this.lastScreenshot = undefined
     this.sysInjected = false
     this.basicRunPending = false
+    this.closeText()
 
     this.stopping = true
     try {
@@ -641,6 +1495,54 @@ export class ViceSession extends EventEmitter {
     }
 
     throw new Error(READY_TIMEOUT_MESSAGE)
+  }
+
+  /**
+   * Record the load address and payload length of the PRG this start will load.
+   * The monitor-load path already read the file, so reuse it; every other
+   * machine reads the header once, best-effort, before VICE autostarts it.
+   */
+  private captureStartLayout(prgPath: string | undefined, monitored?: MonitorLoadPrg): void {
+    if (!this.lastStartOptions) return
+
+    let loadAddress: number | undefined
+    let payloadLength: number | undefined
+    if (monitored) {
+      loadAddress = monitored.loadAddress
+      payloadLength = monitored.data.length
+    } else if (prgPath !== undefined) {
+      try {
+        const prg = this.deps.readPrgFile(prgPath)
+        if (prg.length >= 3) {
+          loadAddress = prg[0] | (prg[1] << 8)
+          payloadLength = prg.length - 2
+        }
+      } catch {
+        // Autostart reports an unreadable PRG itself, but the previous
+        // session's layout must not survive into this one.
+        this.clearStartLayout()
+        return
+      }
+    }
+
+    if (loadAddress === undefined || payloadLength === undefined) {
+      this.clearStartLayout()
+      return
+    }
+    this.lastStartOptions = {
+      ...this.lastStartOptions,
+      prgLoadAddress: loadAddress,
+      prgPayloadLength: payloadLength
+    }
+  }
+
+  /** Drop a captured layout that no longer describes the program being started. */
+  private clearStartLayout(): void {
+    if (!this.lastStartOptions) return
+    const next = { ...this.lastStartOptions }
+    delete next.prgLoadAddress
+    delete next.prgPayloadLength
+    this.lastStartOptions = next
   }
 
   /**
@@ -758,7 +1660,10 @@ export class ViceSession extends EventEmitter {
         stoppedJustEmitted = false
       })
     })
-    client.on('breakpointHit', () => {
+    client.on('breakpointHit', (event: { checkpoint: number }) => {
+      // Hit counts are metadata for list/wait and must be recorded even when
+      // the companion stopped event already produced the UI state below.
+      this.recordWatchpointHit(event.checkpoint)
       if (stoppedJustEmitted) return
       void this.handleStop(client)
     })
@@ -799,8 +1704,13 @@ export class ViceSession extends EventEmitter {
     this.checkpoint = undefined
     this.breakpoints = []
     this.watchpoints = []
+    this.watchpointGroups = []
+    this.watchpointCleanup.clear()
+    this.nextWatchpointGroup = 0
     this.sysInjected = false
     this.basicRunPending = false
+    this.closeText()
+    this.emitEmulatorChange()
     if (child) await terminateChild(child)
 
     // Keep the UI in a stopped state (Review Focus #5) but tell the user what
@@ -819,11 +1729,19 @@ export class ViceSession extends EventEmitter {
     }
   }
 
+  private closeText(): void {
+    const text = this.text
+    this.text = undefined
+    this.textReady = false
+    if (text) text.close()
+  }
+
   private async cleanup(
     client: ViceSessionClient | undefined,
     child: ChildProcess | undefined,
     quit: boolean
   ): Promise<void> {
+    if (quit) this.closeText()
     this.stopping = true
     try {
       if (quit && client) {
@@ -843,6 +1761,10 @@ export class ViceSession extends EventEmitter {
     return new Error(message)
   }
 
+  private emitEmulatorChange(): void {
+    this.emit(VICE_EMULATOR_CHANGE_EVENT)
+  }
+
   private setState(
     state: ViceSessionState,
     extra: { registers?: ViceRegisterMap; screenshot?: string; error?: string } = {}
@@ -852,6 +1774,73 @@ export class ViceSession extends EventEmitter {
     if (extra.screenshot) this.lastScreenshot = extra.screenshot
     if (extra.error !== undefined) this.lastError = extra.error
     this.broadcast(true)
+  }
+
+  /** Local metadata as the same shape VICE's checkpoint list produces. */
+  private watchpointsFromMetadata(): {
+    groups: MemoryWatchpointGroup[]
+    watchpoints: MemoryWatchpointInfo[]
+  } {
+    const watchpoints: MemoryWatchpointInfo[] = this.watchpoints.map((watchpoint) => ({
+      id: watchpoint.id,
+      groupId: watchpoint.groupId ?? `checkpoint-${watchpoint.id}`,
+      start: watchpoint.start,
+      end: watchpoint.end,
+      kind: watchpoint.kind,
+      ...(watchpoint.condition !== undefined ? { condition: watchpoint.condition } : {}),
+      temporary: watchpoint.temporary === true,
+      hits: watchpoint.hits ?? 0
+    }))
+    return { groups: this.aggregateWatchpointGroups(watchpoints), watchpoints }
+  }
+
+  /** Collapse checkpoint-level metadata into the groups an add created. */
+  private aggregateWatchpointGroups(watchpoints: MemoryWatchpointInfo[]): MemoryWatchpointGroup[] {
+    const groupOrder: string[] = []
+    const membersByGroup = new Map<string, MemoryWatchpointInfo[]>()
+    for (const watchpoint of watchpoints) {
+      let members = membersByGroup.get(watchpoint.groupId)
+      if (!members) {
+        members = []
+        membersByGroup.set(watchpoint.groupId, members)
+        groupOrder.push(watchpoint.groupId)
+      }
+      members.push(watchpoint)
+    }
+
+    return groupOrder.map((groupId) => {
+      const members = membersByGroup.get(groupId) ?? []
+      const metadata = this.watchpointGroups.find((group) => group.groupId === groupId)
+      const kinds = new Set(members.map((member) => member.kind))
+      const kind: ViceWatchpointAction =
+        metadata?.kind === 'access' || (kinds.has('read') && kinds.has('write'))
+          ? 'access'
+          : kinds.has('write')
+            ? 'write'
+            : 'read'
+      const condition =
+        metadata?.condition ?? members.find((member) => member.condition !== undefined)?.condition
+
+      return {
+        groupId,
+        ids: members.map((member) => member.id),
+        start: Math.min(...members.map((member) => member.start)),
+        end: Math.max(...members.map((member) => member.end)),
+        kind,
+        ...(condition !== undefined ? { condition } : {}),
+        temporary: metadata?.temporary ?? members.every((member) => member.temporary),
+        hits: members.reduce((sum, member) => sum + member.hits, 0)
+      }
+    })
+  }
+
+  /** Remove local metadata only; returns whether anything changed. */
+  private removeWatchpointGroupMetadata(groupId: string): boolean {
+    const hadWatchpoints = this.watchpoints.some((entry) => entry.groupId === groupId)
+    const hadGroup = this.watchpointGroups.some((entry) => entry.groupId === groupId)
+    this.watchpoints = this.watchpoints.filter((entry) => entry.groupId !== groupId)
+    this.watchpointGroups = this.watchpointGroups.filter((entry) => entry.groupId !== groupId)
+    return hadWatchpoints || hadGroup
   }
 
   /**

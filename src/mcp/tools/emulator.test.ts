@@ -2,10 +2,13 @@
 import { Buffer } from 'node:buffer'
 import { EventEmitter } from 'node:events'
 import { isAbsolute, join } from 'node:path'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import type { BasicTokenizer } from '../../core/main/build/adapters/petcat'
 import type { BuildAndRunDeps, BuildAndRunStartOptions } from '../../core/main/build/orchestrator'
 import type { ToolchainAdapter } from '../../core/main/build/toolchain'
+import type { ArtifactStore } from '../../core/main/vice/artifacts'
+import { ViceControl } from '../../core/main/vice/control'
+import type { VideoStandard } from '../../core/main/vice/machineProfiles'
 import type { ViceSession } from '../../core/main/vice/session'
 import type { ToolPermission } from '../../core/shared/ai'
 import type {
@@ -63,8 +66,16 @@ class FakeVice extends EventEmitter {
   emitStopOnRun = false
   /** Entry breakpoint armed by `start`, which stops the CPU on the next resume. */
   private entryStop: number | null = null
+  private pendingLine: number | undefined
   screenshot = 'data:image/png;base64,AAAA'
   private nextBreakpointId = 1
+
+  /** Text-monitor commands used by the control facade; not part of `calls`. */
+  get textClient(): { command: (command: string) => Promise<string> } {
+    return {
+      command: async (command: string) => (command === 'stopwatch' ? 'Stopwatch: 0' : '')
+    }
+  }
 
   async start(options: ViceStartOptions): Promise<void> {
     this.calls.push({ name: 'start', args: { ...options } })
@@ -124,6 +135,28 @@ class FakeVice extends EventEmitter {
     this.breakpoints = this.breakpoints.filter((breakpoint) => breakpoint.id !== id)
   }
 
+  async setCheckpoint(): Promise<number> {
+    return 1
+  }
+
+  async setCondition(_checkpoint: number, expression: string): Promise<void> {
+    const match = /RL == \$([0-9a-f]+)/.exec(expression)
+    this.pendingLine = match ? Number.parseInt(match[1], 16) : undefined
+  }
+
+  async waitForStop(): Promise<{
+    pc: number
+    checkpoint: number
+    registers: Record<string, number>
+  }> {
+    if (this.pendingLine !== undefined) this.registersValue.LIN = this.pendingLine
+    return {
+      pc: this.registersValue.PC ?? 0,
+      checkpoint: 1,
+      registers: { ...this.registersValue }
+    }
+  }
+
   async readMemory(start: number, end: number, io = false): Promise<number[]> {
     this.calls.push({ name: 'readMemory', args: { start, end, io } })
     this.monitorHalt()
@@ -175,8 +208,10 @@ interface FakeProject {
 interface FakeEnvironment {
   session: McpSession
   vice: FakeVice
+  control: ViceControl
   requests: BuildRequest[]
   startOptions: BuildAndRunStartOptions[]
+  recordedBuilds: BuildResult[]
 }
 
 interface FakeOptions {
@@ -184,6 +219,7 @@ interface FakeOptions {
   machine?: MachineId
   buildResult?: BuildResult
   headless?: boolean
+  videoStandard?: VideoStandard
 }
 
 function defaultBuildResult(prg = join(PROJECT_DIR, 'build/main.prg')): BuildResult {
@@ -208,6 +244,7 @@ function fakeEnvironment(options: FakeOptions = {}): FakeEnvironment {
   }
   const requests: BuildRequest[] = []
   const startOptions: BuildAndRunStartOptions[] = []
+  const recordedBuilds: BuildResult[] = []
 
   const adapter: ToolchainAdapter = {
     id: '64tass',
@@ -240,11 +277,21 @@ function fakeEnvironment(options: FakeOptions = {}): FakeEnvironment {
     ? project.entryFile
     : join(PROJECT_DIR, project.entryFile)
 
+  const videoStandard = options.videoStandard ?? 'PAL'
+  const control = new ViceControl({
+    session: vice as unknown as ViceSession,
+    artifacts: {} as ArtifactStore,
+    machine: project.config.machine,
+    videoStandard
+  })
+
   const session = {
     vice: vice as unknown as ViceSession,
     headless: options.headless ?? true,
     projectDir: PROJECT_DIR,
     config: project.config,
+    videoStandard,
+    control,
     context: () => ({
       projectDir: PROJECT_DIR,
       config: project.config,
@@ -252,6 +299,9 @@ function fakeEnvironment(options: FakeOptions = {}): FakeEnvironment {
     }),
     resolveEntry: async () => entryPath,
     buildDeps: () => deps,
+    recordBuild: (result: BuildResult) => {
+      recordedBuilds.push(result)
+    },
     withResume: async <T>(fn: () => Promise<T>): Promise<T> => {
       const wasRunning = vice.state === 'running'
       const result = await fn()
@@ -262,7 +312,7 @@ function fakeEnvironment(options: FakeOptions = {}): FakeEnvironment {
     dispose: () => vice.stop()
   } as unknown as McpSession
 
-  return { session, vice, requests, startOptions }
+  return { session, vice, control, requests, startOptions, recordedBuilds }
 }
 
 function findTool(name: string): McpToolDef {
@@ -272,7 +322,11 @@ function findTool(name: string): McpToolDef {
 }
 
 function context(session: McpSession): McpToolContext {
-  return { session, signal: new AbortController().signal }
+  return {
+    session,
+    signal: new AbortController().signal,
+    tools: new Map(emulatorTools().map((tool) => [tool.name, tool]))
+  }
 }
 
 async function callTool(name: string, args: unknown, session: McpSession): Promise<unknown> {
@@ -352,7 +406,7 @@ describe('emulator tool metadata', () => {
 
 describe('run', () => {
   test('builds with the resolved entry, starts VICE and reports its state', async () => {
-    const { session, vice, requests, startOptions } = fakeEnvironment()
+    const { session, vice, requests, startOptions, recordedBuilds } = fakeEnvironment()
 
     const result = await callTool('run', {}, session)
 
@@ -378,14 +432,17 @@ describe('run', () => {
       problems: [],
       prg: 'build/main.prg'
     })
+    // The build tool result feeds later symbol lookups.
+    expect(recordedBuilds).toEqual([defaultBuildResult()])
   })
 
-  test('a failed build never starts VICE', async () => {
+  test('a failed build never starts VICE and is still recorded', async () => {
     const problems: Problem[] = [
       { severity: 'error', file: 'main.asm', line: 2, message: 'bad opcode' }
     ]
-    const { session, vice, startOptions } = fakeEnvironment({
-      buildResult: { ok: false, problems, artifacts: {} }
+    const failed: BuildResult = { ok: false, problems, artifacts: {} }
+    const { session, vice, startOptions, recordedBuilds } = fakeEnvironment({
+      buildResult: failed
     })
 
     const result = await callTool('run', {}, session)
@@ -394,18 +451,18 @@ describe('run', () => {
     expect(vice.count('start')).toBe(0)
     expect(vice.count('stop')).toBe(0)
     expect(startOptions).toEqual([])
+    expect(recordedBuilds).toEqual([failed])
   })
 })
 
 describe('start', () => {
   test('stops first, then starts halted at the main label', async () => {
-    const { session, vice } = fakeEnvironment({
-      buildResult: {
-        ok: true,
-        problems: [],
-        artifacts: { prg: join(PROJECT_DIR, 'build/main.prg'), labels: { main: 0x0810 } }
-      }
-    })
+    const buildResult: BuildResult = {
+      ok: true,
+      problems: [],
+      artifacts: { prg: join(PROJECT_DIR, 'build/main.prg'), labels: { main: 0x0810 } }
+    }
+    const { session, vice, recordedBuilds } = fakeEnvironment({ buildResult })
     vice.state = 'running'
 
     const result = await callTool('start', {}, session)
@@ -417,7 +474,9 @@ describe('start', () => {
         prgPath: join(PROJECT_DIR, 'build/main.prg'),
         headless: true,
         runAddress: 0x0810,
-        breakpointAddr: 0x0810
+        breakpointAddr: 0x0810,
+        textMonitor: true,
+        videoStandard: 'pal'
       }
     ])
     expect(vice.count('run')).toBe(1)
@@ -429,6 +488,48 @@ describe('start', () => {
       entry: 0x0810,
       pc: 0x0810
     })
+    expect(recordedBuilds).toEqual([buildResult])
+  })
+
+  test('forwards the NTSC video standard to the spawned emulator', async () => {
+    const { session, vice } = fakeEnvironment({ videoStandard: 'NTSC' })
+
+    await callTool('start', {}, session)
+
+    const start = vice.argsFor('start')[0] as Record<string, unknown>
+    expect(start.machine).toBe('c64')
+    expect(start.videoStandard).toBe('ntsc')
+  })
+
+  test('resets control timing after a direct start', async () => {
+    const { session, vice, control } = fakeEnvironment()
+    vice.state = 'running'
+    await control.frameAdvance({ count: 1, align: false, resume: false })
+    expect(control.frame).toBe(1)
+    const reconfigure = vi.spyOn(control, 'reconfigure')
+    const reset = vi.spyOn(control, 'resetEpoch')
+
+    await callTool('start', {}, session)
+
+    expect(reconfigure).toHaveBeenCalledWith('c64', 'PAL')
+    expect(reset).toHaveBeenCalledTimes(1)
+    expect(control.frame).toBe(0)
+  })
+
+  test('a missing text monitor does not fail a direct start', async () => {
+    const { session, control } = fakeEnvironment()
+    vi.spyOn(control, 'resetEpoch').mockRejectedValue(
+      new Error('This VICE build does not expose the text monitor')
+    )
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    try {
+      const result = (await callTool('start', {}, session)) as { ok: boolean }
+      expect(result.ok).toBe(true)
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   test('falls back to the first label when main is absent', async () => {
@@ -453,7 +554,9 @@ describe('start', () => {
         prgPath: join(PROJECT_DIR, 'build/main.prg'),
         headless: false,
         runAddress: 0x0900,
-        breakpointAddr: 0x0900
+        breakpointAddr: 0x0900,
+        textMonitor: true,
+        videoStandard: 'pal'
       }
     ])
   })
@@ -478,6 +581,8 @@ describe('start', () => {
     expect(start.headless).toBe(false)
     expect(start.runAddress).toBeUndefined()
     expect(start.breakpointAddr).toBeUndefined()
+    expect(start.textMonitor).toBe(true)
+    expect(start.videoStandard).toBe('pal')
     expect(result).toEqual({
       ok: true,
       state: 'running',
@@ -486,19 +591,21 @@ describe('start', () => {
     })
   })
 
-  test('a failed build neither stops nor starts VICE', async () => {
+  test('a failed build neither stops nor starts VICE and is still recorded', async () => {
     const problems: Problem[] = [
       { severity: 'error', file: 'main.bas', line: 1, message: 'syntax error' }
     ]
-    const { session, vice } = fakeEnvironment({
+    const failed: BuildResult = { ok: false, problems, artifacts: {} }
+    const { session, vice, recordedBuilds } = fakeEnvironment({
       entryFile: 'main.bas',
-      buildResult: { ok: false, problems, artifacts: {} }
+      buildResult: failed
     })
 
     const result = await callTool('start', {}, session)
 
     expect(result).toEqual({ ok: false, state: 'idle', problems })
     expect(vice.calls).toEqual([])
+    expect(recordedBuilds).toEqual([failed])
   })
 })
 

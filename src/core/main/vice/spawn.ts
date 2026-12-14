@@ -80,11 +80,18 @@ export interface SpawnViceOptions {
   machine: MachineId
   prg?: string
   headless: boolean
+  textMonitor?: boolean
+  soundDevice?: string
+  soundArg?: string
+  videoStandard?: 'pal' | 'ntsc'
+  /** Explicit VICE machine model passed as `-model`. */
+  model?: string
 }
 
 export interface SpawnViceResult {
   child: ChildProcess
   port: number
+  textPort?: number
   env: NodeJS.ProcessEnv
 }
 
@@ -115,6 +122,12 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
   }
 
   const port = await allocateFreePort()
+  let textPort: number | undefined
+  if (options.textMonitor) {
+    do {
+      textPort = await allocateFreePort()
+    } while (textPort === port)
+  }
   const baseEnv: NodeJS.ProcessEnv = { ...process.env }
   if (options.headless) {
     // SDL builds use these; GTK builds ignore them and rely on -gtkbackend.
@@ -135,7 +148,13 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
     port,
     headless: options.headless,
     gtkBackend,
-    console: !hasDisplay()
+    console: !hasDisplay(),
+    textMonitor: options.textMonitor,
+    textPort,
+    soundDevice: options.soundDevice,
+    soundArg: options.soundArg,
+    videoStandard: options.videoStandard,
+    model: options.model
   })
   const child = spawn(binary, args, {
     shell: false,
@@ -170,5 +189,5 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
     }
   }
 
-  return { child, port, env }
+  return { child, port, ...(textPort !== undefined ? { textPort } : {}), env }
 }

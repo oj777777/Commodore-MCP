@@ -13,14 +13,22 @@ import {
 import type { JsonRpcId, JsonRpcNotification, JsonRpcRequest } from './protocol'
 import { NO_PROJECT_MESSAGE } from './session'
 import type { McpSession } from './session'
-import type { McpToolContext, McpToolDef } from './tools/types'
+import type { McpImage, McpToolContext, McpToolDef } from './tools/types'
 
 export const SERVER_NAME = 'commodore-studio'
+export const MAX_INLINE_IMAGES = 8
 
-const INSTRUCTIONS = 'Build, run and debug Commodore 64 projects with Commodore Studio.'
+const INSTRUCTIONS =
+  'Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore Studio.'
 const UNKNOWN_RESOURCE_MESSAGE = 'Unknown resource URI.'
 const NUL_PATH_MESSAGE = 'The resource path contains a NUL byte.'
 const CANCELLED_MESSAGE = 'Run cancelled.'
+const TOO_MANY_IMAGES_MESSAGE = `A tool can return at most ${MAX_INLINE_IMAGES} inline images.`
+const BOTH_IMAGE_SEAMS_MESSAGE = 'A tool must return __mcpImage or __mcpImages, not both.'
+const IMAGES_NOT_ARRAY_MESSAGE = 'A tool must return __mcpImages as an array.'
+const INVALID_IMAGE_MESSAGE =
+  'A tool returned an invalid __mcpImages entry: expected { data: string, mimeType: string }.'
+const IMAGE_SEAM_KEYS = new Set(['__mcpImage', '__mcpImages'])
 
 const RESOURCE_LIST = [
   {
@@ -45,8 +53,8 @@ const RESOURCE_TEMPLATES = [
 
 const PERMISSION_FLAGS: Partial<Record<ToolPermission, string>> = {
   write: '--project-write',
-  'emulator-control': '--emulator-control',
-  'emulator-write': '--full'
+  'emulator-control': '--emulator-control or --agent',
+  'emulator-write': '--full or --agent'
 }
 
 export interface McpServerOptions {
@@ -93,9 +101,9 @@ function errorMessage(error: unknown): string {
 }
 
 function permissionMessage(name: string, permission: ToolPermission): string {
-  const base = `Tool "${name}" needs the ${permission} permission.`
+  const base = `Tool "${name}" needs the ${permission} permission`
   const flag = PERMISSION_FLAGS[permission]
-  return flag ? `${base} Start the server with ${flag}.` : base
+  return flag ? `${base}; start the server with ${flag}.` : `${base}.`
 }
 
 function errorContent(message: string): ToolResultEnvelope {
@@ -103,37 +111,60 @@ function errorContent(message: string): ToolResultEnvelope {
 }
 
 function successContent(value: unknown): ToolResultEnvelope {
-  const image = imageFrom(value)
-  if (image) {
-    return {
-      content: [
-        { type: 'image', data: image.data, mimeType: image.mimeType },
-        { type: 'text', text: JSON.stringify(image.remaining) }
-      ]
-    }
+  const images = imagesFrom(value)
+  const text = stringifyResult(value)
+  const textBlock: TextContent = { type: 'text', text: text === undefined ? 'null' : text }
+  if (!images) return { content: [textBlock] }
+  return {
+    content: [...images.map((image): ImageContent => ({ type: 'image', ...image })), textBlock]
   }
-  const text = JSON.stringify(value)
-  return { content: [{ type: 'text', text: text === undefined ? 'null' : text }] }
 }
 
-interface ImageResult {
-  data: string
-  mimeType: string
-  remaining: Record<string, unknown>
-}
-
-/** Recognise the screenshot seam without leaking `__mcpImage` into the text block. */
-function imageFrom(value: unknown): ImageResult | null {
-  if (!isRecord(value)) return null
-  const image = value.__mcpImage
-  if (!isRecord(image) || typeof image.data !== 'string' || typeof image.mimeType !== 'string') {
+function asImage(value: unknown): McpImage | null {
+  if (!isRecord(value) || typeof value.data !== 'string' || typeof value.mimeType !== 'string') {
     return null
   }
-  const remaining: Record<string, unknown> = {}
-  for (const [key, entry] of Object.entries(value)) {
-    if (key !== '__mcpImage') remaining[key] = entry
+  return { data: value.data, mimeType: value.mimeType }
+}
+
+/**
+ * Recognise the screenshot seams. `__mcpImages` wins when present and non-empty,
+ * while a legacy `__mcpImage` keeps returning exactly one block. An empty
+ * `__mcpImages` array is treated as absent so the legacy seam still works.
+ */
+function imagesFrom(value: unknown): McpImage[] | null {
+  if (!isRecord(value)) return null
+
+  const multiple = value.__mcpImages
+  if (multiple !== undefined && !Array.isArray(multiple)) {
+    throw new Error(IMAGES_NOT_ARRAY_MESSAGE)
   }
-  return { data: image.data, mimeType: image.mimeType, remaining }
+
+  const entries = Array.isArray(multiple) ? multiple : []
+  if (entries.length > 0) {
+    if (value.__mcpImage !== undefined) throw new Error(BOTH_IMAGE_SEAMS_MESSAGE)
+    // Validate every entry before applying the cap: a malformed ninth entry
+    // must report the malformed entry rather than the image count.
+    const images = entries.map((entry): McpImage => {
+      const image = asImage(entry)
+      if (!image) throw new Error(INVALID_IMAGE_MESSAGE)
+      return image
+    })
+    if (images.length > MAX_INLINE_IMAGES) throw new Error(TOO_MANY_IMAGES_MESSAGE)
+    return images
+  }
+
+  const single = asImage(value.__mcpImage)
+  return single ? [single] : null
+}
+
+/**
+ * Serialise the result while dropping every image seam, at any depth. Using a
+ * replacer keeps `Date`, `Buffer` and other `toJSON` behaviour intact instead of
+ * rebuilding objects by hand.
+ */
+function stringifyResult(value: unknown): string | undefined {
+  return JSON.stringify(value, (key, entry) => (IMAGE_SEAM_KEYS.has(key) ? undefined : entry))
 }
 
 function resultReply(id: JsonRpcId, result: unknown): string[] {
@@ -152,6 +183,7 @@ function errorReply(id: JsonRpcId | null, code: number, message: string): string
 export class McpServer {
   private readonly session: McpSession
   private readonly tools: McpToolDef[]
+  private readonly toolMap: ReadonlyMap<string, McpToolDef>
   private readonly version: string
   private initializedValue = false
   private shuttingDownValue = false
@@ -162,6 +194,7 @@ export class McpServer {
   constructor(options: McpServerOptions) {
     this.session = options.session
     this.tools = options.tools
+    this.toolMap = new Map(this.tools.map((tool) => [tool.name, tool]))
     this.version = options.version
   }
 
@@ -343,7 +376,8 @@ export class McpServer {
 
         const context: McpToolContext = {
           session: this.session,
-          signal: controller.signal
+          signal: controller.signal,
+          tools: this.toolMap
         }
         try {
           const value = await tool.execute(args, context)
@@ -453,7 +487,8 @@ export class McpServer {
     const args = tool.parse({ path })
     const result = await tool.execute(args, {
       session: this.session,
-      signal: new AbortController().signal
+      signal: new AbortController().signal,
+      tools: this.toolMap
     })
     if (!isRecord(result) || typeof result.content !== 'string') {
       throw new Error('The file_read tool returned no content.')

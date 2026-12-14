@@ -2,10 +2,23 @@
 import type { ToolPermission } from '../../core/shared/ai'
 import type { McpSession } from '../session'
 
-/** Everything a tool needs to reach the open project and the emulator. */
+/** One inline image returned through the MCP result seam. */
+export interface McpImage {
+  data: string
+  mimeType: string
+}
+
+/** Fields a tool may attach to its result to return one or more inline images. */
+export interface ImageResult {
+  __mcpImage?: McpImage
+  __mcpImages?: McpImage[]
+}
+
+/** Everything a tool needs to reach the open project, the emulator and other tools. */
 export interface McpToolContext {
   session: McpSession
   signal: AbortSignal
+  tools: ReadonlyMap<string, McpToolDef>
 }
 
 /**

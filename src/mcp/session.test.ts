@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ToolPermission } from '../core/shared/ai'
-import type { ProjectConfig, ViceSessionState } from '../core/shared/types'
+import type { BuildResult, ProjectConfig, ViceSessionState } from '../core/shared/types'
 import { getActiveProjectDir, setActiveProjectDir } from '../core/main/project/manager'
+import { ViceControl } from '../core/main/vice/control'
 import type { ViceSession } from '../core/main/vice/session'
 import { McpSession } from './session'
 
@@ -20,17 +22,66 @@ interface FakeViceCalls {
   order: string[]
 }
 
-function fakeVice(state: ViceSessionState = 'idle'): {
+interface FakeViceOptions {
+  textClient?: { command: (command: string) => Promise<string> } | null
+  registers?: Record<string, number>
+  /** Override whether a monitor client is attached; defaults to live states. */
+  client?: boolean
+  checkpoint?: number
+}
+
+function fakeVice(
+  state: ViceSessionState = 'idle',
+  options: FakeViceOptions = {}
+): {
   vice: ViceSession
   calls: FakeViceCalls
 } {
   const calls: FakeViceCalls = { start: [], run: 0, stop: 0, order: [] }
+  const checkpointId = options.checkpoint ?? 7
+  let rasterLine = options.registers?.LIN ?? 250
+  let pendingLine: number | undefined
   const vice = {
     state,
+    client:
+      (options.client ?? (state === 'running' || state === 'stopped'))
+        ? { attached: true }
+        : undefined,
+    textClient: options.textClient ?? null,
+    get live(): boolean {
+      return this.client !== undefined && (this.state === 'running' || this.state === 'stopped')
+    },
+    async registers(): Promise<Record<string, number>> {
+      return { ...(options.registers ?? {}), LIN: rasterLine }
+    },
+    async setCheckpoint(): Promise<number> {
+      return checkpointId
+    },
+    async setCondition(_checkpoint: number, expression: string): Promise<void> {
+      const match = /RL == \$([0-9a-f]+)/.exec(expression)
+      pendingLine = match ? Number.parseInt(match[1], 16) : undefined
+    },
+    async waitForStop(): Promise<{
+      pc: number
+      checkpoint: number
+      registers: Record<string, number>
+    }> {
+      if (pendingLine !== undefined) rasterLine = pendingLine
+      return {
+        pc: 0x1000,
+        checkpoint: checkpointId,
+        registers: { ...(options.registers ?? {}), LIN: rasterLine }
+      }
+    },
+    async removeBreakpoint(): Promise<void> {
+      return Promise.resolve()
+    },
     async start(options: unknown): Promise<void> {
+      if (this.live) return
       calls.start.push(options)
       calls.order.push('start')
       this.state = 'running'
+      this.client = { attached: true }
     },
     async run(): Promise<void> {
       calls.run += 1
@@ -41,15 +92,18 @@ function fakeVice(state: ViceSessionState = 'idle'): {
       calls.stop += 1
       calls.order.push('stop')
       this.state = 'idle'
+      this.client = undefined
     }
   }
   return { vice: vice as unknown as ViceSession, calls }
 }
 
 let root = ''
+let artifactsRoot = ''
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'cs-session-'))
+  artifactsRoot = join(root, 'artifacts')
   setActiveProjectDir(null)
 })
 
@@ -82,6 +136,8 @@ function makeSession(
     projectDir?: string
     headless?: boolean
     entryFile?: string
+    artifactDir?: string
+    useDefaultArtifactRoot?: boolean
     vice?: ViceSession
   } = {}
 ): { session: McpSession; calls: FakeViceCalls } {
@@ -91,9 +147,26 @@ function makeSession(
     headless: options.headless ?? true,
     permissions: READ_ONLY,
     entryFile: options.entryFile,
+    // Never write artifacts to the real cache in unit tests.
+    artifactDir: options.useDefaultArtifactRoot
+      ? undefined
+      : (options.artifactDir ?? artifactsRoot),
     vice: options.vice ?? fake.vice
   })
   return { session, calls: fake.calls }
+}
+
+function buildResult(overrides: Partial<BuildResult> = {}): BuildResult {
+  return {
+    ok: true,
+    problems: [],
+    artifacts: {},
+    ...overrides
+  }
+}
+
+function projectHash(projectDir: string): string {
+  return createHash('sha256').update(projectDir).digest('hex').slice(0, 16)
 }
 
 describe('McpSession project state', () => {
@@ -353,6 +426,297 @@ describe('McpSession.withResume', () => {
   })
 })
 
+describe('McpSession artifacts and build state', () => {
+  test('creates an artifact store at the per-project cache root', () => {
+    writeProject(root)
+    const home = join(root, 'home')
+    mkdirSync(home, { recursive: true })
+    const originalHome = process.env.HOME
+    const originalUserProfile = process.env.USERPROFILE
+    process.env.HOME = home
+    process.env.USERPROFILE = home
+
+    try {
+      const { session } = makeSession({ projectDir: root, useDefaultArtifactRoot: true })
+
+      const expected = join(home, '.cache', 'commodore-studio-mcp', projectHash(root))
+      expect(session.artifacts.root).toBe(expected)
+      expect(session.artifacts.projectDir).toBe(root)
+      expect(statSync(session.artifacts.root).isDirectory()).toBe(true)
+    } finally {
+      if (originalHome === undefined) delete process.env.HOME
+      else process.env.HOME = originalHome
+      if (originalUserProfile === undefined) delete process.env.USERPROFILE
+      else process.env.USERPROFILE = originalUserProfile
+    }
+  })
+
+  test('honours an --artifact-dir override exactly', () => {
+    writeProject(root)
+    const artifactDir = join(root, 'custom-artifacts')
+    const { session } = makeSession({ projectDir: root, artifactDir })
+
+    expect(session.artifacts.root).toBe(artifactDir)
+    expect(session.artifacts.root).not.toContain(projectHash(root))
+  })
+
+  test('openProject rebuilds a default artifact store for the new project', async () => {
+    const home = join(root, 'home')
+    mkdirSync(home, { recursive: true })
+    const originalHome = process.env.HOME
+    const originalUserProfile = process.env.USERPROFILE
+    process.env.HOME = home
+    process.env.USERPROFILE = home
+
+    try {
+      const first = join(root, 'first')
+      const second = join(root, 'second')
+      writeProject(first)
+      writeProject(second)
+      const { session } = makeSession({ projectDir: first, useDefaultArtifactRoot: true })
+      session.recordBuild(buildResult({ artifacts: { labels: { main: 0x0810 } } }))
+      expect(session.artifacts.root).toBe(
+        join(home, '.cache', 'commodore-studio-mcp', projectHash(first))
+      )
+
+      await session.openProject(second)
+
+      const expected = join(home, '.cache', 'commodore-studio-mcp', projectHash(second))
+      expect(session.artifacts.root).toBe(expected)
+      expect(session.artifacts.projectDir).toBe(second)
+      expect(session.control.artifacts).toBe(session.artifacts)
+      expect(statSync(expected).isDirectory()).toBe(true)
+      expect(session.lastBuild).toBeUndefined()
+      expect(session.symbols).toBeUndefined()
+    } finally {
+      if (originalHome === undefined) delete process.env.HOME
+      else process.env.HOME = originalHome
+      if (originalUserProfile === undefined) delete process.env.USERPROFILE
+      else process.env.USERPROFILE = originalUserProfile
+    }
+  })
+
+  test('openProject keeps an explicit --artifact-dir override and clears build state', async () => {
+    const first = join(root, 'first')
+    const second = join(root, 'second')
+    writeProject(first)
+    writeProject(second)
+    const artifactDir = join(root, 'custom-artifacts')
+    const { session } = makeSession({ projectDir: first, artifactDir })
+    session.recordBuild(buildResult({ artifacts: { labels: { main: 0x0810 } } }))
+
+    await session.openProject(second)
+
+    expect(session.artifacts.root).toBe(artifactDir)
+    expect(session.artifacts.projectDir).toBe(second)
+    expect(session.control.artifacts).toBe(session.artifacts)
+    expect(session.lastBuild).toBeUndefined()
+    expect(session.symbols).toBeUndefined()
+  })
+
+  test('openProject reconfigures control geometry for the new machine', async () => {
+    const vic20 = join(root, 'vic20')
+    writeProject(vic20, { machine: 'vic20' })
+    const { session } = makeSession({
+      vice: fakeVice('idle', {
+        registers: { LIN: 0, CYC: 0 },
+        textClient: { command: async () => 'Stopwatch: 10' } as never
+      }).vice
+    })
+
+    await session.openProject(vic20)
+
+    const timing = await session.control.timing()
+    expect(timing.cyclesPerLine).toBeNull()
+    expect(timing.linesPerFrame).toBeNull()
+    expect(timing.frameBoundaryLine).toBe(250)
+  })
+
+  test('startVice reconfigures control geometry for NTSC', async () => {
+    const { session } = makeSession({
+      vice: fakeVice('idle', {
+        registers: { LIN: 0, CYC: 0 },
+        textClient: { command: async () => 'Stopwatch: 10' } as never
+      }).vice
+    })
+
+    await session.buildDeps().startVice({
+      machine: 'c64',
+      prgPath: '/tmp/game.prg',
+      videoStandard: 'ntsc'
+    })
+
+    const timing = await session.control.timing()
+    expect(timing.videoStandard).toBe('NTSC')
+    expect(timing.cyclesPerLine).toBe(65)
+    expect(timing.linesPerFrame).toBe(263)
+  })
+
+  test('recordBuild stores a successful build and its symbol index', () => {
+    writeProject(root)
+    const { session } = makeSession({ projectDir: root })
+    const result = buildResult({
+      artifacts: { prg: '/tmp/game.prg', labels: { main: 0x0810, loop: 0x0816 } }
+    })
+
+    expect(session.lastBuild).toBeUndefined()
+    expect(session.symbols).toBeUndefined()
+
+    session.recordBuild(result)
+
+    expect(session.lastBuild).toBe(result)
+    expect(session.symbols?.size).toBe(2)
+    expect(session.symbols?.lookup('main', 'exact').matches[0]).toMatchObject({
+      name: 'main',
+      address: 0x0810
+    })
+  })
+
+  test('a successful build without labels keeps the previous symbol index', () => {
+    writeProject(root)
+    const { session } = makeSession({ projectDir: root })
+    const withLabels = buildResult({ artifacts: { labels: { main: 0x0810 } } })
+    session.recordBuild(withLabels)
+    const previousSymbols = session.symbols
+
+    const withoutLabels = buildResult({ artifacts: { prg: '/tmp/game.prg' } })
+    session.recordBuild(withoutLabels)
+
+    expect(session.lastBuild).toBe(withoutLabels)
+    expect(session.symbols).toBe(previousSymbols)
+    expect(session.symbols?.lookup('main', 'exact').matches).toHaveLength(1)
+  })
+
+  test('a successful build with labels replaces the symbol index', () => {
+    writeProject(root)
+    const { session } = makeSession({ projectDir: root })
+    session.recordBuild(buildResult({ artifacts: { labels: { old: 0x1000 } } }))
+    const previousSymbols = session.symbols
+
+    session.recordBuild(buildResult({ artifacts: { labels: { main: 0x2000 } } }))
+
+    expect(session.symbols).not.toBe(previousSymbols)
+    expect(session.symbols?.lookup('old', 'exact').matches).toHaveLength(0)
+    expect(session.symbols?.lookup('main', 'exact').matches[0]).toMatchObject({
+      address: 0x2000
+    })
+  })
+
+  test('a failed build leaves the last build and symbols untouched', () => {
+    writeProject(root)
+    const { session } = makeSession({ projectDir: root })
+    const previousBuild = buildResult({ artifacts: { labels: { main: 0x0810 } } })
+    session.recordBuild(previousBuild)
+    const previousSymbols = session.symbols
+
+    const failed = buildResult({
+      ok: false,
+      problems: [{ severity: 'error', file: join(root, 'main.asm'), line: 1, message: 'bad' }]
+    })
+    session.recordBuild(failed)
+
+    expect(session.lastBuild).toBe(previousBuild)
+    expect(session.symbols).toBe(previousSymbols)
+  })
+
+  test('recordBuild forwards only successful builds to control', () => {
+    writeProject(root)
+    const { session } = makeSession({ projectDir: root })
+    const setBuild = vi.spyOn(session.control, 'setBuild')
+    const success = buildResult({
+      artifacts: { prg: '/tmp/game.prg', labels: { main: 0x0810 } }
+    })
+
+    session.recordBuild(success)
+    expect(setBuild).toHaveBeenCalledTimes(1)
+    expect(setBuild).toHaveBeenCalledWith(success)
+
+    const failed = buildResult({
+      ok: false,
+      problems: [{ severity: 'error', file: join(root, 'main.asm'), line: 1, message: 'bad' }]
+    })
+    session.recordBuild(failed)
+
+    expect(setBuild).toHaveBeenCalledTimes(1)
+    expect(setBuild).toHaveBeenCalledWith(success)
+  })
+
+  test('openProject clears the control build with the project state', async () => {
+    const first = join(root, 'first')
+    const second = join(root, 'second')
+    writeProject(first)
+    writeProject(second)
+    const { session } = makeSession({ projectDir: first })
+    const setBuild = vi.spyOn(session.control, 'setBuild')
+    const previous = buildResult({ artifacts: { labels: { main: 0x0810 } } })
+
+    session.recordBuild(previous)
+    await session.openProject(second)
+
+    expect(setBuild).toHaveBeenNthCalledWith(1, previous)
+    expect(setBuild).toHaveBeenNthCalledWith(2, undefined)
+  })
+})
+
+describe('McpSession control', () => {
+  test('creates a ViceControl with the project machine and PAL by default', async () => {
+    writeProject(root)
+    const fake = fakeVice('stopped', {
+      textClient: { command: async () => 'Stopwatch: 3,577,393' },
+      registers: { LIN: 250, CYC: 9 }
+    })
+    const session = new McpSession({
+      projectDir: root,
+      headless: true,
+      permissions: READ_ONLY,
+      artifactDir: artifactsRoot,
+      vice: fake.vice
+    })
+
+    expect(session.control).toBeInstanceOf(ViceControl)
+    await expect(session.control.timing()).resolves.toEqual({
+      cycles: 3577393,
+      frame: 0,
+      rasterLine: 250,
+      rasterCycle: 9,
+      videoStandard: 'PAL',
+      cyclesPerLine: 63,
+      linesPerFrame: 312,
+      frameBoundaryLine: 250,
+      atFrameBoundary: true
+    })
+  })
+
+  test('uses the machine override and explicit video standard', async () => {
+    writeProject(root)
+    const fake = fakeVice('stopped', {
+      textClient: { command: async () => 'Stopwatch: 4096' },
+      registers: { LIN: 12, CYC: 4 }
+    })
+    const session = new McpSession({
+      projectDir: root,
+      headless: true,
+      permissions: READ_ONLY,
+      artifactDir: artifactsRoot,
+      machine: 'vic20',
+      videoStandard: 'ntsc',
+      vice: fake.vice
+    })
+
+    await expect(session.control.timing()).resolves.toEqual({
+      cycles: 4096,
+      frame: 0,
+      rasterLine: 12,
+      rasterCycle: 4,
+      videoStandard: 'NTSC',
+      cyclesPerLine: null,
+      linesPerFrame: null,
+      frameBoundaryLine: 250,
+      atFrameBoundary: false
+    })
+  })
+})
+
 describe('McpSession.buildDeps', () => {
   test('builds the orchestrator dependencies and forwards headless to startVice', async () => {
     const fake = fakeVice()
@@ -374,7 +738,9 @@ describe('McpSession.buildDeps', () => {
         machine: 'c64',
         prgPath: '/tmp/game.prg',
         headless: true,
-        runAddress: 0x0810
+        runAddress: 0x0810,
+        textMonitor: true,
+        videoStandard: 'pal'
       }
     ])
   })
@@ -394,9 +760,165 @@ describe('McpSession.buildDeps', () => {
         machine: 'c64',
         prgPath: '/tmp/game.prg',
         headless: false,
-        runAddress: undefined
+        runAddress: undefined,
+        textMonitor: true,
+        videoStandard: 'pal'
       }
     ])
+  })
+
+  test('forwards video, sound and model options to startVice', async () => {
+    const fake = fakeVice()
+    const session = new McpSession({
+      headless: true,
+      permissions: READ_ONLY,
+      vice: fake.vice
+    })
+
+    await session.buildDeps().startVice({
+      machine: 'c64',
+      prgPath: '/tmp/game.prg',
+      runAddress: 0x0810,
+      videoStandard: 'ntsc',
+      soundDevice: 'wav',
+      soundArg: '/tmp/out.wav',
+      model: 'c64c'
+    })
+
+    expect(fake.calls.start).toEqual([
+      {
+        machine: 'c64',
+        prgPath: '/tmp/game.prg',
+        headless: true,
+        runAddress: 0x0810,
+        textMonitor: true,
+        videoStandard: 'ntsc',
+        soundDevice: 'wav',
+        soundArg: '/tmp/out.wav',
+        model: 'c64c'
+      }
+    ])
+  })
+
+  test('resets the stopwatch epoch after a fresh start', async () => {
+    const fake = fakeVice('idle', {
+      textClient: { command: async () => 'Stopwatch: 10' },
+      registers: { LIN: 250, CYC: 0 }
+    })
+    const session = new McpSession({
+      headless: true,
+      permissions: READ_ONLY,
+      vice: fake.vice
+    })
+    const reset = vi.spyOn(session.control, 'resetEpoch')
+
+    await session.buildDeps().startVice({ machine: 'c64', prgPath: '/tmp/game.prg' })
+
+    expect(reset).toHaveBeenCalledTimes(1)
+    expect(session.control.frame).toBe(0)
+    expect(session.control.boundaryLine).toBe(250)
+  })
+
+  test('a live no-op preserves frame, boundary and video standard without reconfiguring', async () => {
+    const fake = fakeVice('running', {
+      textClient: { command: async () => 'Stopwatch: 0' },
+      registers: { LIN: 250, CYC: 0 }
+    })
+    const session = new McpSession({
+      headless: true,
+      permissions: READ_ONLY,
+      vice: fake.vice
+    })
+    await session.control.frameAdvance({
+      count: 1,
+      boundaryLine: 200,
+      align: false,
+      resume: false
+    })
+    expect(session.control.frame).toBe(1)
+    expect(session.control.boundaryLine).toBe(200)
+
+    const reconfigure = vi.spyOn(session.control, 'reconfigure')
+    const reset = vi.spyOn(session.control, 'resetEpoch')
+
+    await session.buildDeps().startVice({
+      machine: 'c64',
+      prgPath: '/tmp/game.prg',
+      videoStandard: 'ntsc'
+    })
+
+    expect(reconfigure).not.toHaveBeenCalled()
+    expect(reset).not.toHaveBeenCalled()
+    expect(fake.calls.start).toHaveLength(0)
+    expect(session.control.frame).toBe(1)
+    expect(session.control.boundaryLine).toBe(200)
+    const timing = await session.control.timing()
+    expect(timing.frame).toBe(1)
+    expect(timing.videoStandard).toBe('PAL')
+  })
+
+  test.each([
+    { label: 'error', state: 'error' as const, client: undefined },
+    { label: 'disconnected stopped', state: 'stopped' as const, client: false }
+  ])('resets control timing once when starting from $label', async ({ state, client }) => {
+    const fake = fakeVice(state, {
+      textClient: { command: async () => 'Stopwatch: 0' },
+      registers: { LIN: 250, CYC: 0 },
+      client
+    })
+    const session = new McpSession({
+      headless: true,
+      permissions: READ_ONLY,
+      vice: fake.vice
+    })
+    const reconfigure = vi.spyOn(session.control, 'reconfigure')
+    const reset = vi.spyOn(session.control, 'resetEpoch')
+
+    await session.buildDeps().startVice({ machine: 'c64', prgPath: '/tmp/game.prg' })
+
+    expect(reconfigure).toHaveBeenCalledTimes(1)
+    expect(reconfigure).toHaveBeenCalledWith('c64', 'PAL')
+    expect(reset).toHaveBeenCalledTimes(1)
+    expect(session.control.frame).toBe(0)
+  })
+
+  test('forwards the session video standard when the request omits one', async () => {
+    const fake = fakeVice('idle', {
+      textClient: { command: async () => 'Stopwatch: 0' },
+      registers: { LIN: 250, CYC: 0 }
+    })
+    const session = new McpSession({
+      headless: true,
+      permissions: READ_ONLY,
+      videoStandard: 'ntsc',
+      vice: fake.vice
+    })
+
+    await session.buildDeps().startVice({ machine: 'c64', prgPath: '/tmp/game.prg' })
+
+    expect(fake.calls.start).toHaveLength(1)
+    expect(fake.calls.start[0]).toMatchObject({ videoStandard: 'ntsc' })
+    expect(session.videoStandard).toBe('NTSC')
+  })
+
+  test('starts successfully when the stopwatch epoch cannot be reset', async () => {
+    const fake = fakeVice('idle')
+    const session = new McpSession({
+      headless: true,
+      permissions: READ_ONLY,
+      vice: fake.vice
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    try {
+      await expect(
+        session.buildDeps().startVice({ machine: 'c64', prgPath: '/tmp/game.prg' })
+      ).resolves.toBeUndefined()
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(fake.calls.start).toHaveLength(1)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   test('wires runVice and stopVice to the same session', async () => {

@@ -54,6 +54,38 @@ export interface BreakpointHitEvent {
   pc: number
 }
 
+/** One checkpoint as reported by a VICE 0x11 checkpoint-info event. */
+export interface CheckpointInfo {
+  number: number
+  hit: boolean
+  start: number
+  end: number
+  stop: boolean
+  enabled: boolean
+  operation: number
+  temporary: boolean
+  hitCount: number
+  ignoreCount: number
+  hasCondition: boolean
+  memspace: number
+}
+
+/** Options for VICE's 0x12 checkpoint command. */
+export interface CheckpointOptions {
+  start: number
+  end: number
+  operation: 0x01 | 0x02 | 0x04
+  stop?: boolean
+  enabled?: boolean
+  temporary?: boolean
+  memspace?: number
+}
+
+export interface ViceResource {
+  type: 0 | 1
+  value: string | number
+}
+
 export interface DisconnectedEvent {
   reason: string
 }
@@ -64,7 +96,17 @@ interface PendingRequest {
   timer: NodeJS.Timeout
 }
 
+interface CheckpointListState {
+  requestFrames: CheckpointInfo[]
+  eventFrames: CheckpointInfo[]
+}
+
 const EVENT_REQUEST_ID = 0xffffffff
+/** Commands the shared binary-monitor table does not need elsewhere. */
+const CMD_JOYPORT_SET = 0xa2
+const CMD_RESET = 0xcc
+const RESOURCE_TYPE_STRING = 0
+const RESOURCE_TYPE_INT = 1
 const DEFAULT_TIMEOUT_MS = 5000
 const DEFAULT_RETRY_DELAY_MS = 250
 const DISPLAY_INFO_LENGTH = 13
@@ -105,6 +147,40 @@ function commandLabel(command: number): string {
   return `0x${command.toString(16).padStart(2, '0')}`
 }
 
+/** Decode the 23-byte checkpoint-info body carried by 0x11 events. */
+function decodeCheckpointInfo(body: Buffer): CheckpointInfo {
+  return {
+    number: body.readUInt32LE(0),
+    hit: body[4] !== 0,
+    start: body.readUInt16LE(5),
+    end: body.readUInt16LE(7),
+    stop: body[9] !== 0,
+    enabled: body[10] !== 0,
+    operation: body[11],
+    temporary: body[12] !== 0,
+    hitCount: body.readUInt32LE(13),
+    ignoreCount: body.readUInt32LE(17),
+    hasCondition: body[21] !== 0,
+    memspace: body[22]
+  }
+}
+
+/**
+ * De-duplicate checkpoint-info frames by checkpoint number. VICE can repeat a
+ * checkpoint across list frames (and a stray event can repeat one too), so the
+ * final 0x14 count must be applied after this pass.
+ */
+function uniqueCheckpoints(items: readonly CheckpointInfo[]): CheckpointInfo[] {
+  const seen = new Set<number>()
+  const unique: CheckpointInfo[] = []
+  for (const item of items) {
+    if (seen.has(item.number)) continue
+    seen.add(item.number)
+    unique.push(item)
+  }
+  return unique
+}
+
 /**
  * Thin client for VICE's binary monitor: one TCP socket, request/response
  * matching by request id, and async monitor events demuxed separately.
@@ -125,6 +201,9 @@ export class ViceClient extends EventEmitter {
   private lastRegisters: ViceRegisterMap | undefined
   private pendingCheckpoint: number | undefined
   private banks: ViceBank[] | undefined
+  private checkpointCollector: CheckpointListState | undefined
+  private checkpointListRequest: number | undefined
+  private checkpointListPromise: Promise<CheckpointInfo[]> | undefined
 
   private constructor(socket: Socket, timeoutMs: number) {
     super()
@@ -333,20 +412,27 @@ export class ViceClient extends EventEmitter {
   }
 
   /**
-   * Create a checkpoint. ST=1 (stop when hit), EN=1 (enabled), OP selects exec
-   * (4), load (1) or store (2), TM=0 (permanent).
+   * Create a checkpoint. The 9-byte body is
+   * `start LE16 | end LE16 | ST | EN | OP | TM | MS`. ST defaults to 1 (stop
+   * when hit), EN defaults to 1 (enabled), TM defaults to 0 (permanent), and
+   * MS defaults to 0 (the machine's default memory space).
    */
-  private async setCheckpoint(
-    start: number,
-    end: number,
-    operation: number,
-    label: string
-  ): Promise<number> {
+  async setCheckpoint(options: CheckpointOptions): Promise<number> {
+    const { start, end, operation } = options
     if (!isValidAddress(start) || !isValidAddress(end) || end < start) {
       throw new Error(
-        `Invalid ${label} range 0x${start.toString(16)}-0x${end.toString(16)}; ` +
+        `Invalid checkpoint range 0x${start.toString(16)}-0x${end.toString(16)}; ` +
           'use addresses 0x0000-0xffff with start <= end.'
       )
+    }
+    if (operation !== 0x01 && operation !== 0x02 && operation !== 0x04) {
+      throw new Error(
+        `Invalid checkpoint operation ${operation}; use 1 (load), 2 (store) or 4 (exec).`
+      )
+    }
+    const memspace = options.memspace ?? 0
+    if (!Number.isInteger(memspace) || memspace < 0 || memspace > 0xff) {
+      throw new Error(`Invalid checkpoint memory space ${memspace}; use 0-255.`)
     }
 
     const body = Buffer.from([
@@ -354,10 +440,11 @@ export class ViceClient extends EventEmitter {
       (start >> 8) & 0xff,
       end & 0xff,
       (end >> 8) & 0xff,
-      0x01,
-      0x01,
+      options.stop === false ? 0x00 : 0x01,
+      options.enabled === false ? 0x00 : 0x01,
       operation & 0xff,
-      0x00
+      options.temporary ? 0x01 : 0x00,
+      memspace & 0xff
     ])
 
     const response = await this.request(CMD.CHECKPOINT_SET, body)
@@ -370,7 +457,7 @@ export class ViceClient extends EventEmitter {
 
   /** Set an execution breakpoint on an inclusive address range. */
   async setExecBreakpoint(start: number, end: number): Promise<number> {
-    return this.setCheckpoint(start, end, 0x04, 'breakpoint')
+    return this.setCheckpoint({ start, end, operation: 0x04 })
   }
 
   /**
@@ -380,7 +467,223 @@ export class ViceClient extends EventEmitter {
    */
   async setWatchpoint(start: number, end: number, kind: 'read' | 'write'): Promise<number> {
     const operation = kind === 'read' ? 0x01 : 0x02
-    return this.setCheckpoint(start, end, operation, 'watchpoint')
+    return this.setCheckpoint({ start, end, operation })
+  }
+
+  /** Attach a VICE condition expression to an existing checkpoint. */
+  async setCondition(checkpoint: number, expression: string): Promise<void> {
+    if (!Number.isInteger(checkpoint) || checkpoint < 0 || checkpoint > 0xffffffff) {
+      throw new Error(`Invalid checkpoint number ${checkpoint}.`)
+    }
+    const condition = Buffer.from(expression, 'utf8')
+    if (condition.length > 255) {
+      throw new Error(
+        `Condition expression is ${condition.length} bytes; VICE accepts at most 255.`
+      )
+    }
+
+    const body = Buffer.alloc(5 + condition.length)
+    body.writeUInt32LE(checkpoint >>> 0, 0)
+    body[4] = condition.length
+    condition.copy(body, 5)
+
+    const response = await this.request(CMD.CONDITION_SET, body)
+    this.ensureOk(response, CMD.CONDITION_SET)
+  }
+
+  /**
+   * List every checkpoint VICE currently reports. VICE answers CHECKPOINT_LIST
+   * with a series of 0x11 checkpoint-info frames followed by the 0x14 response
+   * whose body is the total count. Real VICE tags the info frames with the list
+   * request id; older/other builds may use event frames (0xffffffff). Those two
+   * sources are kept in separate buckets: request-id frames are authoritative,
+   * and event frames are only a fallback because stray checkpoint hits share
+   * the event id. Duplicates are removed before the final count is applied.
+   *
+   * Concurrent callers share one in-flight request instead of stacking monitor
+   * commands or rejecting a normal metadata refresh.
+   */
+  async listCheckpoints(): Promise<CheckpointInfo[]> {
+    if (this.checkpointListPromise !== undefined) return this.checkpointListPromise
+
+    const promise = this.collectCheckpoints()
+    this.checkpointListPromise = promise
+    try {
+      return await promise
+    } finally {
+      if (this.checkpointListPromise === promise) this.checkpointListPromise = undefined
+    }
+  }
+
+  private async collectCheckpoints(): Promise<CheckpointInfo[]> {
+    const state: CheckpointListState = { requestFrames: [], eventFrames: [] }
+    this.checkpointCollector = state
+    try {
+      const response = await this.request(CMD.CHECKPOINT_LIST, Buffer.alloc(0), (requestId) => {
+        this.checkpointListRequest = requestId
+      })
+      this.ensureOk(response, CMD.CHECKPOINT_LIST)
+      const source = state.requestFrames.length > 0 ? state.requestFrames : state.eventFrames
+      const unique = uniqueCheckpoints(source)
+      if (response.body.length < 4) return unique
+      const count = response.body.readUInt32LE(0)
+      return unique.slice(0, count)
+    } finally {
+      this.checkpointCollector = undefined
+      this.checkpointListRequest = undefined
+    }
+  }
+
+  /** Save a VICE snapshot; the filename length is a single byte. */
+  async dumpSnapshot(
+    filename: string,
+    options: { saveRoms?: boolean; saveDisks?: boolean } = {}
+  ): Promise<void> {
+    const name = Buffer.from(filename, 'utf8')
+    if (name.length === 0) throw new Error('dumpSnapshot needs a filename.')
+    if (name.length > 255) {
+      throw new Error(`Snapshot filename is ${name.length} bytes; VICE accepts at most 255.`)
+    }
+
+    const body = Buffer.alloc(3 + name.length)
+    body[0] = options.saveRoms ? 0x01 : 0x00
+    body[1] = options.saveDisks ? 0x01 : 0x00
+    body[2] = name.length
+    name.copy(body, 3)
+
+    const response = await this.request(CMD.DUMP, body)
+    this.ensureOk(response, CMD.DUMP)
+  }
+
+  /** Restore a VICE snapshot and return the restored program counter. */
+  async undumpSnapshot(filename: string): Promise<number> {
+    const name = Buffer.from(filename, 'utf8')
+    if (name.length === 0) throw new Error('undumpSnapshot needs a filename.')
+    if (name.length > 255) {
+      throw new Error(`Snapshot filename is ${name.length} bytes; VICE accepts at most 255.`)
+    }
+
+    const body = Buffer.alloc(1 + name.length)
+    body[0] = name.length
+    name.copy(body, 1)
+
+    const response = await this.request(CMD.UNDUMP, body)
+    this.ensureOk(response, CMD.UNDUMP)
+    if (response.body.length < 2) {
+      throw new Error('VICE returned a truncated snapshot restore response.')
+    }
+    return response.body.readUInt16LE(0)
+  }
+
+  /** Read a named VICE resource. The request body is `NL | RN` (no type byte). */
+  async getResource(name: string): Promise<ViceResource> {
+    const resourceName = Buffer.from(name, 'utf8')
+    if (resourceName.length === 0) throw new Error('getResource needs a resource name.')
+    if (resourceName.length > 255) {
+      throw new Error(`Resource name is ${resourceName.length} bytes; VICE accepts at most 255.`)
+    }
+
+    const body = Buffer.alloc(1 + resourceName.length)
+    body[0] = resourceName.length
+    resourceName.copy(body, 1)
+
+    const response = await this.request(CMD.RESOURCE_GET, body)
+    this.ensureOk(response, CMD.RESOURCE_GET)
+    if (response.body.length < 2) {
+      throw new Error('VICE returned a truncated resource response.')
+    }
+
+    const type = response.body[0]
+    const length = response.body[1]
+    if (response.body.length < 2 + length) {
+      throw new Error(
+        `VICE returned a truncated resource response: announced ${length} value bytes, ` +
+          `got ${response.body.length - 2}.`
+      )
+    }
+
+    if (type === RESOURCE_TYPE_STRING) {
+      return { type: 0, value: response.body.subarray(2, 2 + length).toString('utf8') }
+    }
+    if (type === RESOURCE_TYPE_INT) {
+      if (length !== 1 && length !== 2 && length !== 4) {
+        throw new Error(
+          `VICE returned an integer resource with unsupported length ${length}; ` +
+            'expected 1, 2 or 4 bytes.'
+        )
+      }
+      const value =
+        length === 1
+          ? response.body[2]
+          : length === 2
+            ? response.body.readUInt16LE(2)
+            : response.body.readUInt32LE(2)
+      return { type: 1, value }
+    }
+
+    throw new Error(`VICE returned unknown resource type ${type}.`)
+  }
+
+  /** Write a named VICE resource; numbers default to an integer resource. */
+  async setResource(name: string, value: string | number, type?: 0 | 1): Promise<void> {
+    const resourceName = Buffer.from(name, 'utf8')
+    if (resourceName.length === 0) throw new Error('setResource needs a resource name.')
+    if (resourceName.length > 255) {
+      throw new Error(`Resource name is ${resourceName.length} bytes; VICE accepts at most 255.`)
+    }
+
+    const valueType = type ?? (typeof value === 'number' ? RESOURCE_TYPE_INT : RESOURCE_TYPE_STRING)
+    let resourceValue: Buffer
+    if (valueType === RESOURCE_TYPE_STRING) {
+      resourceValue = Buffer.from(String(value), 'utf8')
+    } else {
+      const integer = Number(value)
+      if (!Number.isInteger(integer)) {
+        throw new Error(`Resource value ${String(value)} is not an integer.`)
+      }
+      resourceValue = Buffer.alloc(4)
+      resourceValue.writeUInt32LE(integer >>> 0, 0)
+    }
+
+    if (resourceValue.length === 0 || resourceValue.length > 255) {
+      throw new Error(`Resource value is ${resourceValue.length} bytes; VICE accepts 1-255 bytes.`)
+    }
+
+    const body = Buffer.alloc(2 + resourceName.length + 1 + resourceValue.length)
+    body[0] = valueType
+    body[1] = resourceName.length
+    resourceName.copy(body, 2)
+    let offset = 2 + resourceName.length
+    body[offset] = resourceValue.length
+    offset += 1
+    resourceValue.copy(body, offset)
+
+    const response = await this.request(CMD.RESOURCE_SET, body)
+    this.ensureOk(response, CMD.RESOURCE_SET)
+  }
+
+  /** Reset the machine with VICE's default reset type (body `[0]`). */
+  async reset(): Promise<void> {
+    const response = await this.request(CMD_RESET, Buffer.from([0]))
+    this.ensureOk(response, CMD_RESET)
+  }
+
+  /** Set a joystick port's simulated output value (JOYPORT_SET). */
+  async setJoyport(port: 1 | 2, value: number): Promise<void> {
+    if (port !== 1 && port !== 2) {
+      throw new Error(`Invalid joystick port ${port}; use 1 or 2.`)
+    }
+    if (!Number.isInteger(value) || value < 0 || value > 0xff) {
+      throw new Error(`Invalid joystick value ${value}; use 0-255.`)
+    }
+
+    const body = Buffer.alloc(4)
+    // VICE's JOYPORT_SET takes a zero-based port number.
+    body.writeUInt16LE(port - 1, 0)
+    body.writeUInt16LE(value, 2)
+
+    const response = await this.request(CMD_JOYPORT_SET, body)
+    this.ensureOk(response, CMD_JOYPORT_SET)
   }
 
   /** Delete a checkpoint by its number. */
@@ -485,6 +788,7 @@ export class ViceClient extends EventEmitter {
 
   /**
    * Leave the monitor (EXIT resumes execution) and close the client socket.
+   * This only disconnects from the monitor; it does not terminate VICE.
    */
   async quit(): Promise<void> {
     if (this.disconnectedReason !== undefined) return
@@ -499,17 +803,43 @@ export class ViceClient extends EventEmitter {
   }
 
   /**
+   * Shut VICE down cleanly with the binary-monitor Quit command (0xbb).
+   *
+   * Unlike EXIT (0xaa), which only resumes the CPU, QUIT makes VICE finalise
+   * open output (including RIFF/WAVE headers) and exit with status 0. The
+   * monitor still replies before closing the socket; this client waits for the
+   * reply, then always disconnects. Process exit is asynchronous, so callers
+   * that spawned VICE must wait for their child to exit before removing output.
+   */
+  async quitVice(): Promise<void> {
+    if (this.disconnectedReason !== undefined) return
+
+    try {
+      const response = await this.request(CMD.QUIT)
+      this.ensureOk(response, CMD.QUIT)
+    } finally {
+      this.shutdown('client quit')
+      if (!this.socket.destroyed) this.socket.destroy()
+    }
+  }
+
+  /**
    * Resume execution by sending EXIT (0xaa) and keep the monitor socket open.
    * VICE answers with a 0x63 "resumed" event carrying the program counter.
    * This is the normal continue command; `quit()` is the same EXIT followed by
-   * closing the socket.
+   * closing the socket. Neither terminates the emulator; use `quitVice()` for a
+   * graceful process shutdown.
    */
   async run(): Promise<void> {
     const response = await this.request(CMD.EXIT)
     this.ensureOk(response, CMD.EXIT)
   }
 
-  private request(command: number, body: Buffer = Buffer.alloc(0)): Promise<DecodedResponse> {
+  private request(
+    command: number,
+    body: Buffer = Buffer.alloc(0),
+    onRequestId?: (requestId: number) => void
+  ): Promise<DecodedResponse> {
     if (this.disconnectedReason !== undefined) {
       return Promise.reject(
         new Error(
@@ -521,6 +851,7 @@ export class ViceClient extends EventEmitter {
 
     const requestId = this.nextRequestId
     this.nextRequestId = requestId >= 0xfffffffe ? 1 : requestId + 1
+    onRequestId?.(requestId)
 
     return new Promise<DecodedResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -580,6 +911,20 @@ export class ViceClient extends EventEmitter {
   }
 
   private handleResponse(response: DecodedResponse): void {
+    // CHECKPOINT_LIST streams 0x11 info frames tagged with the list request id
+    // before its final 0x14 count response. Collect them without settling the
+    // list request; only 0x14 carries the count that completes the operation.
+    if (
+      response.type === CMD.CHECKPOINT_GET &&
+      this.checkpointListRequest !== undefined &&
+      response.requestId === this.checkpointListRequest
+    ) {
+      if (response.body.length >= 23) {
+        this.checkpointCollector?.requestFrames.push(decodeCheckpointInfo(response.body))
+      }
+      return
+    }
+
     const pending = this.pending.get(response.requestId)
     if (!pending) return
 
@@ -602,16 +947,30 @@ export class ViceClient extends EventEmitter {
       }
 
       case EVT.RESUMED: {
+        this.pendingCheckpoint = undefined
         const pc = event.body.length >= 2 ? event.body.readUInt16LE(0) : 0
         this.emit('resumed', { pc })
         break
       }
 
       case CMD.CHECKPOINT_GET:
-        // A hit event carries the checkpoint number and hit flag.
-        if (event.body.length >= 5 && event.body[4] !== 0) {
-          this.pendingCheckpoint = event.body.readUInt32LE(0)
+        // A hit event carries 23-byte checkpoint info; only a stopping
+        // checkpoint (ST at offset 9) should turn the next stop into a
+        // breakpointHit. Non-stopping hits are just observations. While a list
+        // is in flight these frames are metadata, never hits: a stray hit
+        // frame must not become the checkpoint attributed to the next stop.
+        if (event.body.length >= 23) {
+          const info = decodeCheckpointInfo(event.body)
+          if (this.checkpointCollector !== undefined) {
+            this.checkpointCollector.eventFrames.push(info)
+          } else if (info.hit && info.stop) {
+            this.pendingCheckpoint = info.number
+          }
         }
+        break
+
+      case CMD.EXIT:
+        this.pendingCheckpoint = undefined
         break
     }
   }

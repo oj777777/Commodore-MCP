@@ -65,11 +65,13 @@ function fakeVice(): { vice: ViceSession; calls: FakeViceCalls } {
 
 let root = ''
 let projectDir = ''
+let artifactDir = ''
 
 beforeEach(() => {
   setActiveProjectDir(null)
   root = mkdtempSync(join(tmpdir(), 'cs-mcp-tools-'))
   projectDir = join(root, 'project')
+  artifactDir = join(root, 'artifacts')
   writeProject(projectDir)
 })
 
@@ -104,6 +106,7 @@ function makeSession(dir?: string): McpSession {
     projectDir: dir,
     headless: true,
     permissions: ALL_PERMISSIONS,
+    artifactDir,
     vice
   })
 }
@@ -115,7 +118,7 @@ function findTool(tools: McpToolDef[], name: string): McpToolDef {
 }
 
 function context(session: McpSession): McpToolContext {
-  return { session, signal: new AbortController().signal }
+  return { session, signal: new AbortController().signal, tools: new Map() }
 }
 
 async function callTool(
@@ -403,6 +406,42 @@ describe('build tool', () => {
       expect(result.problems).toEqual([])
       expect(result.prg).toBe('build/main.prg')
       expect(existsSync(join(projectDir, result.prg ?? ''))).toBe(true)
+    }
+  )
+
+  test.skipIf(find64tass() === null)(
+    'a successful build becomes the session last build with symbols',
+    async () => {
+      write('main.asm', '* = $0801\nmain:\n        lda #$00\n        rts\n')
+      const session = makeSession(projectDir)
+
+      const result = (await callTool(buildTools(), 'build', {}, session)) as BuildToolResult
+
+      expect(result.ok).toBe(true)
+      expect(session.lastBuild?.ok).toBe(true)
+      expect(session.lastBuild?.artifacts.prg).toBe(join(projectDir, 'build', 'main.prg'))
+      expect(session.symbols?.lookup('main', 'exact').matches).toHaveLength(1)
+    }
+  )
+
+  test.skipIf(find64tass() === null)(
+    'a failed build leaves the previous successful build and symbols intact',
+    async () => {
+      write('main.asm', '* = $0801\nmain:\n        lda #$00\n        rts\n')
+      const session = makeSession(projectDir)
+      const first = (await callTool(buildTools(), 'build', {}, session)) as BuildToolResult
+      expect(first.ok).toBe(true)
+      const previousBuild = session.lastBuild
+      const previousSymbols = session.symbols
+      expect(previousBuild).toBeDefined()
+      expect(previousSymbols).toBeDefined()
+
+      write('main.asm', '* = $0801\nmain:\n        bogus_opcode #1\n')
+      const failed = (await callTool(buildTools(), 'build', {}, session)) as BuildToolResult
+
+      expect(failed.ok).toBe(false)
+      expect(session.lastBuild).toBe(previousBuild)
+      expect(session.symbols).toBe(previousSymbols)
     }
   )
 })

@@ -2,7 +2,10 @@
 import type { ViceSession } from '../core/main/vice/session'
 import { VICE_SESSION_EVENT } from '../core/main/vice/session'
 import { disassemble, type DisasmLine } from '../core/shared/c64/disasm'
+import { normaliseRegisters, type NormalisedRegisters } from '../core/shared/registers'
 import type { MachineId, ViceStateEvent } from '../core/shared/types'
+
+export { normaliseRegisters, type NormalisedRegisters } from '../core/shared/registers'
 
 /** Default wall-clock budget for `runUntil`. */
 export const RUN_UNTIL_DEFAULT_MS = 10_000
@@ -15,19 +18,6 @@ const DISASSEMBLE_MAX_COUNT = 64
 const MEMORY_READ_LIMIT = 4096
 
 export type RunUntilReason = 'breakpoint' | 'timeout' | 'stopped'
-
-/** CPU registers under stable lower-case names plus the raw VICE snapshot. */
-export interface NormalisedRegisters {
-  pc: number
-  a: number
-  x: number
-  y: number
-  sp: number
-  flags: number
-  lin: number
-  cyc: number
-  raw: Record<string, number>
-}
 
 export interface RunUntilResult {
   reason: RunUntilReason
@@ -62,25 +52,6 @@ const SCREEN_CHARS =
 /** Decode one C64 screen code; 128-255 render the same glyph as `code - 128`. */
 export function screenCodeToChar(code: number): string {
   return SCREEN_CHARS.charAt(code & 0x7f)
-}
-
-/** Map VICE's upper-case register names onto the tool-facing shape. */
-export function normaliseRegisters(raw: Record<string, number>): NormalisedRegisters {
-  const byName = new Map<string, number>()
-  for (const [name, value] of Object.entries(raw)) byName.set(name.toUpperCase(), value)
-  const read = (name: string): number => byName.get(name) ?? 0
-
-  return {
-    pc: read('PC'),
-    a: read('A'),
-    x: read('X'),
-    y: read('Y'),
-    sp: read('SP'),
-    flags: read('FL'),
-    lin: read('LIN'),
-    cyc: read('CYC'),
-    raw: { ...raw }
-  }
 }
 
 function clampTimeout(value: number | undefined): number {

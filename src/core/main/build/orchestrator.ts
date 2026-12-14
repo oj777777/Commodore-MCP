@@ -20,8 +20,21 @@ export interface BuildDeps {
   basic: BasicTokenizer
 }
 
+/**
+ * Emulator options forwarded by Build & Run and Build & Debug to `startVice`.
+ * Kept separate from the PRG/run-address seam so callers can opt into a video
+ * standard, text monitor, sound capture or an explicit machine model.
+ */
+export interface BuildStartOptions {
+  videoStandard?: 'pal' | 'ntsc'
+  textMonitor?: boolean
+  soundDevice?: string
+  soundArg?: string
+  model?: string
+}
+
 /** Options for Build & Run: no breakpoint, just an optional SYS entry address. */
-export interface BuildAndRunStartOptions {
+export interface BuildAndRunStartOptions extends BuildStartOptions {
   machine: MachineId
   prgPath: string
   runAddress?: number
@@ -112,7 +125,11 @@ function runAddressFromLabels(
  * explicitly after start. A failed build (or a build with no PRG) never
  * reaches VICE.
  */
-export async function buildAndRun(req: BuildRequest, deps: BuildAndRunDeps): Promise<BuildResult> {
+export async function buildAndRun(
+  req: BuildRequest,
+  deps: BuildAndRunDeps,
+  startOptions: BuildStartOptions = {}
+): Promise<BuildResult> {
   const result = await buildProject(req, deps)
   if (!result.ok || !result.artifacts.prg) return result
 
@@ -122,7 +139,8 @@ export async function buildAndRun(req: BuildRequest, deps: BuildAndRunDeps): Pro
   await deps.startVice({
     machine: req.machine,
     prgPath: result.artifacts.prg,
-    runAddress
+    runAddress,
+    ...startOptions
   })
 
   // Assembly builds are resumed by startVice itself (READY + SYS + resume);
@@ -138,7 +156,8 @@ export async function buildAndRun(req: BuildRequest, deps: BuildAndRunDeps): Pro
  */
 export async function buildAndDebug(
   req: BuildRequest,
-  deps: BuildAndDebugDeps
+  deps: BuildAndDebugDeps,
+  startOptions: BuildStartOptions = {}
 ): Promise<BuildResult> {
   const result = await buildProject(req, deps)
   if (!result.ok) return result
@@ -149,7 +168,8 @@ export async function buildAndDebug(
     prgPath: result.artifacts.prg,
     headless: false,
     breakpointAddr: breakpointFromLabels(result.artifacts.labels),
-    runAddress: runAddressFromLabels(req.entryFile, result.artifacts.labels)
+    runAddress: runAddressFromLabels(req.entryFile, result.artifacts.labels),
+    ...startOptions
   })
 
   return result
