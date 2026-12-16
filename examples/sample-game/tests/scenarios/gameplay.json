@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "name": "orbit-scoop-catch",
+  "steps": [
+    {
+      "op": "waitFrames",
+      "count": 5
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "ORBIT SCOOP"
+      }
+    },
+    {
+      "op": "capture",
+      "name": "title",
+      "includeImage": true
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "fire": true,
+      "frames": 3
+    },
+    {
+      "op": "waitFrames",
+      "count": 40
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49152,
+        "expected": 1
+      }
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "left": true,
+      "frames": 9
+    },
+    {
+      "op": "waitFrames",
+      "count": 40
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49152,
+        "expected": 2
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "SCORE 02"
+      }
+    },
+    {
+      "op": "capture",
+      "name": "playfield",
+      "includeImage": true
+    },
+    {
+      "op": "label",
+      "text": "movement, catch and score verified"
+    }
+  ]
+}

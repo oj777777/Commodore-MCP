@@ -9,6 +9,7 @@ import { setActiveProjectDir } from '../core/main/project/manager'
 import type { ViceSession } from '../core/main/vice/session'
 import { NO_PROJECT_MESSAGE, McpSession } from './session'
 import { SERVER_NAME, McpServer } from './server'
+import { SERVER_VERSION as CANONICAL_SERVER_VERSION } from './version'
 import { docsTools } from './tools/docs'
 import { MAX_FILE_BYTES, fileTools } from './tools/file'
 import { projectTools } from './tools/project'
@@ -25,6 +26,19 @@ const ALL_PERMISSIONS: ReadonlySet<ToolPermission> = new Set([
 ])
 const PINNED_WRITE_MESSAGE =
   'Tool "file_write" needs the write permission; start the server with --project-write.'
+
+const V3_TOOL_NAMES = [
+  'gameplay_test',
+  'frame_budget',
+  'input_replay',
+  'raster_heatmap',
+  'sprite_conflicts',
+  'sid_analyzer',
+  'visual_regression',
+  'performance_regression',
+  'keyboard_matrix',
+  'test_report'
+] as const
 
 interface RpcError {
   code: number
@@ -119,6 +133,7 @@ interface MakeServerOptions {
   permissions?: ReadonlySet<ToolPermission>
   projectDir?: string
   tools?: McpToolDef[]
+  version?: string
 }
 
 function makeServer(options: MakeServerOptions = {}): {
@@ -135,7 +150,7 @@ function makeServer(options: MakeServerOptions = {}): {
     vice: fake.vice
   })
   const tools = options.tools ?? [...projectTools(), ...fileTools(), ...docsTools()]
-  const server = new McpServer({ session, tools, version: SERVER_VERSION })
+  const server = new McpServer({ session, tools, version: options.version ?? SERVER_VERSION })
   return { server, session, viceCalls: fake.calls }
 }
 
@@ -205,6 +220,18 @@ describe('initialize lifecycle', () => {
       'Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore Studio.'
     )
     expect(server.initialized).toBe(true)
+  })
+
+  test('advertises the canonical 3.0.0 serverInfo version on initialize', async () => {
+    const { server } = makeServer({ version: CANONICAL_SERVER_VERSION })
+    const response = await request(server, 'init-version', 'initialize', {
+      protocolVersion: '2025-06-18'
+    })
+
+    expect(response.error).toBeUndefined()
+    expect(response.result).toMatchObject({
+      serverInfo: { name: SERVER_NAME, version: '3.0.0' }
+    })
   })
 
   test('negotiates an unknown version to the latest and echoes id 0', async () => {
@@ -404,13 +431,16 @@ describe('tool registry wiring', () => {
     return tools.map((tool) => tool.name)
   }
 
-  test('lists all 45 registry tools when every permission is granted', async () => {
+  test('lists all 55 registry tools when every permission is granted', async () => {
     const registryNames = buildToolRegistry().map((tool) => tool.name)
     const names = await listedNames(ALL_PERMISSIONS)
 
-    expect(names).toHaveLength(45)
-    expect(new Set(names).size).toBe(45)
+    expect(names).toHaveLength(55)
+    expect(new Set(names).size).toBe(55)
     expect(new Set(names)).toEqual(new Set(registryNames))
+    for (const name of V3_TOOL_NAMES) {
+      expect(names, name).toContain(name)
+    }
   })
 
   test('filters the registry by each permission set', async () => {
@@ -442,6 +472,35 @@ describe('tool registry wiring', () => {
     expect(readOnly).not.toContain('file_write')
     expect(readOnly).not.toContain('run')
     expect(readOnly).not.toContain('memory_write')
+    for (const name of ['input_replay', 'visual_regression', 'test_report']) {
+      expect(readOnly, name).toContain(name)
+    }
+    for (const name of [
+      'gameplay_test',
+      'frame_budget',
+      'raster_heatmap',
+      'sprite_conflicts',
+      'sid_analyzer',
+      'performance_regression',
+      'keyboard_matrix'
+    ]) {
+      expect(readOnly, name).not.toContain(name)
+    }
+    const control = await listedNames(new Set<ToolPermission>(['emulator-control']))
+    for (const name of [
+      'gameplay_test',
+      'frame_budget',
+      'raster_heatmap',
+      'sprite_conflicts',
+      'sid_analyzer',
+      'performance_regression',
+      'keyboard_matrix'
+    ]) {
+      expect(control, name).toContain(name)
+    }
+    expect(control).not.toContain('test_report')
+    expect(control).not.toContain('visual_regression')
+    expect(control).not.toContain('input_replay')
   })
 
   test('batch_execute denied steps name the step, tool and enabling flags', async () => {
@@ -471,6 +530,36 @@ describe('tool registry wiring', () => {
     expect(payload.steps[1]).toMatchObject({ tool: 'memory_write', ok: false })
     expect(payload.steps[1].error).toContain('Step 2 (memory_write)')
     expect(payload.steps[1].error).toContain('--full or --agent')
+  })
+
+  test('batch_execute rejects every new v3 tool without executing it', async () => {
+    const { server } = makeServer({
+      permissions: ALL_PERMISSIONS,
+      tools: buildToolRegistry()
+    })
+    await initialize(server)
+    const response = await request(server, 1, 'tools/call', {
+      name: 'batch_execute',
+      arguments: {
+        steps: V3_TOOL_NAMES.map((tool) => ({ tool })),
+        continueOnError: true
+      }
+    })
+    const result = callResult(response)
+
+    expect(result.isError).toBeUndefined()
+    const payload = JSON.parse(firstText(response)) as {
+      steps: Array<{ tool: string; ok: boolean; error?: string }>
+      summary: { ok: number; failed: number }
+    }
+    expect(payload.summary).toEqual({ ok: 0, failed: V3_TOOL_NAMES.length })
+    for (const [index, name] of V3_TOOL_NAMES.entries()) {
+      expect(payload.steps[index]).toEqual({
+        tool: name,
+        ok: false,
+        error: `Step ${index + 1} (${name}) is not allowed in batch_execute; only allowlisted read and debug tools may run.`
+      })
+    }
   })
 
   test('batch_execute receives the full registry map, including non-allowlisted tools', async () => {
@@ -1317,7 +1406,7 @@ function parseManualToolRows(manual: string): ManualToolRow[] {
 }
 
 describe('documentation', () => {
-  test('the manual covers all 45 tools, v2 flags, artifacts, timing and the text-monitor bind address', () => {
+  test('the manual covers all 55 tools, v2/v3 flags, artifacts, timing and the text-monitor bind address', () => {
     const manualPath = existsSync(join(process.cwd(), 'docs', 'mcp-manual.md'))
       ? join(process.cwd(), 'docs', 'mcp-manual.md')
       : join(process.cwd(), 'MANUAL.md')
@@ -1325,8 +1414,8 @@ describe('documentation', () => {
     const registry = buildToolRegistry()
 
     const rows = parseManualToolRows(manual)
-    expect(rows).toHaveLength(45)
-    expect(new Set(rows.map((row) => row.name)).size).toBe(45)
+    expect(rows).toHaveLength(55)
+    expect(new Set(rows.map((row) => row.name)).size).toBe(55)
     expect(new Map(rows.map((row) => [row.name, row.permission]))).toEqual(
       new Map(registry.map((tool) => [tool.name, tool.permission]))
     )
@@ -1349,12 +1438,43 @@ describe('documentation', () => {
     expect(manual).toContain('17,095')
     expect(manual).toContain('127.0.0.1')
     expect(manual).toContain('r pc=<addr>')
+    expect(manual).toContain('Version 3.0.0 ships **55 tools**')
+    expect(manual).not.toContain('45 tools')
+    expect(manual).not.toContain('45-tool')
+    expect(manual).not.toContain('unregistered until')
+    expect(manual).not.toContain('registry wiring for the new v3')
+    expect(manual).toContain('commodore-studio-mcp --version\n# 3.0.0')
+    expect(manual).toContain('Version 3.0.0 tools are tested against VICE 3.9')
+    expect(manual).not.toContain('Version 2.0')
+    expect(manual).toContain('equal_time')
+    expect(manual).toContain('durationMs')
+    expect(manual).toContain('equal_game_ticks')
+    expect(manual).toContain('testing.gameTick')
+    expect(manual).toContain('checkpoint-pc')
+    expect(manual).toContain('checkpoint-memory-write')
+    expect(manual).toContain('maxFrames')
+    expect(manual).toContain('3600')
+    expect(manual).toContain('9.995012')
+    expect(manual).toContain('0.000642')
+    expect(manual).not.toContain('not accepted yet')
   })
 
-  test('README guidance covers v2 tools, flags, artifact paths and text-monitor limits', () => {
+  test('README guidance covers v2/v3 tools, flags, artifact paths and text-monitor limits', () => {
     const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8')
 
-    expect(readme).toContain('45')
+    expect(readme).toContain('Version 3.0.0 exposes 55 tools')
+    expect(readme).not.toContain('Version 2.0')
+    expect(readme).not.toContain('45 tools')
+    expect(readme).not.toContain('45-tool')
+    expect(readme).toContain('55')
+    for (const name of V3_TOOL_NAMES) {
+      expect(readme, name).toContain(name)
+    }
+    for (const directory of ['builds/', 'replays/', 'reports/', 'benchmarks/']) {
+      expect(readme, directory).toContain(directory)
+    }
+    expect(readme).toContain('VICE 3.9')
+    expect(readme).toContain('batch_execute')
     expect(readme).toContain('--agent')
     expect(readme).toContain('--artifact-dir')
     expect(readme).toContain('~/.cache/commodore-studio-mcp')

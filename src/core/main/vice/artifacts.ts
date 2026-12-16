@@ -15,7 +15,8 @@ import {
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-export type ArtifactKind = 'snapshots' | 'audio' | 'frames' | 'diffs'
+export type ArtifactKind =
+  'snapshots' | 'audio' | 'frames' | 'diffs' | 'builds' | 'replays' | 'reports' | 'benchmarks'
 
 export interface ArtifactRef {
   id: string
@@ -263,9 +264,13 @@ export class ArtifactStore {
   }
 }
 
-function defaultRoot(projectDir: string): string {
+export function defaultArtifactRoot(projectDir: string): string {
   const hash = createHash('sha256').update(projectDir).digest('hex').slice(0, 16)
   return join(homedir(), CACHE_PARENT, hash)
+}
+
+function defaultRoot(projectDir: string): string {
+  return defaultArtifactRoot(projectDir)
 }
 
 function sanitiseName(value: string): string {
@@ -357,6 +362,7 @@ async function writeAtomically(target: string, data: Buffer): Promise<void> {
   const temporary = join(dirname(target), `.${basename(target)}.tmp-${randomUUID()}`)
   try {
     await writeFile(temporary, data, { mode: FILE_MODE })
+    await chmod(temporary, FILE_MODE).catch(() => undefined)
     await rename(temporary, target)
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined)

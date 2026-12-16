@@ -5,10 +5,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ToolPermission } from '../core/shared/ai'
-import type { BuildResult, ProjectConfig, ViceSessionState } from '../core/shared/types'
+import type { BuildIdentity, BuildResult, ProjectConfig, ViceSessionState } from '../core/shared/types'
 import { getActiveProjectDir, setActiveProjectDir } from '../core/main/project/manager'
 import { ViceControl } from '../core/main/vice/control'
-import type { ViceSession } from '../core/main/vice/session'
+import {
+  VICE_BUILD_CHANGE_EVENT,
+  ViceSession,
+  type ViceSessionStartOptions
+} from '../core/main/vice/session'
 import { McpSession } from './session'
 
 const READ_ONLY: ReadonlySet<ToolPermission> = new Set(['read'])
@@ -19,6 +23,7 @@ interface FakeViceCalls {
   start: unknown[]
   run: number
   stop: number
+  clearStartOptions: number
   order: string[]
 }
 
@@ -37,7 +42,7 @@ function fakeVice(
   vice: ViceSession
   calls: FakeViceCalls
 } {
-  const calls: FakeViceCalls = { start: [], run: 0, stop: 0, order: [] }
+  const calls: FakeViceCalls = { start: [], run: 0, stop: 0, clearStartOptions: 0, order: [] }
   const checkpointId = options.checkpoint ?? 7
   let rasterLine = options.registers?.LIN ?? 250
   let pendingLine: number | undefined
@@ -47,6 +52,7 @@ function fakeVice(
       (options.client ?? (state === 'running' || state === 'stopped'))
         ? { attached: true }
         : undefined,
+    lastOptions: undefined as ViceSessionStartOptions | undefined,
     textClient: options.textClient ?? null,
     get live(): boolean {
       return this.client !== undefined && (this.state === 'running' || this.state === 'stopped')
@@ -76,16 +82,24 @@ function fakeVice(
     async removeBreakpoint(): Promise<void> {
       return Promise.resolve()
     },
-    async start(options: unknown): Promise<void> {
+    async start(options: ViceSessionStartOptions): Promise<void> {
       if (this.live) return
       calls.start.push(options)
       calls.order.push('start')
+      this.lastOptions = options
       this.state = 'running'
       this.client = { attached: true }
     },
     async run(): Promise<void> {
       calls.run += 1
       calls.order.push('run')
+      if (!this.client) {
+        if (!this.lastOptions) {
+          throw new Error('No VICE session is running. Start the emulator first.')
+        }
+        await this.start(this.lastOptions)
+        if (this.state === 'running') return
+      }
       this.state = 'running'
     },
     async stop(): Promise<void> {
@@ -93,6 +107,11 @@ function fakeVice(
       calls.order.push('stop')
       this.state = 'idle'
       this.client = undefined
+    },
+    clearStartOptions(): void {
+      calls.clearStartOptions += 1
+      calls.order.push('clearStartOptions')
+      this.lastOptions = undefined
     }
   }
   return { vice: vice as unknown as ViceSession, calls }
@@ -273,10 +292,42 @@ describe('McpSession project state', () => {
     await session.openProject(second)
 
     expect(fake.calls.stop).toBe(1)
-    expect(fake.calls.order).toEqual(['stop'])
+    expect(fake.calls.clearStartOptions).toBe(1)
+    expect(fake.calls.order).toEqual(['stop', 'clearStartOptions'])
     expect(fake.vice.state).toBe('idle')
     expect(session.projectDir).toBe(second)
     expect(getActiveProjectDir()).toBe(second)
+  })
+
+  test('openProject clears idle start options so low-level run cannot respawn the old build', async () => {
+    const first = join(root, 'first')
+    const second = join(root, 'second')
+    writeProject(first)
+    writeProject(second)
+    const fake = fakeVice()
+    const session = new McpSession({
+      projectDir: first,
+      headless: true,
+      permissions: READ_ONLY,
+      vice: fake.vice
+    })
+    await session.buildDeps().startVice({
+      machine: 'c64',
+      prgPath: '/first/build/main.prg',
+      runAddress: 0x0810
+    })
+    await fake.vice.stop()
+    expect(fake.vice.state).toBe('idle')
+    expect(fake.vice.lastOptions).toMatchObject({ prgPath: '/first/build/main.prg' })
+
+    await session.openProject(second)
+
+    expect(fake.calls.stop).toBe(1)
+    expect(fake.calls.clearStartOptions).toBe(1)
+    expect(fake.vice.lastOptions).toBeUndefined()
+    expect(fake.calls.start).toHaveLength(1)
+    await expect(fake.vice.run()).rejects.toThrow(/No VICE session is running/)
+    expect(fake.calls.start).toHaveLength(1)
   })
 
   test('dispose stops the emulator', async () => {
@@ -641,6 +692,46 @@ describe('McpSession artifacts and build state', () => {
     expect(setBuild).toHaveBeenCalledWith(success)
   })
 
+  test('recordBuild emits VICE_BUILD_CHANGE_EVENT when the effective build identity changes', () => {
+    writeProject(root)
+    const vice = new ViceSession()
+    const session = new McpSession({
+      projectDir: root,
+      headless: true,
+      permissions: READ_ONLY,
+      artifactDir: artifactsRoot,
+      vice
+    })
+    const identity = (buildId: string): BuildIdentity => ({
+      schemaVersion: 1,
+      buildId,
+      prgSha256: 'a'.repeat(64),
+      prgBytes: 4,
+      loadAddress: 0x0801,
+      payloadLength: 2,
+      entryFile: 'main.asm',
+      machine: 'c64',
+      toolchain: '64tass',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      serverVersion: '3.0.0'
+    })
+    let events = 0
+    vice.on(VICE_BUILD_CHANGE_EVENT, () => {
+      events += 1
+    })
+    const first = buildResult({ artifacts: { build: identity('1'.repeat(64)) } })
+    const second = buildResult({ artifacts: { build: identity('2'.repeat(64)) } })
+
+    session.recordBuild(first)
+    expect(events).toBe(1)
+    session.recordBuild(first)
+    expect(events).toBe(1)
+    session.recordBuild(second)
+    expect(events).toBe(2)
+    session.recordBuild(buildResult({ ok: false, problems: [] }))
+    expect(events).toBe(2)
+  })
+
   test('openProject clears the control build with the project state', async () => {
     const first = join(root, 'first')
     const second = join(root, 'second')
@@ -922,7 +1013,7 @@ describe('McpSession.buildDeps', () => {
   })
 
   test('wires runVice and stopVice to the same session', async () => {
-    const fake = fakeVice()
+    const fake = fakeVice('running')
     const session = new McpSession({
       headless: true,
       permissions: READ_ONLY,

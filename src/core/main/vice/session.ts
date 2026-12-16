@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import type {
+  BuildIdentity,
   MachineId,
   ViceBreakpoint,
   ViceSessionState,
@@ -25,12 +27,16 @@ import {
   type ViceDisplay,
   type ViceResource
 } from './client'
+import type { ArtifactStore } from './artifacts'
+import { verifyBuildArtifact } from './buildStore'
 import type { MemoryWatchpointGroup, MemoryWatchpointInfo } from './conditions'
 import { findViceBinary } from './discovery'
 import { spawnVice as spawnViceProcess, type SpawnViceOptions, type SpawnViceResult } from './spawn'
 import { TextMonitorClient, type TextCommandOptions } from './textMonitor'
 
 export type { ViceSessionState }
+
+export type ViceLoadingMethod = 'prg' | 'hot_reload'
 
 /** Pinned user-facing message when no VICE binary can be located. */
 export const VICE_NOT_FOUND_MESSAGE =
@@ -46,6 +52,8 @@ export const VICE_SESSION_EVENT = 'state'
  * VICE RESET preserves resources, so it does not emit this event.
  */
 export const VICE_EMULATOR_CHANGE_EVENT = 'emulator-change'
+/** Emitted when the verified running or last-built identity changes. */
+export const VICE_BUILD_CHANGE_EVENT = 'build-change'
 
 const CONNECT_TIMEOUT_MS = 10000
 const CONNECT_RETRY = { attempts: 20, delayMs: 250 }
@@ -85,6 +93,8 @@ export interface ViceSessionStartOptions extends ViceStartOptions {
   prgLoadAddress?: number
   /** Payload length (without the two-byte header) of that same running PRG. */
   prgPayloadLength?: number
+  /** Artifact store used to verify an immutable build before spawning VICE. */
+  buildStore?: ArtifactStore
 }
 
 /** The result of waiting for the emulator to stop. */
@@ -155,6 +165,8 @@ export interface ViceSessionDeps {
   readPrgFile(path: string): Buffer
   /** Connect the optional text-monitor sidecar; injected for session tests. */
   connectText?: (port: number) => Promise<TextMonitorClient>
+  /** Optional default artifact store for verifying build identities. */
+  artifactStore?: ArtifactStore
 }
 
 const defaultDeps: ViceSessionDeps = {
@@ -190,29 +202,41 @@ function hasExited(child: ChildProcess): boolean {
 async function terminateChild(child: ChildProcess): Promise<void> {
   if (hasExited(child)) return
 
+  let onExit: (() => void) | undefined
   const exited = new Promise<void>((resolve) => {
-    child.once('exit', () => resolve())
+    onExit = () => resolve()
+    child.once('exit', onExit)
   })
 
+  let force: NodeJS.Timeout | undefined
+  let wait: NodeJS.Timeout | undefined
   try {
-    child.kill('SIGTERM')
-  } catch {
-    // The process already vanished; treat it as exited.
-    return
-  }
-
-  const force = setTimeout(() => {
-    if (!hasExited(child)) {
-      try {
-        child.kill('SIGKILL')
-      } catch {
-        // Already gone.
-      }
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      // The process already vanished; treat it as exited.
+      return
     }
-  }, KILL_GRACE_MS)
 
-  await Promise.race([exited, delay(KILL_WAIT_MS)])
-  clearTimeout(force)
+    force = setTimeout(() => {
+      if (!hasExited(child)) {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // Already gone.
+        }
+      }
+    }, KILL_GRACE_MS)
+    const waitTimeout = new Promise<void>((resolve) => {
+      wait = setTimeout(resolve, KILL_WAIT_MS)
+    })
+
+    await Promise.race([exited, waitTimeout])
+  } finally {
+    if (force) clearTimeout(force)
+    if (wait) clearTimeout(wait)
+    if (onExit) child.off('exit', onExit)
+  }
 }
 
 function formatVersion(info: ViceInfo): string {
@@ -236,6 +260,12 @@ export class ViceSession extends EventEmitter {
   checkpoint?: number
   breakpoints: ViceBreakpoint[] = []
   watchpoints: ViceWatchpoint[] = []
+  /** Verified identity of the program currently loaded in VICE, when known. */
+  runningBuild?: BuildIdentity
+  /** How the current program was loaded: initial PRG start or in-place hot reload. */
+  loadingMethod?: ViceLoadingMethod
+  /** Build ID that was replaced by the most recent successful hot reload. */
+  previousBuildId?: string
 
   private watchpointGroups: MemoryWatchpointGroup[] = []
   private nextWatchpointGroup = 0
@@ -248,6 +278,7 @@ export class ViceSession extends EventEmitter {
   private textReady = false
   private lastTextError?: string
   private lastStartOptions?: ViceSessionStartOptions
+  private artifactStore?: ArtifactStore
   private stopping = false
   /** True once `SYS <runAddress>` has been fed for the current emulator. */
   private sysInjected = false
@@ -263,6 +294,78 @@ export class ViceSession extends EventEmitter {
   constructor(deps: Partial<ViceSessionDeps> = {}) {
     super()
     this.deps = { ...defaultDeps, ...deps }
+    this.artifactStore = this.deps.artifactStore
+  }
+
+  /** Point the session at the active project's artifact store. */
+  setArtifactStore(store: ArtifactStore | undefined): void {
+    this.artifactStore = store
+  }
+
+  /**
+   * Record (or clear) the verified program identity loaded in the emulator.
+   * Passing no build and no loading method clears all identity/history.
+   */
+  setRunningBuildState(
+    build: BuildIdentity | undefined,
+    loadingMethod?: ViceLoadingMethod,
+    previousBuildId?: string
+  ): void {
+    const previousBuildIdValue = this.runningBuild?.buildId
+    this.runningBuild = build ? { ...build } : undefined
+    if (previousBuildIdValue !== this.runningBuild?.buildId) {
+      this.emit(VICE_BUILD_CHANGE_EVENT)
+    }
+    if (build === undefined && loadingMethod === undefined) {
+      this.loadingMethod = undefined
+      this.previousBuildId = undefined
+      return
+    }
+    this.loadingMethod = loadingMethod ?? 'prg'
+    this.previousBuildId = previousBuildId
+  }
+
+  private clearRunningBuild(): void {
+    this.runningBuild = undefined
+    this.loadingMethod = undefined
+    this.previousBuildId = undefined
+  }
+
+  private async verifyBuildForStart(
+    build: BuildIdentity,
+    options: ViceSessionStartOptions
+  ): Promise<string> {
+    const store = options.buildStore ?? this.artifactStore ?? this.deps.artifactStore
+    if (!store) {
+      throw new Error(
+        `Cannot verify build "${build.buildId}" without the artifact store; rebuild through the MCP session or pass buildStore.`
+      )
+    }
+    let verified: { prgPath: string }
+    try {
+      verified = await verifyBuildArtifact(store, build)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(/[.!?]$/.test(message) ? message : `${message}.`, { cause: error })
+    }
+    if (options.prgPath !== undefined) {
+      let bytes: Buffer
+      try {
+        bytes = this.deps.readPrgFile(options.prgPath)
+      } catch (error) {
+        throw new Error(
+          `Could not read the PRG at "${options.prgPath}" to verify build "${build.buildId}"; rebuild the project before starting the emulator.`,
+          { cause: error }
+        )
+      }
+      const digest = createHash('sha256').update(bytes).digest('hex')
+      if (bytes.length !== build.prgBytes || digest !== build.prgSha256) {
+        throw new Error(
+          `The PRG at "${options.prgPath}" does not match build "${build.buildId}" (hash mismatch); rebuild the project or use the immutable build artifact.`
+        )
+      }
+    }
+    return verified.prgPath
   }
 
   /** PID of the current VICE child, for diagnostics and integration tests. */
@@ -286,6 +389,17 @@ export class ViceSession extends EventEmitter {
   updateStartOptions(options: Partial<ViceSessionStartOptions>): void {
     if (!this.lastStartOptions) return
     this.lastStartOptions = { ...this.lastStartOptions, ...options }
+  }
+
+  /**
+   * Forget the cached restart context so `run()` cannot respawn a previous
+   * build. Called after a failed start and on an explicit project switch;
+   * an intentional `stop()` keeps it for restarting the same verified build.
+   */
+  clearStartOptions(): void {
+    this.lastStartOptions = undefined
+    this.sysInjected = false
+    this.basicRunPending = false
   }
 
   /**
@@ -327,8 +441,22 @@ export class ViceSession extends EventEmitter {
     if (this.state === 'starting') return
     if (this.live) return
 
+    this.clearRunningBuild()
+    const requestedBuild = options.build
+    let prgPath = options.prgPath
+    if (requestedBuild) {
+      try {
+        prgPath = await this.verifyBuildForStart(requestedBuild, options)
+      } catch (error) {
+        this.clearStartOptions()
+        const message = error instanceof Error ? error.message : String(error)
+        throw this.fail(message)
+      }
+    }
+    const effectiveOptions = prgPath !== options.prgPath ? { ...options, prgPath } : options
+
     this.emitEmulatorChange()
-    this.lastStartOptions = options
+    this.lastStartOptions = effectiveOptions
     this.lastError = undefined
     this.lastRegisters = undefined
     this.checkpoint = undefined
@@ -346,6 +474,7 @@ export class ViceSession extends EventEmitter {
     const generation = ++this.generation
 
     if (!this.deps.findViceBinary(options.machine)) {
+      this.clearStartOptions()
       throw this.fail(VICE_NOT_FOUND_MESSAGE)
     }
 
@@ -366,9 +495,8 @@ export class ViceSession extends EventEmitter {
      */
     const useMonitorLoad =
       options.machine === 'c64' &&
-      options.prgPath !== undefined &&
+      prgPath !== undefined &&
       (options.breakpointAddr !== undefined || options.runAddress !== undefined)
-    const prgPath = options.prgPath
 
     try {
       // Read and validate the PRG before spawning so a bad build fails
@@ -388,7 +516,7 @@ export class ViceSession extends EventEmitter {
         try {
           spawned = await this.deps.spawnVice({
             machine: options.machine,
-            prg: monitorPrg ? undefined : options.prgPath,
+            prg: monitorPrg ? undefined : prgPath,
             headless: options.headless,
             ...(options.textMonitor ? { textMonitor: textRequested } : {}),
             ...(options.soundDevice !== undefined ? { soundDevice: options.soundDevice } : {}),
@@ -563,6 +691,7 @@ export class ViceSession extends EventEmitter {
         this.basicRunPending = monitorPrg !== undefined && options.runAddress === undefined
         this.setState('stopped', { registers: this.lastRegisters })
       }
+      this.setRunningBuildState(requestedBuild, 'prg')
     } catch (error) {
       // A rejection caused by our own stop() is not a failure: stop() already
       // moved the session to idle, so clean up quietly instead of surfacing a
@@ -572,6 +701,8 @@ export class ViceSession extends EventEmitter {
         return
       }
       const message = error instanceof Error ? error.message : String(error)
+      this.clearRunningBuild()
+      this.clearStartOptions()
       await this.cleanup(client, child, true)
       throw this.fail(message)
     }
@@ -1462,6 +1593,7 @@ export class ViceSession extends EventEmitter {
     this.lastScreenshot = undefined
     this.sysInjected = false
     this.basicRunPending = false
+    this.clearRunningBuild()
     this.closeText()
 
     this.stopping = true
@@ -1708,6 +1840,7 @@ export class ViceSession extends EventEmitter {
     this.nextWatchpointGroup = 0
     this.sysInjected = false
     this.basicRunPending = false
+    this.clearRunningBuild()
     this.closeText()
     this.emitEmulatorChange()
     if (child) await terminateChild(child)

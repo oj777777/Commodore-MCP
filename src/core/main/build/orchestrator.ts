@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import type {
+  BuildIdentity,
   BuildRequest,
   BuildResult,
   MachineId,
@@ -8,14 +10,30 @@ import type {
   ToolchainId,
   ViceStartOptions
 } from '../../shared/types'
+import type { ArtifactStore } from '../vice/artifacts'
+import { storeBuild } from '../vice/buildStore'
 import type { BasicTokenizer } from './adapters/petcat'
+import { computeBuildIdentity } from './identity'
 import type { ToolchainAdapter } from './toolchain'
 
 export const KICKASS_UNSUPPORTED_MESSAGE =
   'Kick Assembler support arrives in the Phase 2 plan. Switch this project to 64tass in commodore-studio.json.'
 
+/**
+ * Optional build-identity metadata and immutable artifact store. Callers that
+ * omit the store keep the v2 result shape unchanged (desktop and fake-toolchain
+ * tests); the MCP session injects its store and product version.
+ */
+export interface BuildIdentityDeps {
+  artifactStore?: ArtifactStore
+  serverVersion?: string
+  toolchainVersion?: string
+  /** Test seam for deterministic createdAt metadata. */
+  now?: () => Date
+}
+
 /** Dependency-injection seam: tests supply fakes, the main process the real tools. */
-export interface BuildDeps {
+export interface BuildDeps extends BuildIdentityDeps {
   adapters: Map<ToolchainId, ToolchainAdapter>
   basic: BasicTokenizer
 }
@@ -38,6 +56,8 @@ export interface BuildAndRunStartOptions extends BuildStartOptions {
   machine: MachineId
   prgPath: string
   runAddress?: number
+  /** Verified identity for the just-built PRG, forwarded to ViceSession.start. */
+  build?: BuildIdentity
 }
 
 /** Build plus the emulator start/resume seams used by Build & Run. */
@@ -83,16 +103,55 @@ function errorResult(file: string, message: string): BuildResult {
 export async function buildProject(req: BuildRequest, deps: BuildDeps): Promise<BuildResult> {
   const outDir = buildOutputDir(req.projectDir)
 
+  let result: BuildResult
   if (isBasicEntry(req.entryFile)) {
-    return deps.basic.tokenize(req, outDir)
+    result = await deps.basic.tokenize(req, outDir)
+  } else {
+    const adapter = deps.adapters.get(req.toolchain)
+    if (!adapter) {
+      return errorResult(req.entryFile, KICKASS_UNSUPPORTED_MESSAGE)
+    }
+    result = await adapter.assemble(req, outDir)
   }
 
-  const adapter = deps.adapters.get(req.toolchain)
-  if (!adapter) {
-    return errorResult(req.entryFile, KICKASS_UNSUPPORTED_MESSAGE)
+  return attachBuildIdentity(req, result, deps)
+}
+
+async function attachBuildIdentity(
+  req: BuildRequest,
+  result: BuildResult,
+  deps: BuildDeps
+): Promise<BuildResult> {
+  if (!result.ok || !result.artifacts.prg || !deps.artifactStore) return result
+
+  const prgPath = result.artifacts.prg
+  let prgBytes: Buffer
+  try {
+    prgBytes = await readFile(prgPath)
+  } catch (error) {
+    throw new Error(`Could not read the built PRG "${prgPath}" to compute its build identity.`, {
+      cause: error
+    })
   }
 
-  return adapter.assemble(req, outDir)
+  const identity = computeBuildIdentity({
+    projectDir: req.projectDir,
+    entryFile: req.entryFile,
+    machine: req.machine,
+    toolchain: req.toolchain,
+    prg: prgBytes,
+    labels: result.artifacts.labels,
+    entryAddress: runAddressFromLabels(req.entryFile, result.artifacts.labels),
+    ...(deps.toolchainVersion !== undefined ? { toolchainVersion: deps.toolchainVersion } : {}),
+    ...(deps.now ? { createdAt: deps.now().toISOString() } : {}),
+    ...(deps.serverVersion !== undefined ? { serverVersion: deps.serverVersion } : {})
+  })
+  const stored = await storeBuild(deps.artifactStore, identity, prgBytes, result.artifacts.labels)
+
+  return {
+    ...result,
+    artifacts: { ...result.artifacts, build: stored.identity }
+  }
 }
 
 /**
@@ -140,6 +199,7 @@ export async function buildAndRun(
     machine: req.machine,
     prgPath: result.artifacts.prg,
     runAddress,
+    ...(result.artifacts.build ? { build: result.artifacts.build } : {}),
     ...startOptions
   })
 
@@ -169,6 +229,7 @@ export async function buildAndDebug(
     headless: false,
     breakpointAddr: breakpointFromLabels(result.artifacts.labels),
     runAddress: runAddressFromLabels(req.entryFile, result.artifacts.labels),
+    ...(result.artifacts.build ? { build: result.artifacts.build } : {}),
     ...startOptions
   })
 

@@ -406,6 +406,15 @@ describe('build tool', () => {
       expect(result.problems).toEqual([])
       expect(result.prg).toBe('build/main.prg')
       expect(existsSync(join(projectDir, result.prg ?? ''))).toBe(true)
+      expect(result.build).toMatchObject({
+        schemaVersion: 1,
+        entryFile: 'main.asm',
+        machine: 'c64',
+        toolchain: '64tass',
+        serverVersion: '3.0.0'
+      })
+      expect(result.build?.buildId).toMatch(/^[0-9a-f]{64}$/)
+      expect(result.build?.prgSha256).toMatch(/^[0-9a-f]{64}$/)
     }
   )
 
@@ -420,6 +429,7 @@ describe('build tool', () => {
       expect(result.ok).toBe(true)
       expect(session.lastBuild?.ok).toBe(true)
       expect(session.lastBuild?.artifacts.prg).toBe(join(projectDir, 'build', 'main.prg'))
+      expect(session.lastBuild?.artifacts.build?.buildId).toBe(result.build?.buildId)
       expect(session.symbols?.lookup('main', 'exact').matches).toHaveLength(1)
     }
   )

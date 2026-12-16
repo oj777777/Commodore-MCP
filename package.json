@@ -1,6 +1,6 @@
 {
   "name": "commodore-studio-mcp",
-  "version": "1.0.0",
+  "version": "3.0.0",
   "license": "GPL-3.0-or-later",
   "type": "commonjs",
   "main": "dist/main.js",
@@ -9,8 +9,12 @@
   },
   "files": [
     "dist",
+    "bin",
     "THIRD_PARTY_NOTICES.md",
-    "MANUAL.md"
+    "MANUAL.md",
+    "VERSION",
+    "docs",
+    "examples"
   ],
   "engines": {
     "node": ">=22.22.2"
@@ -27,8 +31,14 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "node scripts/lint-mcp.mjs",
     "test": "vitest run",
-    "verify": "npm run build && npm run test",
+    "version:check": "node scripts/sync-version.mjs --check",
+    "version:write": "node scripts/sync-version.mjs --write",
+    "verify": "npm run version:check && npm run typecheck && npm run build && npm run lint && npm run test",
+    "prepack": "npm run build && npm run version:check",
+    "prepublishOnly": "npm run verify",
     "start": "node dist/main.js"
   }
 }

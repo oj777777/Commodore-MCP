@@ -154,6 +154,13 @@ describe('snapshot_load tool metadata', () => {
     })
   })
 
+  test('force description documents build mismatch bypass without bypassing integrity', () => {
+    const tool = snapshotLoadTool()
+    const properties = tool.parameters.properties as Record<string, { description?: string }>
+    expect(properties.force?.description).toMatch(/build mismatch/i)
+    expect(properties.force?.description).toMatch(/Hash and size verification are never bypassed/)
+  })
+
   test('snapshot_save keeps emulator-control permission', () => {
     expect(snapshotSaveTool().permission).toBe('emulator-control')
   })

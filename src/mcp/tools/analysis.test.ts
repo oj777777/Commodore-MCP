@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { BuildRequest, BuildResult, Problem, ProjectConfig } from '../../core/shared/types'
+import { computeBuildIdentity } from '../../core/main/build/identity'
 import { NO_PROJECT_MESSAGE, NO_SOURCE_MESSAGE, type McpSession } from '../session'
 import {
   analyzeProject,
@@ -566,5 +567,74 @@ describe('analyzeProject PRG warnings', () => {
     expect(duplicate).toContain('$0802')
     expect(duplicate).toContain('loop')
     expect(duplicate).toContain('alias')
+  })
+})
+
+describe('analyzeProject build identity summary', () => {
+  test('includes buildId and prgSha256 when the last build carries an identity', async () => {
+    writeBinary('build/main.prg', prg(0x0801, 2))
+    const prgPath = join(projectDir, 'build/main.prg')
+    const identity = computeBuildIdentity({
+      projectDir,
+      entryFile: 'main.asm',
+      machine: 'c64',
+      toolchain: '64tass',
+      prg: readFileSync(prgPath),
+      labels: { main: 0x0801 }
+    })
+    const lastBuild = buildResult({
+      artifacts: { prg: prgPath, labels: { main: 0x0801 }, build: identity }
+    })
+
+    const result = await analyzeProject(input(), { build: vi.fn(), lastBuild })
+
+    expect(result.lastBuild).toMatchObject({
+      ok: true,
+      prg: 'build/main.prg',
+      buildId: identity.buildId,
+      prgSha256: identity.prgSha256
+    })
+  })
+
+  test('build:true describes a fresh build identity', async () => {
+    write('main.asm', '* = $0801\nmain:\n  rts\n')
+    writeBinary('build/main.prg', prg(0x0801, 2))
+    const prgPath = join(projectDir, 'build/main.prg')
+    const identity = computeBuildIdentity({
+      projectDir,
+      entryFile: 'main.asm',
+      machine: 'c64',
+      toolchain: '64tass',
+      prg: readFileSync(prgPath)
+    })
+    const fresh = buildResult({
+      artifacts: { prg: prgPath, labels: { main: 0x0801 }, build: identity }
+    })
+
+    const result = await analyzeProject(input({ build: true }), {
+      build: vi.fn(async () => fresh)
+    })
+
+    expect(result.lastBuild?.buildId).toBe(identity.buildId)
+    expect(result.lastBuild?.prgSha256).toBe(identity.prgSha256)
+  })
+
+  test('a legacy last build without identity keeps the old summary without crashing', async () => {
+    writeBinary('build/main.prg', prg(0x0801, 1))
+    const lastBuild = buildResult({
+      artifacts: { prg: join(projectDir, 'build/main.prg') }
+    })
+
+    const result = await analyzeProject(input(), { build: vi.fn(), lastBuild })
+
+    expect(result.lastBuild).toEqual({
+      ok: true,
+      prg: 'build/main.prg',
+      loadAddress: 0x0801,
+      size: 1,
+      labels: 0
+    })
+    expect(result.lastBuild?.buildId).toBeUndefined()
+    expect(result.lastBuild?.prgSha256).toBeUndefined()
   })
 })

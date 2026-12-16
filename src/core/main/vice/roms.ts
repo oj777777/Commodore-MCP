@@ -12,9 +12,18 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import type { MachineId } from '../../shared/types'
 
 /** Canonical VICE ROM/data directories bundled by the vendoring step. */
 export const ROM_DIRECTORIES = ['C64', 'C128', 'VIC20', 'PET', 'PLUS4', 'DRIVES', 'common'] as const
+
+const MACHINE_ROM_DIRECTORIES: Record<MachineId, string> = {
+  c64: 'C64',
+  c128: 'C128',
+  vic20: 'VIC20',
+  pet: 'PET',
+  plus4: 'PLUS4'
+}
 
 export interface RomInstallResult {
   /** True only when this call actually created at least one file. */
@@ -206,6 +215,17 @@ export function hasRomData(dir: string): boolean {
   try {
     if (!statSync(dir).isDirectory()) return false
     return ROM_DIRECTORIES.some((name) => dirContainsBin(join(dir, name)))
+  } catch {
+    return false
+  }
+}
+
+/** True when `dir` holds ROM `.bin` data for a specific required machine. */
+export function hasMachineRomData(dir: string, machine: MachineId): boolean {
+  if (!dir) return false
+  try {
+    if (!statSync(dir).isDirectory()) return false
+    return dirContainsBin(join(dir, MACHINE_ROM_DIRECTORIES[machine]))
   } catch {
     return false
   }

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="300" viewBox="0 0 1120 300" role="img" aria-labelledby="title desc">
+  <title id="title">commodore-mcp 3.0.0 architecture</title>
+  <desc id="desc">MCP client connects over stdio JSON-RPC to the registry and session, which drives control and artifacts against VICE 3.9, 64tass and core modules. 55 tools.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+  </defs>
+  <rect width="1120" height="300" fill="#f8fafc"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="14" fill="#0f172a">
+    <rect x="28" y="105" width="170" height="90" rx="12" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+    <text x="113" y="142" text-anchor="middle" font-weight="700">MCP client</text>
+    <text x="113" y="164" text-anchor="middle" font-size="12">opencode · Claude · scripts</text>
+
+    <rect x="242" y="105" width="170" height="90" rx="12" fill="#f0fdf4" stroke="#15803d" stroke-width="2"/>
+    <text x="327" y="136" text-anchor="middle" font-weight="700">stdio JSON-RPC 2.0</text>
+    <text x="327" y="158" text-anchor="middle" font-size="12">newline-delimited</text>
+    <text x="327" y="178" text-anchor="middle" font-size="12">stdin / stdout</text>
+
+    <rect x="456" y="80" width="220" height="140" rx="12" fill="#fefce8" stroke="#a16207" stroke-width="2"/>
+    <text x="566" y="112" text-anchor="middle" font-weight="700">Registry &amp; session</text>
+    <text x="566" y="136" text-anchor="middle" font-size="12">commodore-mcp 3.0.0 · 55 tools</text>
+    <text x="566" y="158" text-anchor="middle" font-size="12">one serialized queue</text>
+    <text x="566" y="180" text-anchor="middle" font-size="12">read · write · control · emulator-write</text>
+    <text x="566" y="202" text-anchor="middle" font-size="12">permission checks</text>
+
+    <rect x="720" y="70" width="210" height="160" rx="12" fill="#faf5ff" stroke="#7e22ce" stroke-width="2"/>
+    <text x="825" y="102" text-anchor="middle" font-weight="700">Control &amp; artifacts</text>
+    <text x="825" y="126" text-anchor="middle" font-size="12">deterministic frames · snapshots</text>
+    <text x="825" y="148" text-anchor="middle" font-size="12">builds/ · replays/</text>
+    <text x="825" y="170" text-anchor="middle" font-size="12">reports/ · benchmarks/</text>
+    <text x="825" y="192" text-anchor="middle" font-size="12">confined writes · atomic</text>
+    <text x="825" y="214" text-anchor="middle" font-size="12">build identity guards</text>
+
+    <rect x="974" y="105" width="128" height="90" rx="12" fill="#fee2e2" stroke="#b91c1c" stroke-width="2"/>
+    <text x="1038" y="132" text-anchor="middle" font-weight="700">VICE 3.9</text>
+    <text x="1038" y="151" text-anchor="middle" font-size="12">+ 64tass + core</text>
+    <text x="1038" y="170" text-anchor="middle" font-size="12">x64sc · 6502 / VIC / SID</text>
+
+    <line x1="198" y1="150" x2="236" y2="150" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <line x1="412" y1="150" x2="450" y2="150" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <line x1="676" y1="150" x2="714" y2="150" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <line x1="930" y1="150" x2="968" y2="150" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <path d="M1038,198 L1038,242 L825,242 L825,234" fill="none" stroke="#334155" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+    <path d="M720,250 L566,250 L566,226" fill="none" stroke="#334155" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+    <path d="M456,250 L327,250 L327,200" fill="none" stroke="#334155" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+    <text x="560" y="272" text-anchor="middle" font-size="12" fill="#475569">results · screens · cycles · registers · memory · confined artifact paths</text>
+  </g>
+</svg>

@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify release package
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify tag matches canonical VERSION
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < VERSION)"
+          test "$(node -p "require('./package.json').version")" = "$version"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag $TAG does not match VERSION v$version."
+            exit 1
+          fi
+
+      - name: Typecheck, build, lint and test
+        run: |
+          npm run version:check
+          npm run typecheck
+          npm run build
+          npm run lint
+          npm test
+
+      - name: Check npm pack dry-run contents
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json --ignore-scripts > pack-dry-run.json
+          node -e "const fs=require('fs'); const [p]=JSON.parse(fs.readFileSync('pack-dry-run.json','utf8')); const version=fs.readFileSync('VERSION','utf8').trim(); const files=new Set(p.files.map((f)=>f.path)); const required=['dist/main.js','bin/commodore-studio-mcp.cjs','MANUAL.md','THIRD_PARTY_NOTICES.md','VERSION','examples/sample-game/main.asm','docs/assets/hero/orbit-scoop-demo.gif']; const missing=required.filter((f)=>!files.has(f)); if (missing.length) { console.error('pack is missing: '+missing.join(', ')); process.exit(1); } if (p.version !== version || p.filename !== 'commodore-studio-mcp-'+version+'.tgz') { console.error('unexpected pack version/filename'); process.exit(1); }"
+          rm -f pack-dry-run.json
+
+      - name: Pack release tarball
+        run: |
+          mkdir -p dist/npm
+          npm pack --pack-destination dist/npm
+
+      - name: Upload package tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          if-no-files-found: error
+          path: dist/npm/*.tgz
+
+  publish-npm:
+    name: publish npm package with provenance
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+          path: dist/npm
+
+      - name: Publish tarball with provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::NPM_TOKEN is required to publish commodore-studio-mcp; refusing to publish without credentials."
+            exit 1
+          fi
+          version="$(tr -d '\r\n' < VERSION)"
+          tarball="dist/npm/commodore-studio-mcp-${version}.tgz"
+          test -f "$tarball"
+          npm publish "$tarball" --provenance --access public
+
+  github-release:
+    name: create GitHub release
+    needs: [verify, publish-npm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+          path: dist/npm
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < VERSION)"
+          test "$TAG" = "v$version"
+          gh release create "$TAG" "dist/npm/commodore-studio-mcp-${version}.tgz" --title "commodore-studio-mcp $TAG" --generate-notes
+
+  clean-container-smoke:
+    name: clean-container smoke
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+          path: dist/npm
+
+      - name: Install tarball, init, doctor and sample in a clean Node container
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < VERSION)"
+          tgz="$(pwd)/dist/npm/commodore-studio-mcp-${version}.tgz"
+          test -f "$tgz"
+          docker run --rm -v "$tgz:/tmp/pkg.tgz:ro" -v "$PWD:/work:ro" node:22-bookworm bash -lc '
+            set -euo pipefail
+            npm install -g /tmp/pkg.tgz
+            commodore-studio-mcp --version
+            mkdir -p /tmp/demo
+            cd /tmp/demo
+            commodore-studio-mcp init . --yes --toolchain download
+            commodore-studio-mcp doctor --project /tmp/demo --smoke
+            cd /work
+            node examples/sample-game/scripts/run-sample.mjs --server "$(command -v commodore-studio-mcp)" --out /tmp/sample-out
+          '

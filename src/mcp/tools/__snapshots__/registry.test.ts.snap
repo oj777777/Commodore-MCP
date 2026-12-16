@@ -1,0 +1,1555 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildToolRegistry > preserves the original 45 tool schemas and permissions 1`] = `
+[
+  {
+    "name": "assert_memory",
+    "parameters": {
+      "properties": {
+        "assertions": {
+          "description": "Assertions evaluated in order against main RAM.",
+          "items": {
+            "properties": {
+              "address": {
+                "description": "First address, 0-65535.",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer",
+              },
+              "compare": {
+                "description": "eq requires equality; ne requires at least one differing byte.",
+                "enum": [
+                  "eq",
+                  "ne",
+                ],
+                "type": "string",
+              },
+              "expected": {
+                "anyOf": [
+                  {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "number",
+                  },
+                  {
+                    "items": {
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer",
+                    },
+                    "maxItems": 4096,
+                    "minItems": 1,
+                    "type": "array",
+                  },
+                ],
+                "description": "One byte or a byte sequence starting at the address.",
+              },
+              "mask": {
+                "description": "Optional bit mask for a single numeric expected byte; affects comparison only, results show raw bytes.",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer",
+              },
+            },
+            "required": [
+              "address",
+              "expected",
+            ],
+            "type": "object",
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array",
+        },
+        "stopOnFailure": {
+          "default": false,
+          "description": "Stop at the first failure and return only evaluated results (default false).",
+          "type": "boolean",
+        },
+      },
+      "required": [
+        "assertions",
+      ],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "batch_execute",
+    "parameters": {
+      "properties": {
+        "continueOnError": {
+          "default": false,
+          "description": "Continue after a failed step and collect its error (default false).",
+          "type": "boolean",
+        },
+        "steps": {
+          "description": "Ordered steps; each names an allowlisted tool and its arguments.",
+          "items": {
+            "properties": {
+              "arguments": {
+                "description": "Arguments validated by the target tool before execution.",
+              },
+              "tool": {
+                "description": "Allowlisted tool name such as memory_read or cycle_count.",
+                "type": "string",
+              },
+            },
+            "required": [
+              "tool",
+            ],
+            "type": "object",
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array",
+        },
+      },
+      "required": [
+        "steps",
+      ],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "breakpoint",
+    "parameters": {
+      "properties": {
+        "action": {
+          "description": "Operation to perform.",
+          "enum": [
+            "add",
+            "remove",
+            "list",
+          ],
+          "type": "string",
+        },
+        "address": {
+          "description": "Breakpoint address for add, 0-65535.",
+          "type": "number",
+        },
+        "id": {
+          "description": "Checkpoint id for remove.",
+          "type": "number",
+        },
+      },
+      "required": [
+        "action",
+      ],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "build",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "capture_region",
+    "parameters": {
+      "properties": {
+        "height": {
+          "description": "Region height in display pixels, 1-200; y + height must be at most 200.",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "scale": {
+          "default": 1,
+          "description": "Nearest-neighbour scale from 1 to 8 (default 1).",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "width": {
+          "description": "Region width in display pixels, 1-320; x + width must be at most 320.",
+          "maximum": 320,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "x": {
+          "description": "Left edge in display pixels, 0-319.",
+          "maximum": 319,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "y": {
+          "description": "Top edge in display pixels, 0-199.",
+          "maximum": 199,
+          "minimum": 0,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height",
+      ],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "charset_viewer",
+    "parameters": {
+      "properties": {
+        "address": {
+          "description": "Absolute 16-bit charset address.",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "bank": {
+          "description": "VICE memory bank name (default ram for ram, rom for rom; vic auto-selects rom for character-ROM windows).",
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string",
+        },
+        "compareTo": {
+          "description": "Absolute address of a second 2048-byte charset to compare.",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "scale": {
+          "default": 2,
+          "description": "Nearest-neighbour scale from 1 to 8 (default 2).",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "source": {
+          "default": "vic",
+          "description": "Live VIC charset (vic), main RAM (ram) or ROM (rom).",
+          "enum": [
+            "vic",
+            "ram",
+            "rom",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "collision_state",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "cpu_profile",
+    "parameters": {
+      "properties": {
+        "frames": {
+          "description": "Number of whole frames to profile, 1-1000 (default 1).",
+          "type": "number",
+        },
+        "perFrame": {
+          "description": "Return one profile per frame instead of one aggregate sample.",
+          "type": "boolean",
+        },
+        "resume": {
+          "description": "Resume the CPU after successful profiling instead of leaving it stopped.",
+          "type": "boolean",
+        },
+        "top": {
+          "description": "Number of routines to report, 1-500 (default 50).",
+          "type": "number",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "cycle_count",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "disassemble",
+    "parameters": {
+      "properties": {
+        "address": {
+          "description": "Start address, 0-65535. Defaults to PC.",
+          "type": "number",
+        },
+        "count": {
+          "description": "Number of instructions, 1-64 (default 32).",
+          "type": "number",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "execution_trace",
+    "parameters": {
+      "properties": {
+        "count": {
+          "description": "Number of executed instructions to report, 1-100 (default 20).",
+          "type": "number",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "file_read",
+    "parameters": {
+      "properties": {
+        "path": {
+          "description": "Project-relative file path.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "file_write",
+    "parameters": {
+      "properties": {
+        "content": {
+          "description": "Full file content to write.",
+          "type": "string",
+        },
+        "path": {
+          "description": "Project-relative file path.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+        "content",
+      ],
+      "type": "object",
+    },
+    "permission": "write",
+  },
+  {
+    "name": "frame_advance",
+    "parameters": {
+      "properties": {
+        "align": {
+          "description": "Move to the next boundary first without counting it.",
+          "type": "boolean",
+        },
+        "boundaryLine": {
+          "description": "Raster line that marks a frame boundary, 1 to linesPerFrame-1. Defaults to the active boundary.",
+          "type": "number",
+        },
+        "count": {
+          "description": "Number of frame boundaries to advance, 0-1000 (default 1).",
+          "type": "number",
+        },
+        "resume": {
+          "description": "Resume the CPU after the final boundary instead of leaving it stopped.",
+          "type": "boolean",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "hot_reload",
+    "parameters": {
+      "properties": {
+        "entry": {
+          "description": "Entry to use: 'main' for the main/first label (default) or 'current'.",
+          "enum": [
+            "main",
+            "current",
+          ],
+          "type": "string",
+        },
+        "resume": {
+          "description": "Resume the CPU after the reload; the CPU stays stopped by default.",
+          "type": "boolean",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-write",
+  },
+  {
+    "name": "joystick_input",
+    "parameters": {
+      "properties": {
+        "action": {
+          "default": "set",
+          "description": "Persist the mask, hold it for frames, or neutralise the port (default set).",
+          "enum": [
+            "set",
+            "press",
+            "release",
+          ],
+          "type": "string",
+        },
+        "down": {
+          "description": "Press down.",
+          "type": "boolean",
+        },
+        "fire": {
+          "description": "Press fire.",
+          "type": "boolean",
+        },
+        "frames": {
+          "description": "Frames to hold a press, 1-600; required when action is press.",
+          "maximum": 600,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "left": {
+          "description": "Press left.",
+          "type": "boolean",
+        },
+        "port": {
+          "default": 2,
+          "description": "Joystick port 1 or 2 (default 2).",
+          "enum": [
+            1,
+            2,
+          ],
+          "type": "integer",
+        },
+        "right": {
+          "description": "Press right.",
+          "type": "boolean",
+        },
+        "up": {
+          "description": "Press up.",
+          "type": "boolean",
+        },
+      },
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "memory_map",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "memory_read",
+    "parameters": {
+      "properties": {
+        "end": {
+          "description": "Last address (inclusive), 0-65535.",
+          "type": "number",
+        },
+        "io": {
+          "description": "Read the I/O bank rather than main memory.",
+          "type": "boolean",
+        },
+        "start": {
+          "description": "First address, 0-65535.",
+          "type": "number",
+        },
+      },
+      "required": [
+        "start",
+        "end",
+      ],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "memory_watchpoint",
+    "parameters": {
+      "properties": {
+        "action": {
+          "description": "Watchpoint operation to perform.",
+          "enum": [
+            "add",
+            "remove",
+            "list",
+            "wait",
+          ],
+          "type": "string",
+        },
+        "condition": {
+          "description": "Optional VICE condition expression (at most 255 bytes).",
+          "type": "string",
+        },
+        "end": {
+          "description": "Inclusive end address, 0-65535 (at least start).",
+          "type": "number",
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "number",
+            },
+            {
+              "type": "string",
+            },
+          ],
+          "description": "Checkpoint number, group primary or group ID used by remove and wait.",
+        },
+        "kind": {
+          "description": "Access type; access creates a read and a write checkpoint.",
+          "enum": [
+            "read",
+            "write",
+            "access",
+          ],
+          "type": "string",
+        },
+        "start": {
+          "description": "Inclusive start address, 0-65535.",
+          "type": "number",
+        },
+        "temporary": {
+          "description": "Delete the watchpoint after its first hit (default false).",
+          "type": "boolean",
+        },
+        "timeoutMs": {
+          "description": "Wait timeout in milliseconds, 1-300000 (default 10000).",
+          "type": "number",
+        },
+      },
+      "required": [
+        "action",
+      ],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "memory_write",
+    "parameters": {
+      "properties": {
+        "bytes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number",
+              },
+              "maxItems": 4096,
+              "minItems": 1,
+              "type": "array",
+            },
+            {
+              "type": "string",
+            },
+          ],
+          "description": "Byte values or an even-length hexadecimal string.",
+        },
+        "start": {
+          "description": "First address, 0-65535.",
+          "type": "number",
+        },
+      },
+      "required": [
+        "start",
+        "bytes",
+      ],
+      "type": "object",
+    },
+    "permission": "emulator-write",
+  },
+  {
+    "name": "pal_ntsc_test",
+    "parameters": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "buildId": {
+              "description": "Required 64-character build ID when source is 'build_id'.",
+              "type": "string",
+            },
+            "compareMemory": {
+              "description": "Up to 16 inclusive memory ranges to compare, each at most 4096 bytes; defaults to the resolved build PRG range.",
+              "items": {
+                "properties": {
+                  "end": {
+                    "description": "Last inclusive address, 0-$ffff.",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                  "start": {
+                    "description": "First address, 0-$ffff.",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                },
+                "required": [
+                  "start",
+                  "end",
+                ],
+                "type": "object",
+              },
+              "maxItems": 16,
+              "type": "array",
+            },
+            "frames": {
+              "default": 50,
+              "description": "Frame boundaries to advance per standard, 1-3600 (default 50).",
+              "maximum": 3600,
+              "minimum": 1,
+              "type": "integer",
+            },
+            "includeImages": {
+              "default": "first-last",
+              "description": "Inline none, or the final frame from each standard; at most two images (default first-last).",
+              "enum": [
+                "none",
+                "first-last",
+                "all",
+              ],
+              "type": "string",
+            },
+            "mode": {
+              "const": "equal_frames",
+              "default": "equal_frames",
+              "description": "Comparison mode; equal_frames advances the same frame count on both standards (default when omitted).",
+              "type": "string",
+            },
+            "requireRunningMatch": {
+              "default": false,
+              "description": "Refuse when the selected build differs from the running primary session build (default false).",
+              "type": "boolean",
+            },
+            "source": {
+              "default": "auto",
+              "description": "Verified build target: auto prefers the running build, otherwise last_build; or running, last_build or build_id.",
+              "enum": [
+                "auto",
+                "running",
+                "last_build",
+                "build_id",
+              ],
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+        {
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "not": {
+                "required": [
+                  "durationMs",
+                ],
+              },
+              "required": [
+                "seconds",
+              ],
+            },
+            {
+              "not": {
+                "required": [
+                  "seconds",
+                ],
+              },
+              "required": [
+                "durationMs",
+              ],
+            },
+          ],
+          "properties": {
+            "buildId": {
+              "description": "Required 64-character build ID when source is 'build_id'.",
+              "type": "string",
+            },
+            "compareMemory": {
+              "description": "Up to 16 inclusive memory ranges to compare, each at most 4096 bytes; defaults to the resolved build PRG range.",
+              "items": {
+                "properties": {
+                  "end": {
+                    "description": "Last inclusive address, 0-$ffff.",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                  "start": {
+                    "description": "First address, 0-$ffff.",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                },
+                "required": [
+                  "start",
+                  "end",
+                ],
+                "type": "object",
+              },
+              "maxItems": 16,
+              "type": "array",
+            },
+            "durationMs": {
+              "description": "Requested duration in whole milliseconds, 1-60000; pass exactly one of seconds or durationMs.",
+              "maximum": 60000,
+              "minimum": 1,
+              "type": "integer",
+            },
+            "includeImages": {
+              "default": "first-last",
+              "description": "Inline none, or the final frame from each standard; at most two images (default first-last).",
+              "enum": [
+                "none",
+                "first-last",
+                "all",
+              ],
+              "type": "string",
+            },
+            "mode": {
+              "const": "equal_time",
+              "description": "Comparison mode; equal_time advances different frame counts so both standards run for the requested duration.",
+              "type": "string",
+            },
+            "requireRunningMatch": {
+              "default": false,
+              "description": "Refuse when the selected build differs from the running primary session build (default false).",
+              "type": "boolean",
+            },
+            "seconds": {
+              "description": "Requested duration in seconds, 0.001-60; pass exactly one of seconds or durationMs.",
+              "maximum": 60,
+              "minimum": 0.001,
+              "type": "number",
+            },
+            "source": {
+              "default": "auto",
+              "description": "Verified build target: auto prefers the running build, otherwise last_build; or running, last_build or build_id.",
+              "enum": [
+                "auto",
+                "running",
+                "last_build",
+                "build_id",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "mode",
+          ],
+          "type": "object",
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "buildId": {
+              "description": "Required 64-character build ID when source is 'build_id'.",
+              "type": "string",
+            },
+            "compareMemory": {
+              "description": "Up to 16 inclusive memory ranges to compare, each at most 4096 bytes; defaults to the resolved build PRG range.",
+              "items": {
+                "properties": {
+                  "end": {
+                    "description": "Last inclusive address, 0-$ffff.",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                  "start": {
+                    "description": "First address, 0-$ffff.",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                },
+                "required": [
+                  "start",
+                  "end",
+                ],
+                "type": "object",
+              },
+              "maxItems": 16,
+              "type": "array",
+            },
+            "gameTicks": {
+              "description": "Exact matching tick events to count per standard, 1-3600.",
+              "maximum": 3600,
+              "minimum": 1,
+              "type": "integer",
+            },
+            "includeImages": {
+              "default": "first-last",
+              "description": "Inline none, or the final frame from each standard; at most two images (default first-last).",
+              "enum": [
+                "none",
+                "first-last",
+                "all",
+              ],
+              "type": "string",
+            },
+            "maxFrames": {
+              "default": 1200,
+              "description": "Frame-boundary cap per standard before failing, 1-3600 (default 1200).",
+              "maximum": 3600,
+              "minimum": 1,
+              "type": "integer",
+            },
+            "mode": {
+              "const": "equal_game_ticks",
+              "description": "Comparison mode; equal_game_ticks counts matching checkpoint events until gameTicks completes per standard.",
+              "type": "string",
+            },
+            "requireRunningMatch": {
+              "default": false,
+              "description": "Refuse when the selected build differs from the running primary session build (default false).",
+              "type": "boolean",
+            },
+            "source": {
+              "default": "auto",
+              "description": "Verified build target: auto prefers the running build, otherwise last_build; or running, last_build or build_id.",
+              "enum": [
+                "auto",
+                "running",
+                "last_build",
+                "build_id",
+              ],
+              "type": "string",
+            },
+            "tick": {
+              "description": "Inline tick contract; overrides project config testing.gameTick and requires a pc address/symbol or memoryWrite range.",
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "oneOf": [
+                    {
+                      "not": {
+                        "required": [
+                          "address",
+                        ],
+                      },
+                      "required": [
+                        "symbol",
+                      ],
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "symbol",
+                        ],
+                      },
+                      "required": [
+                        "address",
+                      ],
+                    },
+                  ],
+                  "properties": {
+                    "address": {
+                      "description": "Exact 16-bit program counter address.",
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer",
+                    },
+                    "kind": {
+                      "const": "pc",
+                      "type": "string",
+                    },
+                    "symbol": {
+                      "description": "Non-whitespace label name resolved from the selected resolved build labels.",
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "kind",
+                  ],
+                  "type": "object",
+                },
+                {
+                  "$comment": "Runtime validation enforces address <= endAddress and endAddress - address <= 4095 (inclusive range at most 4096 bytes) before any session starts; JSON Schema cannot compare two numeric properties.",
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "if": {
+                        "required": [
+                          "mask",
+                        ],
+                      },
+                      "then": {
+                        "required": [
+                          "value",
+                        ],
+                      },
+                    },
+                  ],
+                  "properties": {
+                    "address": {
+                      "description": "First inclusive watched address.",
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer",
+                    },
+                    "endAddress": {
+                      "description": "Last inclusive watched address; range at most 4096 bytes.",
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer",
+                    },
+                    "kind": {
+                      "const": "memoryWrite",
+                      "type": "string",
+                    },
+                    "mask": {
+                      "description": "Byte mask for value matching; requires value (default 255 when value set).",
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer",
+                    },
+                    "value": {
+                      "description": "Written byte value to match after masking.",
+                      "maximum": 255,
+                      "minimum": 0,
+                      "type": "integer",
+                    },
+                  },
+                  "required": [
+                    "kind",
+                    "address",
+                  ],
+                  "type": "object",
+                },
+              ],
+            },
+          },
+          "required": [
+            "mode",
+            "gameTicks",
+          ],
+          "type": "object",
+        },
+      ],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "project_analyze",
+    "parameters": {
+      "properties": {
+        "build": {
+          "default": false,
+          "description": "Run the build pipeline before analysing (default false).",
+          "type": "boolean",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "project_list",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "project_open",
+    "parameters": {
+      "properties": {
+        "path": {
+          "description": "Absolute or working-directory-relative path to the project directory.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "path",
+      ],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "raster_breakpoint",
+    "parameters": {
+      "properties": {
+        "cycle": {
+          "description": "Optional raster cycle on that line; stops at the first instruction at or after it.",
+          "type": "number",
+        },
+        "line": {
+          "description": "Raster line to stop on, 0 to linesPerFrame-1.",
+          "type": "number",
+        },
+        "maxSteps": {
+          "description": "Maximum instructions to step for an exact cycle (default 256); values above 1024 are capped.",
+          "type": "number",
+        },
+      },
+      "required": [
+        "line",
+      ],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "registers",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "run",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "run_until",
+    "parameters": {
+      "properties": {
+        "address": {
+          "description": "Address to stop at, 0-65535. Omit to stop on any halt.",
+          "type": "number",
+        },
+        "timeoutMs": {
+          "description": "Wall-clock budget in milliseconds, default 10000.",
+          "type": "number",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "screen_diff",
+    "parameters": {
+      "properties": {
+        "after": {
+          "description": "Capture ID, artifact path, project path or "current" for the second frame.",
+          "type": "string",
+        },
+        "before": {
+          "description": "Capture ID, artifact path, project path or "current" for the first frame.",
+          "type": "string",
+        },
+        "includeDiff": {
+          "default": true,
+          "description": "Store and inline a highlighted diff PNG when it fits (default true).",
+          "type": "boolean",
+        },
+        "threshold": {
+          "default": 0,
+          "description": "Per-channel delta above which a pixel counts as changed (default 0).",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "before",
+        "after",
+      ],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "screen_text",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "screenshot",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "screenshot_sequence",
+    "parameters": {
+      "properties": {
+        "count": {
+          "description": "Number of frames to capture, 1-300.",
+          "maximum": 300,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "everyFrames": {
+          "default": 1,
+          "description": "Frame boundaries to advance before each next capture, 1-300 (default 1).",
+          "maximum": 300,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "includeImages": {
+          "default": "first-last",
+          "description": "Inline none, the first and last, or up to eight evenly spaced images (default first-last).",
+          "enum": [
+            "none",
+            "first-last",
+            "all",
+          ],
+          "type": "string",
+        },
+        "resume": {
+          "default": false,
+          "description": "Resume afterwards only when the machine was running on entry (default false).",
+          "type": "boolean",
+        },
+      },
+      "required": [
+        "count",
+      ],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "search_docs",
+    "parameters": {
+      "properties": {
+        "query": {
+          "description": "Keywords to look up, e.g. "border", "sprite pointers" or "chrout".",
+          "type": "string",
+        },
+      },
+      "required": [
+        "query",
+      ],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "sid_audio_record",
+    "parameters": {
+      "properties": {
+        "frames": {
+          "description": "Recording length in frames, 1-18000; use either seconds or frames.",
+          "maximum": 18000,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "path": {
+          "description": "Optional project WAV export path. Requires write permission.",
+          "type": "string",
+        },
+        "seconds": {
+          "description": "Recording length in seconds, greater than 0 and at most 300.",
+          "maximum": 300,
+          "minimum": 0,
+          "type": "number",
+        },
+        "snapshot": {
+          "description": "Snapshot cache name or permitted .vsf path; the live machine is dumped when omitted.",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-write",
+  },
+  {
+    "name": "sid_state",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "snapshot_load",
+    "parameters": {
+      "properties": {
+        "force": {
+          "description": "Restore despite a machine, video standard, model or build mismatch (default false). Hash and size verification are never bypassed.",
+          "type": "boolean",
+        },
+        "name": {
+          "description": "Snapshot base name, at most 115 characters; a trailing .vsf or .json is stripped.",
+          "type": "string",
+        },
+        "path": {
+          "description": "Snapshot path inside the artifact cache or project directory. Provide either name or path, not both.",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-write",
+  },
+  {
+    "name": "snapshot_save",
+    "parameters": {
+      "properties": {
+        "name": {
+          "description": "Snapshot base name, at most 115 characters; a trailing .vsf or .json is stripped. Generated when omitted.",
+          "type": "string",
+        },
+        "path": {
+          "description": "Optional project .vsf export path. An extensionless path gets .vsf; .json and other extensions are rejected. Requires write permission.",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "sprite_viewer",
+    "parameters": {
+      "properties": {
+        "address": {
+          "description": "Absolute 16-bit address of 63 sprite bytes. Only valid with a single sprite; bypasses the live pointer but keeps live colours and flags.",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "bank": {
+          "default": "ram",
+          "description": "VICE memory bank for the 63 data bytes (default ram). Pointers are always read from ram.",
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string",
+        },
+        "scale": {
+          "default": 4,
+          "description": "Nearest-neighbour scale from 1 to 8 (default 4).",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "sprite": {
+          "default": "all",
+          "description": "Sprite index 0-7, or all enabled sprites (default all).",
+          "oneOf": [
+            {
+              "maximum": 7,
+              "minimum": 0,
+              "type": "integer",
+            },
+            {
+              "const": "all",
+            },
+          ],
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "start",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "step",
+    "parameters": {
+      "properties": {
+        "count": {
+          "description": "Number of instructions to step, 1-1000 (default 1).",
+          "type": "number",
+        },
+        "over": {
+          "description": "Step over JSR calls instead of into them.",
+          "type": "boolean",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "stop",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "symbol_lookup",
+    "parameters": {
+      "properties": {
+        "limit": {
+          "default": 20,
+          "description": "Maximum matches to return (default 20), capped at 200.",
+          "minimum": 1,
+          "type": "integer",
+        },
+        "mode": {
+          "default": "auto",
+          "description": "Lookup mode (default auto); auto treats $ and 0x queries as addresses and otherwise matches exactly.",
+          "enum": [
+            "auto",
+            "exact",
+            "prefix",
+            "contains",
+            "address",
+            "nearest",
+          ],
+          "type": "string",
+        },
+        "query": {
+          "description": "Symbol name or address to look up; auto mode parses $hex and 0xhex addresses.",
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [
+        "query",
+      ],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "type_text",
+    "parameters": {
+      "properties": {
+        "text": {
+          "description": "Text to type, 1-1000 characters.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "text",
+      ],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+  {
+    "name": "vic_state",
+    "parameters": {
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "permission": "read",
+  },
+  {
+    "name": "wait_for_condition",
+    "parameters": {
+      "properties": {
+        "condition": {
+          "description": "Structured condition to wait for.",
+          "oneOf": [
+            {
+              "properties": {
+                "address": {
+                  "description": "Address, 0-65535.",
+                  "type": "number",
+                },
+                "compare": {
+                  "description": "Comparison operator; changed records the current value first.",
+                  "enum": [
+                    "eq",
+                    "ne",
+                    "lt",
+                    "lte",
+                    "gt",
+                    "gte",
+                    "changed",
+                  ],
+                  "type": "string",
+                },
+                "size": {
+                  "description": "Bytes, little-endian.",
+                  "enum": [
+                    1,
+                    2,
+                  ],
+                  "type": "integer",
+                },
+                "type": {
+                  "const": "memory",
+                },
+                "value": {
+                  "description": "Comparison value unless changed.",
+                  "type": "number",
+                },
+              },
+              "required": [
+                "type",
+                "address",
+                "size",
+                "compare",
+              ],
+              "type": "object",
+            },
+            {
+              "properties": {
+                "compare": {
+                  "description": "Comparison operator; changed records the current value first.",
+                  "enum": [
+                    "eq",
+                    "ne",
+                    "lt",
+                    "lte",
+                    "gt",
+                    "gte",
+                    "changed",
+                  ],
+                  "type": "string",
+                },
+                "register": {
+                  "enum": [
+                    "A",
+                    "X",
+                    "Y",
+                    "SP",
+                    "PC",
+                    "FL",
+                  ],
+                  "type": "string",
+                },
+                "type": {
+                  "const": "register",
+                },
+                "value": {
+                  "description": "Comparison value unless changed.",
+                  "type": "number",
+                },
+              },
+              "required": [
+                "type",
+                "register",
+                "compare",
+              ],
+              "type": "object",
+            },
+            {
+              "properties": {
+                "cycle": {
+                  "description": "Optional raster cycle, 0-65535.",
+                  "type": "number",
+                },
+                "line": {
+                  "description": "Raster line, 0-65535.",
+                  "type": "number",
+                },
+                "type": {
+                  "const": "raster",
+                },
+              },
+              "required": [
+                "type",
+                "line",
+              ],
+              "type": "object",
+            },
+            {
+              "properties": {
+                "frame": {
+                  "description": "Server frame number to reach.",
+                  "type": "number",
+                },
+                "type": {
+                  "const": "frame",
+                },
+              },
+              "required": [
+                "type",
+                "frame",
+              ],
+              "type": "object",
+            },
+            {
+              "properties": {
+                "expression": {
+                  "description": "Raw VICE monitor condition (at most 255 bytes).",
+                  "type": "string",
+                },
+                "type": {
+                  "const": "expression",
+                },
+              },
+              "required": [
+                "type",
+                "expression",
+              ],
+              "type": "object",
+            },
+          ],
+        },
+        "resume": {
+          "description": "Resume after a successful wait or a timeout (default false).",
+          "type": "boolean",
+        },
+        "timeoutMs": {
+          "description": "Overall timeout in milliseconds, 1-300000 (default 10000).",
+          "type": "number",
+        },
+      },
+      "required": [
+        "condition",
+      ],
+      "type": "object",
+    },
+    "permission": "emulator-control",
+  },
+]
+`;

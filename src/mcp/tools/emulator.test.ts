@@ -2,6 +2,7 @@
 import { Buffer } from 'node:buffer'
 import { EventEmitter } from 'node:events'
 import { isAbsolute, join } from 'node:path'
+import { computeBuildIdentity } from '../../core/main/build/identity'
 import { describe, expect, test, vi } from 'vitest'
 import type { BasicTokenizer } from '../../core/main/build/adapters/petcat'
 import type { BuildAndRunDeps, BuildAndRunStartOptions } from '../../core/main/build/orchestrator'
@@ -12,6 +13,7 @@ import type { VideoStandard } from '../../core/main/vice/machineProfiles'
 import type { ViceSession } from '../../core/main/vice/session'
 import type { ToolPermission } from '../../core/shared/ai'
 import type {
+  BuildIdentity,
   BuildRequest,
   BuildResult,
   MachineId,
@@ -220,6 +222,17 @@ interface FakeOptions {
   buildResult?: BuildResult
   headless?: boolean
   videoStandard?: VideoStandard
+}
+
+function buildIdentity(): BuildIdentity {
+  return computeBuildIdentity({
+    projectDir: PROJECT_DIR,
+    entryFile: 'main.asm',
+    machine: 'c64',
+    toolchain: '64tass',
+    prg: Buffer.from([0x01, 0x08, 0xa9, 0x00, 0x60]),
+    labels: { main: 0x0810 }
+  })
 }
 
 function defaultBuildResult(prg = join(PROJECT_DIR, 'build/main.prg')): BuildResult {
@@ -1068,3 +1081,52 @@ describe('type_text', () => {
 function viceState(session: McpSession, state: ViceSessionState): void {
   ;(session.vice as unknown as FakeVice).state = state
 }
+
+describe('run/start build identity reporting', () => {
+  test('run reports the built identity and passes it to startVice', async () => {
+    const identity = buildIdentity()
+    const buildResult: BuildResult = {
+      ok: true,
+      problems: [],
+      artifacts: {
+        prg: join(PROJECT_DIR, 'build/main.prg'),
+        labels: { main: 0x0810 },
+        build: identity
+      }
+    }
+    const { session, startOptions } = fakeEnvironment({ buildResult })
+
+    const result = (await callTool('run', {}, session)) as Record<string, unknown>
+
+    expect(result.build).toEqual(identity)
+    expect(startOptions[0]?.build).toEqual(identity)
+  })
+
+  test('start reports the built identity and passes it to startVice', async () => {
+    const identity = buildIdentity()
+    const buildResult: BuildResult = {
+      ok: true,
+      problems: [],
+      artifacts: {
+        prg: join(PROJECT_DIR, 'build/main.prg'),
+        labels: { main: 0x0810 },
+        build: identity
+      }
+    }
+    const { session, vice } = fakeEnvironment({ buildResult })
+
+    const result = (await callTool('start', {}, session)) as Record<string, unknown>
+
+    expect(result.build).toEqual(identity)
+    expect((vice.argsFor('start')[0] as Record<string, unknown>).build).toEqual(identity)
+  })
+
+  test('a failed build does not report a build identity', async () => {
+    const failed: BuildResult = { ok: false, problems: [], artifacts: {} }
+    const { session } = fakeEnvironment({ buildResult: failed })
+
+    const result = (await callTool('run', {}, session)) as Record<string, unknown>
+
+    expect(result.build).toBeUndefined()
+  })
+})

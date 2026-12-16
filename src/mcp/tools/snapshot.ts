@@ -64,7 +64,7 @@ export function snapshotLoadTool(): McpToolDef<SnapshotLoadArgs> {
   return {
     name: 'snapshot_load',
     description:
-      'Restore a saved .vsf snapshot by cache name or readable path, verifying its manifest hash and machine context. The CPU is left stopped and known checkpoints are re-armed where possible.',
+      'Restore a saved .vsf snapshot by cache name or path, verifying its hash, machine context and build identity (legacy snapshots warn). CPU stays stopped.',
     parameters: {
       type: 'object',
       properties: {
@@ -82,7 +82,7 @@ export function snapshotLoadTool(): McpToolDef<SnapshotLoadArgs> {
         force: {
           type: 'boolean',
           description:
-            'Restore despite a machine, video standard or model mismatch (default false). ' +
+            'Restore despite a machine, video standard, model or build mismatch (default false). ' +
             'Hash and size verification are never bypassed.'
         }
       },

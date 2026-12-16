@@ -3,9 +3,10 @@ import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
-import type { BuildResult, MachineId } from '../../shared/types'
+import type { BuildIdentity, BuildResult, MachineId } from '../../shared/types'
 import { normaliseRegisters } from '../../shared/registers'
 import type { ArtifactStore } from './artifacts'
+import { validateBuildIdentityObject } from './buildStore'
 import { cropRegion, validateRegion, type Region } from './capture'
 import type { ViceRegisterMap, ViceResource } from './client'
 import {
@@ -138,6 +139,9 @@ export interface SnapshotInfo {
   machine: MachineId
   videoStandard: VideoStandard
   projectDir: string
+  build?: BuildIdentity
+  loadingMethod?: 'prg' | 'hot_reload'
+  previousBuildId?: string
 }
 
 /** Options for `loadSnapshot`; exactly one of `name` or `path` is required. */
@@ -145,6 +149,8 @@ export interface SnapshotLoadOptions {
   name?: string
   path?: string
   force?: boolean
+  /** Allow only the build-identity mismatch check to be bypassed (never machine/model/video). */
+  allowBuildMismatch?: boolean
 }
 
 /** A restored snapshot with its post-load timing and checkpoint outcome. */
@@ -198,6 +204,28 @@ export interface JoystickResult {
   /** Bit 0 up, bit 1 down, bit 2 left, bit 3 right, bit 4 fire. */
   mask: number
   position: TimingSnapshot
+}
+
+/** One successful control primitive call observed by a recorder hook. */
+export interface ControlJoystickObservation {
+  port: 1 | 2
+  action: 'set' | 'press' | 'release'
+  mask: number
+  frames?: number
+  frameBefore: number
+  frameAfter: number
+}
+
+export interface ControlFrameAdvanceObservation {
+  framesAdvanced: number
+  frameBefore: number
+  frameAfter: number
+}
+
+/** Optional passive observer used by input replay recording. */
+export interface ControlInputObserver {
+  onJoystick?: (event: ControlJoystickObservation) => void | Promise<void>
+  onFrameAdvance?: (event: ControlFrameAdvanceObservation) => void | Promise<void>
 }
 
 /** The cycle and raster position reported by `cycle_count`. */
@@ -479,6 +507,9 @@ interface SnapshotManifest {
   projectDir?: string
   viceVersion?: string
   labels?: number
+  build?: BuildIdentity
+  loadingMethod?: 'prg' | 'hot_reload'
+  previousBuildId?: string
 }
 
 /**
@@ -532,6 +563,28 @@ function parseSnapshotManifest(value: unknown, manifestPath: string): SnapshotMa
   ) {
     problems.push('labels must be a non-negative integer when present')
   }
+  let build: BuildIdentity | undefined
+  if (record.build !== undefined) {
+    try {
+      build = validateBuildIdentityObject(record.build, 'Snapshot manifest build')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      problems.push(`build is invalid: ${message.replace(/[.!?]$/, '')}`)
+    }
+  }
+  if (
+    record.loadingMethod !== undefined &&
+    record.loadingMethod !== 'prg' &&
+    record.loadingMethod !== 'hot_reload'
+  ) {
+    problems.push('loadingMethod must be "prg" or "hot_reload" when present')
+  }
+  if (
+    record.previousBuildId !== undefined &&
+    (typeof record.previousBuildId !== 'string' || !SHA256_HEX_PATTERN.test(record.previousBuildId))
+  ) {
+    problems.push('previousBuildId must be a 64-character lowercase hexadecimal string')
+  }
 
   if (problems.length > 0) {
     throw new Error(
@@ -550,7 +603,14 @@ function parseSnapshotManifest(value: unknown, manifestPath: string): SnapshotMa
     ...(record.model !== undefined ? { model: record.model as string } : {}),
     ...(record.projectDir !== undefined ? { projectDir: record.projectDir as string } : {}),
     ...(record.viceVersion !== undefined ? { viceVersion: record.viceVersion as string } : {}),
-    ...(record.labels !== undefined ? { labels: record.labels as number } : {})
+    ...(record.labels !== undefined ? { labels: record.labels as number } : {}),
+    ...(build !== undefined ? { build } : {}),
+    ...(record.loadingMethod !== undefined
+      ? { loadingMethod: record.loadingMethod as 'prg' | 'hot_reload' }
+      : {}),
+    ...(record.previousBuildId !== undefined
+      ? { previousBuildId: record.previousBuildId as string }
+      : {})
   }
 }
 
@@ -644,6 +704,8 @@ export class ViceControl implements FrameHost {
   /** Original device resources while this session drives a port via JOYPORT_SET. */
   private readonly joyportDeviceOriginals = new Map<1 | 2, ViceResource>()
   private readonly onEmulatorChange: () => void
+  private inputObserver: ControlInputObserver | undefined
+  private suppressFrameObserver = 0
 
   constructor(options: ViceControlOptions) {
     this.session = options.session
@@ -673,6 +735,38 @@ export class ViceControl implements FrameHost {
   /** Record the last successful build used to mark the program in memory. */
   setBuild(result: BuildResult | undefined): void {
     this.lastBuildValue = result
+  }
+
+  /** Install or clear the optional passive input observer used by replay recording. */
+  setInputObserver(observer: ControlInputObserver | undefined): void {
+    this.inputObserver = observer
+  }
+
+  private async notifyJoystick(
+    port: 1 | 2,
+    action: 'set' | 'press' | 'release',
+    mask: number,
+    frames: number | undefined,
+    frameBefore: number
+  ): Promise<void> {
+    await this.inputObserver?.onJoystick?.({
+      port,
+      action,
+      mask,
+      ...(frames !== undefined ? { frames } : {}),
+      frameBefore,
+      frameAfter: this.frame
+    })
+  }
+
+  /** Machine currently used for snapshot/context checks and control operations. */
+  get machine(): MachineId {
+    return this.profile.machine
+  }
+
+  /** Video standard currently used for snapshot/context checks and control operations. */
+  get videoStandard(): VideoStandard {
+    return this.profile.videoStandard
   }
 
   /** Rebind timing geometry after a project or video-standard change. */
@@ -1172,9 +1266,12 @@ export class ViceControl implements FrameHost {
       sha256 = createHash('sha256').update(data).digest('hex')
       bytes = data.length
       createdAt = new Date().toISOString()
-      const model = this.session.lastOptions?.model ?? machine
+      const model = this.session.lastOptions?.model
       const viceVersion = await this.readViceVersion()
 
+      const runningBuild = this.session.runningBuild
+      const loadingMethod = this.session.loadingMethod
+      const previousBuildId = this.session.previousBuildId
       const manifest = {
         schema: 1,
         name,
@@ -1184,10 +1281,13 @@ export class ViceControl implements FrameHost {
         createdAt,
         viceVersion,
         machine,
-        model,
+        ...(model !== undefined ? { model } : {}),
         videoStandard,
         projectDir,
-        ...(options.labels !== undefined ? { labels: options.labels } : {})
+        ...(options.labels !== undefined ? { labels: options.labels } : {}),
+        ...(runningBuild !== undefined ? { build: runningBuild } : {}),
+        ...(loadingMethod !== undefined ? { loadingMethod } : {}),
+        ...(previousBuildId !== undefined ? { previousBuildId } : {})
       }
       await writeFile(manifestTemporaryPath, `${JSON.stringify(manifest, null, 2)}\n`, {
         mode: 0o600
@@ -1257,7 +1357,14 @@ export class ViceControl implements FrameHost {
       createdAt,
       machine,
       videoStandard,
-      projectDir
+      projectDir,
+      ...(this.session.runningBuild !== undefined ? { build: this.session.runningBuild } : {}),
+      ...(this.session.loadingMethod !== undefined
+        ? { loadingMethod: this.session.loadingMethod }
+        : {}),
+      ...(this.session.previousBuildId !== undefined
+        ? { previousBuildId: this.session.previousBuildId }
+        : {})
     }
   }
 
@@ -1349,13 +1456,43 @@ export class ViceControl implements FrameHost {
     }
 
     const warnings: string[] = []
+    const force = options.force === true
+    const allowBuildMismatch = force || options.allowBuildMismatch === true
+    const currentBuild = this.session.runningBuild
+    if (manifest.build === undefined) {
+      warnings.push(
+        'Snapshot manifest has no build identity; loaded as a legacy snapshot without build verification.'
+      )
+    } else if (currentBuild === undefined) {
+      if (!allowBuildMismatch) {
+        throw new Error(
+          `Snapshot declares build "${manifest.build.buildId}" but the running session has no verified build identity; pass force: true to restore it anyway.`
+        )
+      }
+      warnings.push(
+        force
+          ? `Snapshot build "${manifest.build.buildId}" was restored over a session without a build identity using force.`
+          : `Snapshot build "${manifest.build.buildId}" was restored over a session without a build identity with the build mismatch allowed.`
+      )
+    } else if (manifest.build.buildId !== currentBuild.buildId) {
+      if (!allowBuildMismatch) {
+        throw new Error(
+          `Snapshot build "${manifest.build.buildId}" does not match the running build "${currentBuild.buildId}". Pass force: true to restore it anyway.`
+        )
+      }
+      warnings.push(
+        force
+          ? `Snapshot build "${manifest.build.buildId}" does not match the running build "${currentBuild.buildId}"; restored with force.`
+          : `Snapshot build "${manifest.build.buildId}" does not match the running build "${currentBuild.buildId}"; restored with the build mismatch allowed.`
+      )
+    }
     const machineMismatch = manifest.machine !== this.profile.machine
     const videoMismatch = manifest.videoStandard !== this.profile.videoStandard
     const runningModel = this.session.lastOptions?.model
     const modelMismatch =
       manifest.model !== undefined && runningModel !== undefined && manifest.model !== runningModel
 
-    if (!options.force) {
+    if (!force) {
       if (machineMismatch) {
         throw new Error(
           `Snapshot machine "${manifest.machine}" does not match the running ` +
@@ -1418,6 +1555,17 @@ export class ViceControl implements FrameHost {
     // UNDUMP restores VICE's joyport device resources from the snapshot, so
     // cached pre-restore originals no longer describe the live emulator.
     this.clearJoyportDevices()
+    if (typeof this.session.setRunningBuildState === 'function') {
+      if (manifest.build !== undefined) {
+        this.session.setRunningBuildState(
+          manifest.build,
+          manifest.loadingMethod ?? 'prg',
+          manifest.previousBuildId
+        )
+      } else {
+        this.session.setRunningBuildState(undefined)
+      }
+    }
 
     let resetEpochFailed = false
     try {
@@ -1477,7 +1625,12 @@ export class ViceControl implements FrameHost {
         createdAt: manifest.createdAt,
         machine: manifest.machine,
         videoStandard: manifest.videoStandard,
-        projectDir: manifest.projectDir ?? this.artifacts.projectDir
+        projectDir: manifest.projectDir ?? this.artifacts.projectDir,
+        ...(manifest.build !== undefined ? { build: manifest.build } : {}),
+        ...(manifest.loadingMethod !== undefined ? { loadingMethod: manifest.loadingMethod } : {}),
+        ...(manifest.previousBuildId !== undefined
+          ? { previousBuildId: manifest.previousBuildId }
+          : {})
       }
     }
   }
@@ -1533,8 +1686,16 @@ export class ViceControl implements FrameHost {
       throw new Error(`boundaryLine must be between 1 and ${linesPerFrame - 1}.`)
     }
 
+    const frameBefore = this.frame
     const result = await this.frames.advance(options)
     if (options.resume && result.completed) await this.session.run()
+    if (this.suppressFrameObserver === 0) {
+      await this.inputObserver?.onFrameAdvance?.({
+        framesAdvanced: result.framesAdvanced,
+        frameBefore,
+        frameAfter: this.frame
+      })
+    }
     return result
   }
 
@@ -1614,6 +1775,7 @@ export class ViceControl implements FrameHost {
    * before the joystick or its device resource is touched.
    */
   async joystick(options: JoystickOptions): Promise<JoystickResult> {
+    const frameBefore = this.frame
     const port = options.port ?? 2
     const action = options.action ?? 'set'
     const frames = options.frames
@@ -1661,7 +1823,9 @@ export class ViceControl implements FrameHost {
       } catch (error) {
         throw new Error(`Joystick release failed: ${errorMessage(error)}`, { cause: error })
       }
-      return { mask: 0, position: await this.timing() }
+      const result = { mask: 0, position: await this.timing() }
+      await this.notifyJoystick(port, action, 0, undefined, frameBefore)
+      return result
     }
 
     if (action === 'set') {
@@ -1679,7 +1843,9 @@ export class ViceControl implements FrameHost {
           throw new Error(`Joystick set failed: ${errorMessage(error)}`, { cause: error })
         }
       }
-      return { mask, position: await this.timing() }
+      const result = { mask, position: await this.timing() }
+      await this.notifyJoystick(port, action, mask, undefined, frameBefore)
+      return result
     }
 
     if (frames === undefined) {
@@ -1699,8 +1865,13 @@ export class ViceControl implements FrameHost {
     let neutralFailure: unknown
     let restoreFailure: unknown
     try {
-      const advance = await this.frameAdvance({ count: frames, align: false, resume: false })
-      position = advance.to
+      this.suppressFrameObserver += 1
+      try {
+        const advance = await this.frameAdvance({ count: frames, align: false, resume: false })
+        position = advance.to
+      } finally {
+        this.suppressFrameObserver -= 1
+      }
     } catch (error) {
       failure = { error }
     } finally {
@@ -1746,7 +1917,9 @@ export class ViceControl implements FrameHost {
       )
     }
     if (failure) throw failure.error
-    return { mask, position: position as TimingSnapshot }
+    const result = { mask, position: position as TimingSnapshot }
+    await this.notifyJoystick(port, action, mask, frames, frameBefore)
+    return result
   }
 
   /**

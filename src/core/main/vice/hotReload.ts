@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
 import type {
+  BuildIdentity,
   BuildResult,
   MachineId,
   ViceBreakpoint,
   ViceSessionState,
   ViceWatchpoint
 } from '../../shared/types'
-import type { ViceSessionStartOptions } from './session'
+import type { ArtifactStore } from './artifacts'
+import { verifyBuildArtifact } from './buildStore'
+import type { ViceLoadingMethod, ViceSessionStartOptions } from './session'
 
 /** Largest monitor write hot reload issues in one MEM_SET command. */
 export const HOT_RELOAD_WRITE_CHUNK = 4096
@@ -72,6 +76,10 @@ export interface HotReloadResult {
   pc: number
   warnings: string[]
   build: BuildResult
+  /** Immutable identity of the build now running, when the build carries one. */
+  buildIdentity?: BuildIdentity
+  /** Identity replaced by this reload, when the previous session had one. */
+  previousBuildId?: string
 }
 
 /** Entry selection for a hot reload. */
@@ -87,6 +95,12 @@ export interface HotReloadOptions {
 export interface HotReloadSession {
   state: ViceSessionState
   lastOptions?: ViceSessionStartOptions
+  runningBuild?: BuildIdentity
+  setRunningBuildState?(
+    build: BuildIdentity | undefined,
+    loadingMethod?: ViceLoadingMethod,
+    previousBuildId?: string
+  ): void
   breakpoints: readonly ViceBreakpoint[]
   watchpoints: readonly ViceWatchpoint[]
   pause(): Promise<void>
@@ -108,6 +122,8 @@ export interface HotReloadDeps {
   readPrg: (path: string) => Buffer
   /** Record a successful build in `McpSession` (last build and symbols). */
   recordBuild: (result: BuildResult) => void
+  /** Immutable artifact store used to verify the new build before injection. */
+  artifactStore?: ArtifactStore
 }
 
 function formatAddress(address: number): string {
@@ -299,10 +315,45 @@ export async function hotReload(
     throw new Error(NO_RUNNING_REASON)
   }
 
+  const previousBuildId = deps.session.runningBuild?.buildId
   const build = await deps.build()
   if (!build.ok) throw new Error(BUILD_FAILED_REASON)
-  const prgPath = build.artifacts.prg
+  let prgPath = build.artifacts.prg
   if (prgPath === undefined) throw new Error(NO_BUILD_REASON)
+  const identity = build.artifacts.build
+
+  if (identity !== undefined) {
+    try {
+      if (!deps.artifactStore) {
+        throw new Error(
+          `Cannot verify build "${identity.buildId}" without the artifact store; reload through the MCP session or pass artifactStore.`
+        )
+      }
+      const verified = await verifyBuildArtifact(deps.artifactStore, identity)
+      prgPath = verified.prgPath
+      const mutablePath = build.artifacts.prg
+      if (mutablePath !== undefined) {
+        let mutableBytes: Buffer
+        try {
+          mutableBytes = deps.readPrg(mutablePath)
+        } catch (error) {
+          throw new Error(
+            `Could not read the built PRG at "${mutablePath}"; rebuild the project before calling hot_reload.`,
+            { cause: error }
+          )
+        }
+        const digest = createHash('sha256').update(mutableBytes).digest('hex')
+        if (mutableBytes.length !== identity.prgBytes || digest !== identity.prgSha256) {
+          throw new Error(
+            `The built PRG at "${mutablePath}" does not match build "${identity.buildId}" (hash mismatch); rebuild the project before calling hot_reload.`
+          )
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(/[.!?]$/.test(message) ? message : `${message}.`, { cause: error })
+    }
+  }
 
   let newPrg: Buffer
   try {
@@ -312,6 +363,14 @@ export async function hotReload(
       `Could not read the built PRG at ${prgPath}; build the project again before calling hot_reload.`,
       { cause: error }
     )
+  }
+  if (identity !== undefined) {
+    const digest = createHash('sha256').update(newPrg).digest('hex')
+    if (newPrg.length !== identity.prgBytes || digest !== identity.prgSha256) {
+      throw new Error(
+        `The PRG for build "${identity.buildId}" is corrupt or has a hash mismatch; rebuild the project before calling hot_reload.`
+      )
+    }
   }
 
   const decision = planHotReload({
@@ -365,8 +424,12 @@ export async function hotReload(
   }
 
   deps.recordBuild(build)
+  if (deps.session.setRunningBuildState) {
+    deps.session.setRunningBuildState(identity, 'hot_reload', previousBuildId)
+  }
   deps.session.updateStartOptions({
     prgPath,
+    ...(identity !== undefined ? { build: identity } : {}),
     ...(runAddress !== undefined ? { runAddress } : {}),
     prgLoadAddress: decision.loadAddress,
     prgPayloadLength: decision.payload.length
@@ -383,6 +446,8 @@ export async function hotReload(
     entryResolved,
     pc,
     warnings,
-    build
+    build,
+    ...(identity !== undefined ? { buildIdentity: identity } : {}),
+    ...(previousBuildId !== undefined ? { previousBuildId } : {})
   }
 }

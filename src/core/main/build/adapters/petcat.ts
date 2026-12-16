@@ -4,11 +4,17 @@ import { mkdir, rm, stat } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, join } from 'node:path'
 import type { BuildRequest, BuildResult, MachineId, Problem } from '../../../shared/types'
 import { findBundledTool } from '../../vice/discovery'
-import { runProcess } from '../run'
+import { runProcess, type RunProcessOptions } from '../run'
 
 export interface BasicTokenizer {
   readonly displayName: string
   tokenize(req: BuildRequest, outDir: string): Promise<BuildResult>
+}
+
+export interface PetcatAdapterOptions {
+  /** Child-only process options for isolated, bounded smoke builds. */
+  processOptions?: RunProcessOptions
+  runProcess?: typeof runProcess
 }
 
 const NOT_FOUND_MESSAGE =
@@ -152,8 +158,13 @@ async function fileExists(path: string): Promise<boolean> {
 export class PetcatAdapter implements BasicTokenizer {
   readonly displayName = 'petcat'
 
+  constructor(
+    private readonly binaryOverride?: string,
+    private readonly options: PetcatAdapterOptions = {}
+  ) {}
+
   async tokenize(req: BuildRequest, outDir: string): Promise<BuildResult> {
-    const binary = findPetcat()
+    const binary = this.binaryOverride ?? findPetcat()
     if (!binary) return errorResult(req.entryFile, NOT_FOUND_MESSAGE)
 
     await mkdir(outDir, { recursive: true })
@@ -161,10 +172,12 @@ export class PetcatAdapter implements BasicTokenizer {
     const prgPath = join(outDir, `${outputBase(req.entryFile)}.prg`)
     await rm(prgPath, { force: true })
 
-    const run = await runProcess(
+    const runner = this.options.runProcess ?? runProcess
+    const run = await runner(
       binary,
       buildPetcatArgs(req.entryFile, prgPath, req.machine),
-      req.projectDir
+      req.projectDir,
+      this.options.processOptions
     )
 
     if (run.error !== undefined) {

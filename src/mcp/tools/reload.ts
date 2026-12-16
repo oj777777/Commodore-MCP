@@ -80,7 +80,8 @@ export function hotReloadTool(
           machine: vice.lastOptions?.machine ?? config.machine,
           build: () => build(request, buildDeps),
           readPrg,
-          recordBuild: (result) => ctx.session.recordBuild(result)
+          recordBuild: (result) => ctx.session.recordBuild(result),
+          ...(ctx.session.artifacts ? { artifactStore: ctx.session.artifacts } : {})
         },
         { entry: args.entry, resume: args.resume }
       )

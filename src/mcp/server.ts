@@ -382,10 +382,17 @@ export class McpServer {
         try {
           const value = await tool.execute(args, context)
           if (controller.signal.aborted) return errorContent(CANCELLED_MESSAGE)
+          if (typeof this.session.recordToolResult === 'function') {
+            this.session.recordToolResult(tool.name, args, value)
+          }
           return successContent(value)
         } catch (error) {
           if (controller.signal.aborted) return errorContent(CANCELLED_MESSAGE)
-          return errorContent(errorMessage(error))
+          const message = errorMessage(error)
+          if (typeof this.session.recordToolError === 'function') {
+            this.session.recordToolError(tool.name, args, message)
+          }
+          return errorContent(message)
         }
       })
       return resultReply(request.id, result)

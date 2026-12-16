@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import type { MachineId, ToolSource } from '../../shared/types'
@@ -99,6 +99,8 @@ export interface ViceArgsOptions {
   /** Enable VICE's text monitor and point it at this independent loopback port. */
   textMonitor?: boolean
   textPort?: number
+  /** Explicit VICE system-file directory (`-directory`), used for isolated probes. */
+  directory?: string
   soundDevice?: string
   soundArg?: string
   videoStandard?: 'pal' | 'ntsc'
@@ -123,6 +125,10 @@ export function buildViceArgs(options: ViceArgsOptions): string[] {
   const windowless = options.headless || options.console === true
   const args = windowless ? ['-console'] : []
   args.push('-binarymonitor', '-binarymonitoraddress', `ip4://127.0.0.1:${options.port}`)
+
+  if (options.directory !== undefined) {
+    args.push('-directory', options.directory)
+  }
 
   if (options.textMonitor) {
     if (options.textPort === undefined) {
@@ -170,7 +176,8 @@ const gtkBackendProbes = new Map<string, Promise<boolean>>()
  */
 export function probeGtkBackend(
   binary: string,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  onSpawned?: (child: ChildProcess) => void
 ): Promise<boolean> {
   const cached = gtkBackendProbes.get(binary)
   if (cached) return cached
@@ -184,6 +191,7 @@ export function probeGtkBackend(
       stdio: ['ignore', 'pipe', 'pipe'],
       env
     })
+    onSpawned?.(child)
 
     const finish = (supported: boolean): void => {
       if (settled) return

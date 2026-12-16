@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'vitest'
 import type { ToolPermission } from '../core/shared/ai'
 import { HELP_TEXT, parseArgs } from './cli'
+import { SERVER_VERSION } from './version'
 
 const PROJECT = '/tmp/project'
 
@@ -148,6 +149,7 @@ describe('parseArgs', () => {
     expect(parseArgs(['--help']).command).toBe('help')
     expect(parseArgs(['-h']).command).toBe('help')
     expect(parseArgs(['--project', PROJECT, '--help']).command).toBe('help')
+    expect(SERVER_VERSION).toBe('3.0.0')
   })
 
   test('HELP_TEXT documents the public flags, agent scope and permission reset semantics', () => {
@@ -189,5 +191,258 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['--project', PROJECT, '--entry'])).toThrow(/--entry needs a value/)
     expect(() => parseArgs(['frobnicate'])).toThrow(/Unknown command/)
     expect(() => parseArgs(['toolchain', 'frobnicate'])).toThrow(/toolchain/)
+  })
+})
+
+describe('parseArgs init', () => {
+  test('uses safe defaults and defaults machine to c64', () => {
+    const options = parseArgs(['init'])
+    expect(options).toMatchObject({
+      command: 'init',
+      yes: false,
+      machine: 'c64',
+      toolchainStrategy: 'auto',
+      client: 'none',
+      noInstall: false,
+      force: false,
+      smoke: false,
+      json: false
+    })
+    expect(options.initDir).toBeUndefined()
+    expect(options.writeClientConfig).toBeUndefined()
+  })
+
+  test('parses positional and --dir targets', () => {
+    expect(parseArgs(['init', 'my-project']).initDir).toBe('my-project')
+    expect(parseArgs(['init', '--dir', 'my-project']).initDir).toBe('my-project')
+    expect(parseArgs(['init', '--dir', 'a', '--yes']).initDir).toBe('a')
+  })
+
+  test('parses every init flag', () => {
+    const options = parseArgs(
+      [
+        'init',
+        'my-project',
+        '--yes',
+        '--machine',
+        'c128',
+        '--entry',
+        'src/game.asm',
+        '--toolchain',
+        'download',
+        '--client',
+        'opencode',
+        '--write-client-config',
+        '/tmp/opencode.json',
+        '--no-install',
+        '--force',
+        '--smoke',
+        '--json'
+      ],
+      'linux'
+    )
+    expect(options).toMatchObject({
+      command: 'init',
+      initDir: 'my-project',
+      yes: true,
+      machine: 'c128',
+      entryFile: 'src/game.asm',
+      toolchainStrategy: 'download',
+      client: 'opencode',
+      writeClientConfig: '/tmp/opencode.json',
+      noInstall: true,
+      force: true,
+      smoke: true,
+      json: true
+    })
+    expect(parseArgs(['init', '-y']).yes).toBe(true)
+    expect(parseArgs(['init', '--toolchain', 'path']).toolchainStrategy).toBe('path')
+    expect(parseArgs(['init', '--toolchain', 'auto']).toolchainStrategy).toBe('auto')
+    expect(parseArgs(['init', '--write-client-config']).writeClientConfig).toBe(true)
+    expect(parseArgs(['init', '--write-client-config', '--force']).writeClientConfig).toBe(true)
+  })
+
+  test('rejects conflicting targets and invalid init values', () => {
+    expect(() => parseArgs(['init', 'a', 'b'])).toThrow(/multiple|one target/i)
+    expect(() => parseArgs(['init', 'a', '--dir', 'b'])).toThrow(/positional|--dir/i)
+    expect(() => parseArgs(['init', '--client', 'vim'])).toThrow(/Unknown client/)
+    expect(() => parseArgs(['init', '--toolchain', 'ftp'])).toThrow(/--toolchain/)
+    expect(() => parseArgs(['init', '--machine', 'amiga'])).toThrow(/Unknown machine/)
+    expect(() => parseArgs(['init', '--write-client-config', '--client'])).toThrow(
+      /--client needs a value/
+    )
+  })
+
+  test('serve-only and init-only flags do not leak into each other', () => {
+    expect(() => parseArgs(['--project', PROJECT, '--yes'])).toThrow(/Unknown option/)
+    expect(() => parseArgs(['--project', PROJECT, '--dir', 'x'])).toThrow(/Unknown option/)
+    expect(() => parseArgs(['--project', PROJECT, '--smoke'])).toThrow(/Unknown option/)
+    expect(() => parseArgs(['--project', PROJECT, '--json'])).toThrow(/Unknown option/)
+    expect(() => parseArgs(['--project', PROJECT, '--no-install'])).toThrow(/Unknown option/)
+    expect(() => parseArgs(['--project', PROJECT, '--force'])).toThrow(/Unknown option/)
+    expect(() => parseArgs(['--project', PROJECT, '--client', 'claude'])).toThrow(/Unknown option/)
+    expect(() => parseArgs(['--project', PROJECT, '--write-client-config'])).toThrow(
+      /Unknown option/
+    )
+    expect(() => parseArgs(['toolchain', 'status', '--yes'])).toThrow(/Unknown option/)
+    expect(parseArgs(['init', '--yes']).command).toBe('init')
+    expect(parseArgs(['toolchain', 'status', '--verbose']).command).toBe('toolchain-status')
+  })
+
+  test('rejects serve-only flags for init with actionable errors', () => {
+    const serveOnlyCases: string[][] = [
+      ['--project', PROJECT],
+      ['--artifact-dir', '/tmp/x'],
+      ['--headless'],
+      ['--windowed'],
+      ['--verbose'],
+      ['--read-only'],
+      ['--project-write'],
+      ['--agent'],
+      ['--emulator-control'],
+      ['--full']
+    ]
+    for (const flagArgs of serveOnlyCases) {
+      const flag = flagArgs[0] as string
+      expect(() => parseArgs(['init', '--yes', ...flagArgs], 'linux')).toThrow(
+        new RegExp(flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      )
+      expect(() => parseArgs(['init', '--yes', ...flagArgs], 'linux')).toThrow(/init|serve/i)
+    }
+    expect(() => parseArgs(['init', '--yes', '--artifact-dir', '/tmp/x'], 'linux')).toThrow(
+      /--artifact-dir is only valid for serve and doctor, not init\./
+    )
+    const defaults = parseArgs(['init', '--yes', '--json'], 'linux')
+    expect(defaults.command).toBe('init')
+    expect(defaults.headless).toBe(false)
+    expect(defaults.verbose).toBe(false)
+  })
+
+  test('init does not require --project for --entry', () => {
+    expect(parseArgs(['init', '--entry', 'main.asm']).entryFile).toBe('main.asm')
+  })
+
+  test('HELP_TEXT lists init and every init flag', () => {
+    expect(HELP_TEXT).toContain('commodore-studio-mcp init [dir]')
+    expect(HELP_TEXT).toMatch(/--dir <dir>/)
+    expect(HELP_TEXT).toMatch(/--yes, -y/)
+    expect(HELP_TEXT).toMatch(/--machine <id>/)
+    expect(HELP_TEXT).toMatch(/--entry <file>/)
+    expect(HELP_TEXT).toMatch(/--toolchain auto\|path\|download/)
+    expect(HELP_TEXT).toMatch(/--client opencode\|claude\|codex\|none/)
+    expect(HELP_TEXT).toMatch(/--write-client-config \[path\]/)
+    expect(HELP_TEXT).toMatch(/--no-install/)
+    expect(HELP_TEXT).toMatch(/--force/)
+    expect(HELP_TEXT).toMatch(/--smoke/)
+    expect(HELP_TEXT).toMatch(/--json/)
+  })
+})
+
+describe('parseArgs doctor', () => {
+  test('defaults doctor flags so the project falls back to cwd', () => {
+    const options = parseArgs(['doctor'])
+    expect(options).toMatchObject({
+      command: 'doctor',
+      smoke: false,
+      json: false,
+      checkDownload: false
+    })
+    expect(options.projectDir).toBeUndefined()
+    expect(options.machine).toBeUndefined()
+    expect(options.artifactDir).toBeUndefined()
+  })
+
+  test('parses every doctor flag', () => {
+    const options = parseArgs(
+      [
+        'doctor',
+        '--project',
+        PROJECT,
+        '--json',
+        '--smoke',
+        '--machine',
+        'c128',
+        '--entry',
+        'main.bas',
+        '--toolchain',
+        '/opt/cs',
+        '--artifact-dir',
+        '/tmp/artifacts',
+        '--check-download'
+      ],
+      'linux'
+    )
+    expect(options).toMatchObject({
+      command: 'doctor',
+      projectDir: PROJECT,
+      json: true,
+      smoke: true,
+      machine: 'c128',
+      machineExplicit: true,
+      entryFile: 'main.bas',
+      toolchainDir: '/opt/cs',
+      artifactDir: '/tmp/artifacts',
+      checkDownload: true
+    })
+  })
+
+  test('allows --entry without --project for doctor but keeps the serve guard', () => {
+    expect(parseArgs(['doctor', '--entry', 'main.asm']).entryFile).toBe('main.asm')
+    expect(() => parseArgs(['--entry', 'main.asm'])).toThrow(/--entry.*--project/)
+  })
+
+  test('rejects init-only flags for doctor with actionable errors', () => {
+    const cases: Array<[string[], RegExp]> = [
+      [['--yes'], /--yes/],
+      [['-y'], /-y/],
+      [['--dir', 'x'], /--dir/],
+      [['--no-install'], /--no-install/],
+      [['--force'], /--force/],
+      [['--client', 'claude'], /--client/],
+      [['--write-client-config', '/tmp/config.json'], /--write-client-config/]
+    ]
+    for (const [args, pattern] of cases) {
+      expect(() => parseArgs(['doctor', ...args], 'linux')).toThrow(pattern)
+      expect(() => parseArgs(['doctor', ...args], 'linux')).toThrow(/init|doctor/i)
+    }
+  })
+
+  test('rejects serve-only and unrelated flags for doctor', () => {
+    const flags: string[][] = [
+      ['--headless'],
+      ['--windowed'],
+      ['--verbose'],
+      ['--read-only'],
+      ['--project-write'],
+      ['--agent'],
+      ['--emulator-control'],
+      ['--full']
+    ]
+    for (const args of flags) {
+      const flag = args[0] as string
+      expect(() => parseArgs(['doctor', ...args], 'linux')).toThrow(
+        new RegExp(flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      )
+      expect(() => parseArgs(['doctor', ...args], 'linux')).toThrow(/serve|doctor/i)
+    }
+    expect(() => parseArgs(['doctor', 'some-dir'], 'linux')).toThrow(/positional|--project/i)
+    expect(() => parseArgs(['doctor', '--toolchain', 'auto'], 'linux')).toThrow(/directory/i)
+    expect(() => parseArgs(['doctor', '--bogus'], 'linux')).toThrow(/Unknown option/)
+  })
+
+  test('--check-download is doctor-only and --smoke/--json remain valid for init', () => {
+    expect(() => parseArgs(['--project', PROJECT, '--check-download'])).toThrow(/doctor/i)
+    expect(() => parseArgs(['init', '--yes', '--check-download'])).toThrow(/doctor/i)
+    expect(() => parseArgs(['toolchain', 'status', '--check-download'])).toThrow(/doctor/i)
+    expect(parseArgs(['init', '--smoke', '--json']).command).toBe('init')
+  })
+
+  test('HELP_TEXT lists doctor and all doctor flags', () => {
+    expect(HELP_TEXT).toContain('commodore-studio-mcp doctor [options]')
+    expect(HELP_TEXT).toMatch(/doctor\s+Diagnose/)
+    expect(HELP_TEXT).toMatch(/--check-download/)
+    expect(HELP_TEXT).toMatch(/--project <dir>.*default: current directory/i)
+    expect(HELP_TEXT).toMatch(/--smoke/)
+    expect(HELP_TEXT).toMatch(/--json/)
   })
 })

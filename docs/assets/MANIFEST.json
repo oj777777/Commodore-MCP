@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-16T13:11:16.787Z",
+  "generator": "examples/sample-game/scripts/capture-showcase.mjs",
+  "sourceProject": "examples/sample-game",
+  "build": {
+    "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+    "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+    "serverVersion": "3.0.0",
+    "machine": "c64",
+    "toolchain": "64tass"
+  },
+  "assets": [
+    {
+      "path": "hero/orbit-scoop-demo.gif",
+      "bytes": 67939,
+      "sha256": "fa3bd4739ae40e1a083337b741a069b5be725a8ad4e0af733f2e404de2ae8acf",
+      "kind": "hero",
+      "width": 640,
+      "height": 400,
+      "frames": 54,
+      "caption": "Real VICE frames of Orbit Scoop: title screen, fire starts the round, the star falls, the collector moves left and catches it.",
+      "generatingTools": [
+        "build",
+        "run",
+        "frame_advance",
+        "capture_region { scale: 2 }",
+        "joystick_input press fire 3 frames",
+        "joystick_input set left",
+        "joystick_input release",
+        "screenshot_sequence {\"count\":20,\"everyFrames\":2} (first star falls and is caught)",
+        "screenshot_sequence {\"count\":10,\"everyFrames\":1} (player moves left one column per frame)",
+        "screenshot_sequence {\"count\":18,\"everyFrames\":2} (second star falls and score updates)"
+      ],
+      "frameDelayCentiseconds": 8
+    },
+    {
+      "path": "gallery/title-2x.png",
+      "bytes": 3078,
+      "sha256": "17e3826ac9ae2018ed8f8e0977224ca1fc7808d6eb70fe77035667e42cc51e56",
+      "kind": "gallery",
+      "width": 640,
+      "height": 400,
+      "caption": "Title screen, 320x200 live capture scaled 2x nearest-neighbour by capture_region.",
+      "generatingTools": [
+        "build",
+        "run",
+        "frame_advance",
+        "capture_region { scale: 2 }"
+      ]
+    },
+    {
+      "path": "gallery/gameplay-2x.png",
+      "bytes": 2120,
+      "sha256": "8108af276793cfa85484321cad0f138fcc20b4446406e1d6d56805f8a518d22f",
+      "kind": "gallery",
+      "width": 640,
+      "height": 400,
+      "caption": "Gameplay after the catch sequence, 320x200 live capture scaled 2x nearest-neighbour by capture_region.",
+      "generatingTools": [
+        "build",
+        "run",
+        "frame_advance",
+        "joystick_input press fire 3 frames",
+        "joystick_input set left",
+        "joystick_input release",
+        "screenshot_sequence",
+        "capture_region { scale: 2 }"
+      ]
+    }
+  ]
+}

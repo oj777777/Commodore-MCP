@@ -13,8 +13,10 @@ import { collectProjectFiles } from '../core/main/project/files'
 import { loadConfig, setActiveProjectDir } from '../core/main/project/manager'
 import { ArtifactStore } from '../core/main/vice/artifacts'
 import { ViceControl } from '../core/main/vice/control'
-import { ViceSession } from '../core/main/vice/session'
+import { VICE_BUILD_CHANGE_EVENT, ViceSession } from '../core/main/vice/session'
 import { SymbolIndex } from '../core/main/vice/symbols'
+import { createTestReportRun, type TestReportRun } from '../core/main/vice/testReport'
+import { SERVER_VERSION } from './version'
 
 export const NO_PROJECT_MESSAGE = 'No project is open. Call project_open first.'
 export const NO_SOURCE_MESSAGE = 'No source file to build. Pass --entry or create main.asm.'
@@ -53,6 +55,7 @@ export class McpSession {
   private configValue: ProjectConfig | null = null
   private lastBuildValue: BuildResult | undefined
   private symbolIndex: SymbolIndex | undefined
+  private activeTestReportRun: TestReportRun | null = null
 
   constructor(options: McpSessionOptions) {
     this.vice = options.vice ?? new ViceSession()
@@ -65,6 +68,9 @@ export class McpSession {
     this.artifacts = this.createArtifactStore(
       options.projectDir ? resolve(options.projectDir) : process.cwd()
     )
+    if (typeof this.vice.setArtifactStore === 'function') {
+      this.vice.setArtifactStore(this.artifacts)
+    }
 
     if (options.projectDir) {
       const dir = resolve(options.projectDir)
@@ -115,6 +121,57 @@ export class McpSession {
     return this.symbolIndex
   }
 
+  /** The in-memory test_report run being collected, if any. */
+  get activeTestReport(): TestReportRun | null {
+    return this.activeTestReportRun
+  }
+
+  /**
+   * Start an in-memory test report run. Only one run may be active at a time;
+   * an unfinished run is never persisted and disappears on dispose/project switch.
+   */
+  startTestReportRun(options: {
+    name?: string
+    title?: string
+    includeImages?: boolean
+    maxArtifactBytes?: number
+    now?: () => Date
+    newId?: () => string
+  }): TestReportRun {
+    if (this.activeTestReportRun !== null) {
+      throw new Error(
+        `A test report run is already active (runId "${this.activeTestReportRun.runId}"); call finish or abort before starting another.`
+      )
+    }
+    const run = createTestReportRun(options)
+    this.activeTestReportRun = run
+    return run
+  }
+
+  clearTestReportRun(): TestReportRun | null {
+    const active = this.activeTestReportRun
+    this.activeTestReportRun = null
+    return active
+  }
+
+  /** Observe a completed tool call while a test_report run is active. */
+  recordToolResult(toolName: string, args: unknown, value: unknown): void {
+    try {
+      this.activeTestReportRun?.recordToolResult(toolName, args, value)
+    } catch {
+      // Result collection must never break the tool call that produced it.
+    }
+  }
+
+  /** Observe a failed tool call while a test_report run is active. */
+  recordToolError(toolName: string, args: unknown, message: string): void {
+    try {
+      this.activeTestReportRun?.recordToolError(toolName, args, message)
+    } catch {
+      // Result collection must never break the tool call that produced it.
+    }
+  }
+
   /**
    * Record a completed build. Failures change nothing; a successful build
    * without labels keeps the previous symbol index so lookup still works.
@@ -122,10 +179,16 @@ export class McpSession {
   recordBuild(result: BuildResult): void {
     if (!result.ok) return
 
+    const previousId =
+      this.lastBuildValue?.artifacts.build?.buildId ?? this.vice.runningBuild?.buildId
     this.lastBuildValue = result
     this.control.setBuild(result)
     const labels = result.artifacts.labels
     if (labels) this.symbolIndex = new SymbolIndex(labels)
+    const nextId = result.artifacts.build?.buildId
+    if (nextId !== undefined && nextId !== previousId && typeof this.vice.emit === 'function') {
+      this.vice.emit(VICE_BUILD_CHANGE_EVENT)
+    }
   }
 
   /**
@@ -135,17 +198,27 @@ export class McpSession {
   async openProject(input: string): Promise<ProjectConfig> {
     const dir = resolve(input)
     if (this.vice.state !== 'idle') await this.vice.stop()
+    if (typeof this.vice.clearStartOptions === 'function') {
+      this.vice.clearStartOptions()
+    }
     const config = this.activate(dir)
     setActiveProjectDir(dir)
     // Artifacts, the last build and its symbols belong to the project that
     // produced them; keep an explicit --artifact-dir override, but never let
     // the previous project's root or build state leak into the new one.
     this.artifacts = this.createArtifactStore(dir)
+    if (typeof this.vice.setArtifactStore === 'function') {
+      this.vice.setArtifactStore(this.artifacts)
+    }
+    if (typeof this.vice.setRunningBuildState === 'function') {
+      this.vice.setRunningBuildState(undefined)
+    }
     this.control.setArtifacts(this.artifacts)
     this.control.reconfigure(config.machine, this.videoStandardValue)
     this.control.setBuild(undefined)
     this.lastBuildValue = undefined
     this.symbolIndex = undefined
+    this.activeTestReportRun = null
     return config
   }
 
@@ -220,6 +293,7 @@ export class McpSession {
         runAddress: options.runAddress,
         textMonitor: true,
         videoStandard,
+        ...(options.build !== undefined ? { build: options.build } : {}),
         ...(options.soundDevice !== undefined ? { soundDevice: options.soundDevice } : {}),
         ...(options.soundArg !== undefined ? { soundArg: options.soundArg } : {}),
         ...(options.model !== undefined ? { model: options.model } : {})
@@ -241,6 +315,8 @@ export class McpSession {
     return {
       adapters: new Map<ToolchainId, ToolchainAdapter>([['64tass', tass64Adapter]]),
       basic: new PetcatAdapter(),
+      artifactStore: this.artifacts,
+      serverVersion: SERVER_VERSION,
       startVice,
       runVice: () => this.vice.run(),
       stopVice: () => this.vice.stop()
@@ -248,6 +324,7 @@ export class McpSession {
   }
 
   async dispose(): Promise<void> {
+    this.activeTestReportRun = null
     await this.vice.stop()
   }
 

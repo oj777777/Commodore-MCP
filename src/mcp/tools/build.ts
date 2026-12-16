@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import { buildProject } from '../../core/main/build/orchestrator'
 import { toProjectRelative } from '../../core/main/project/files'
-import type { Problem } from '../../core/shared/types'
+import type { BuildIdentity, Problem } from '../../core/shared/types'
 import type { McpToolDef } from './types'
 
 const noArgs = z.object({}).optional()
@@ -15,6 +15,8 @@ export interface BuildToolResult {
   problems: Problem[]
   /** Project-relative path to the assembled PRG, when one was produced. */
   prg?: string
+  /** Immutable build identity written to the `builds/` artifact store. */
+  build?: BuildIdentity
 }
 
 /**
@@ -54,6 +56,7 @@ export function buildTools(): McpToolDef[] {
       if (result.artifacts.prg) {
         output.prg = toProjectRelative(projectDir, result.artifacts.prg)
       }
+      if (result.artifacts.build) output.build = result.artifacts.build
       return output
     }
   }

@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { SERVER_VERSION } from './version'
 
-interface PackageJson {
-  version: string
+function versionFile(): string {
+  const nested = join(process.cwd(), 'src', 'mcp', 'VERSION')
+  return existsSync(nested) ? nested : join(process.cwd(), 'VERSION')
 }
 
 describe('SERVER_VERSION', () => {
-  test('matches the package version exactly', () => {
-    const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageJson
-    expect(SERVER_VERSION).toBe(pkg.version)
-    expect(SERVER_VERSION).toBe('1.0.0')
+  test('matches the canonical VERSION file exactly and is 3.0.0', () => {
+    const canonical = readFileSync(versionFile(), 'utf8')
+    expect(canonical).toBe('3.0.0\n')
+    expect(SERVER_VERSION).toBe(canonical.trim())
+    expect(SERVER_VERSION).toBe('3.0.0')
   })
 })

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "orbit-scoop",
+  "machine": "c64",
+  "toolchain": "64tass",
+  "testing": {
+    "gameTick": {
+      "kind": "pc",
+      "symbol": "frame_tick"
+    },
+    "frameBudget": {
+      "marker": {
+        "kind": "pc",
+        "symbol": "frame_tick"
+      }
+    }
+  }
+}

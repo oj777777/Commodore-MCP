@@ -87,6 +87,7 @@ interface WavInfo {
   byteRate: number
   blockAlign: number
   bitsPerSample: number
+  dataOffset: number
 }
 
 function delay(ms: number): Promise<void> {
@@ -262,6 +263,7 @@ function parseWav(buffer: Buffer): WavInfo {
   let offset = RIFF_HEADER_BYTES
   let format: Buffer | undefined
   let dataBytes: number | undefined
+  let dataOffset: number | undefined
 
   while (offset + 8 <= buffer.length) {
     const id = buffer.toString('ascii', offset, offset + 4)
@@ -281,6 +283,7 @@ function parseWav(buffer: Buffer): WavInfo {
         throw new Error('The WAV file has no audio data; the recording did not complete.')
       }
       dataBytes = size
+      dataOffset = start
     }
 
     offset = start + size + (size % 2)
@@ -289,7 +292,7 @@ function parseWav(buffer: Buffer): WavInfo {
   if (format === undefined) {
     throw new Error('The WAV file has no fmt chunk; VICE did not write usable audio.')
   }
-  if (dataBytes === undefined) {
+  if (dataBytes === undefined || dataOffset === undefined) {
     throw new Error('The WAV file has no data chunk; the recording did not complete.')
   }
 
@@ -337,7 +340,94 @@ function parseWav(buffer: Buffer): WavInfo {
     )
   }
 
-  return { sampleRate, channels, bytes: dataBytes, byteRate, blockAlign, bitsPerSample }
+  return {
+    sampleRate,
+    channels,
+    bytes: dataBytes,
+    byteRate,
+    blockAlign,
+    bitsPerSample,
+    dataOffset
+  }
+}
+
+/** Audio-derived PCM statistics from a finalised temporary WAV recording. */
+export interface WavAnalysis {
+  audioDerived: true
+  sampleRate: number
+  channels: number
+  bitsPerSample: number
+  sampleFrames: number
+  durationSeconds: number
+  /** Maximum absolute normalized sample across all channels (0..1). */
+  peak: number
+  /** Root-mean-square normalized amplitude across all channel samples (0..1). */
+  rms: number
+  peakDbfs: number | null
+  rmsDbfs: number | null
+  /** Channel sample values whose absolute normalized amplitude reached 1. */
+  clippedSamples: number
+  silent: boolean
+  note: string
+}
+
+function roundDigit(value: number, digits: number): number {
+  const scale = 10 ** digits
+  return Math.round(value * scale) / scale
+}
+
+function wavSample(buffer: Buffer, offset: number, bitsPerSample: number): number {
+  if (bitsPerSample === 8) return (buffer[offset]! - 128) / 128
+  if (bitsPerSample === 16) return buffer.readInt16LE(offset) / 32768
+  if (bitsPerSample === 24) return buffer.readIntLE(offset, 3) / 8388608
+  return buffer.readInt32LE(offset) / 2147483648
+}
+
+/**
+ * Compute normalized peak and RMS directly from a finalised PCM WAV buffer.
+ * These values are audio-derived: they come from recorded samples, not SID
+ * register/envelope observations, and use no OS audio processing.
+ */
+export function analyzeWav(buffer: Buffer): WavAnalysis {
+  const wav = parseWav(buffer)
+  const end = wav.dataOffset + wav.bytes
+  const bytesPerSample = wav.bitsPerSample / 8
+  let sampleFrames = 0
+  let peak = 0
+  let sumSquares = 0
+  let count = 0
+  let clippedSamples = 0
+
+  for (let offset = wav.dataOffset; offset + wav.blockAlign <= end; offset += wav.blockAlign) {
+    sampleFrames += 1
+    for (let channel = 0; channel < wav.channels; channel += 1) {
+      const sampleOffset = offset + channel * bytesPerSample
+      const value = wavSample(buffer, sampleOffset, wav.bitsPerSample)
+      const absolute = Math.abs(value)
+      if (absolute > peak) peak = absolute
+      if (absolute >= 1) clippedSamples += 1
+      sumSquares += value * value
+      count += 1
+    }
+  }
+
+  const peakValue = Math.min(1, roundDigit(peak, 6))
+  const rms = count > 0 ? roundDigit(Math.sqrt(sumSquares / count), 6) : 0
+  return {
+    audioDerived: true,
+    sampleRate: wav.sampleRate,
+    channels: wav.channels,
+    bitsPerSample: wav.bitsPerSample,
+    sampleFrames,
+    durationSeconds: roundDigit(sampleFrames / wav.sampleRate, 8),
+    peak: peakValue,
+    rms,
+    peakDbfs: peakValue > 0 ? roundDigit(20 * Math.log10(peakValue), 4) : null,
+    rmsDbfs: rms > 0 ? roundDigit(20 * Math.log10(rms), 4) : null,
+    clippedSamples,
+    silent: peakValue === 0,
+    note: 'PCM peak/RMS are audio-derived from the recorded WAV samples and are not register-level, oscillator or envelope observations.'
+  }
 }
 
 /**

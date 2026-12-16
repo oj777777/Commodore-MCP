@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { PNG } from 'pngjs'
+import { describe, expect, test } from 'vitest'
+import { parseInputReplayJson } from '../core/main/vice/replay'
+import { buildToolRegistry } from './tools/registry'
+import { SERVER_VERSION } from './version'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const standalone = existsSync(join(ROOT, 'MANUAL.md'))
+const README = join(ROOT, 'README.md')
+const MANUAL = standalone ? join(ROOT, 'MANUAL.md') : join(ROOT, 'docs', 'mcp-manual.md')
+const ASSETS = join(ROOT, 'docs', 'assets')
+const SAMPLE = join(ROOT, 'examples', 'sample-game')
+const VERSION = SERVER_VERSION
+const TOOL_COUNT = buildToolRegistry().length
+
+function sha256(data: Buffer | string): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+function readJson<T = Record<string, unknown>>(path: string): T {
+  return JSON.parse(readFileSync(path, 'utf8')) as T
+}
+
+function markdownLinks(text: string): string[] {
+  const links: string[] = []
+  for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
+    links.push(match[1] as string)
+  }
+  return links
+}
+
+describe('README showcase, docs assets and manual', () => {
+  test('generated media manifest matches real VICE files, build identity and source sample', () => {
+    const manifestPath = join(ASSETS, 'MANIFEST.json')
+    expect(existsSync(manifestPath)).toBe(true)
+    const manifest = readJson<{
+      schemaVersion: number
+      generator: string
+      sourceProject: string
+      build: {
+        buildId: string
+        prgSha256: string
+        serverVersion: string
+        machine: string
+        toolchain: string
+      }
+      assets: Array<{
+        path: string
+        bytes: number
+        sha256: string
+        kind: string
+        width: number
+        height: number
+        frames?: number
+        caption: string
+        generatingTools: string[]
+      }>
+    }>(manifestPath)
+    const replay = parseInputReplayJson(
+      readFileSync(join(SAMPLE, 'tests', 'replays', 'orbit-demo.json'))
+    )
+    expect(manifest.schemaVersion).toBe(1)
+    expect(manifest.generator).toBe('examples/sample-game/scripts/capture-showcase.mjs')
+    expect(manifest.sourceProject).toBe('examples/sample-game')
+    expect(manifest.build).toMatchObject({
+      buildId: replay.build.buildId,
+      prgSha256: replay.build.prgSha256,
+      serverVersion: VERSION,
+      machine: 'c64',
+      toolchain: '64tass'
+    })
+    const byPath = new Map(manifest.assets.map((asset) => [asset.path, asset]))
+    const hero = byPath.get('hero/orbit-scoop-demo.gif')
+    const title = byPath.get('gallery/title-2x.png')
+    const gameplay = byPath.get('gallery/gameplay-2x.png')
+    expect(hero, 'hero GIF manifest entry missing').toBeTruthy()
+    expect(title, 'title gallery entry missing').toBeTruthy()
+    expect(gameplay, 'gameplay gallery entry missing').toBeTruthy()
+    expect(manifest.assets).toHaveLength(3)
+
+    for (const asset of manifest.assets) {
+      const path = join(ASSETS, asset.path)
+      expect(existsSync(path), path).toBe(true)
+      const bytes = readFileSync(path)
+      expect(bytes.length).toBe(asset.bytes)
+      expect(sha256(bytes)).toBe(asset.sha256)
+      expect(asset.width).toBe(640)
+      expect(asset.height).toBe(400)
+      expect(asset.caption.length).toBeGreaterThan(10)
+    }
+
+    const heroBytes = readFileSync(join(ASSETS, 'hero', 'orbit-scoop-demo.gif'))
+    expect(heroBytes.subarray(0, 6).toString('ascii')).toBe('GIF89a')
+    expect(heroBytes.readUInt16LE(6)).toBe(640)
+    expect(heroBytes.readUInt16LE(8)).toBe(400)
+    expect(heroBytes.length).toBeLessThanOrEqual(4 * 1024 * 1024)
+    expect(hero?.frames ?? 0).toBeGreaterThanOrEqual(20)
+    expect(hero?.generatingTools.join('\n')).toMatch(/screenshot_sequence/)
+    expect(hero?.generatingTools.join('\n')).toMatch(/capture_region/)
+
+    for (const pngAsset of [title, gameplay]) {
+      const png = PNG.sync.read(readFileSync(join(ASSETS, pngAsset?.path as string)))
+      expect(png.width).toBe(640)
+      expect(png.height).toBe(400)
+      expect(pngAsset?.generatingTools.join('\n')).toContain('capture_region')
+    }
+  })
+
+  test('architecture diagram and SVG fallback stay in sync with the tool count and version', () => {
+    const mermaidPath = join(ASSETS, 'architecture.mmd')
+    const svgPath = join(ASSETS, 'architecture.svg')
+    expect(existsSync(mermaidPath)).toBe(true)
+    expect(existsSync(svgPath)).toBe(true)
+    const mermaid = readFileSync(mermaidPath, 'utf8')
+    const svg = readFileSync(svgPath, 'utf8')
+    expect(mermaid.startsWith('%% SPDX-License-Identifier: GPL-3.0-or-later')).toBe(true)
+    expect(svg).toContain('SPDX-License-Identifier: GPL-3.0-or-later')
+    expect(mermaid).toMatch(/flowchart|graph/)
+    expect(svg).toContain('<svg')
+    expect(svg).toContain('</svg>')
+    for (const text of [mermaid, svg]) {
+      expect(text).toContain(`${TOOL_COUNT} tools`)
+      expect(TOOL_COUNT).toBe(55)
+      expect(text).toContain(VERSION)
+      expect(text.toLowerCase()).toContain('client')
+      expect(text.toLowerCase()).toContain('json-rpc')
+      expect(text.toLowerCase()).toContain('registry')
+      expect(text.toLowerCase()).toContain('session')
+      expect(text.toLowerCase()).toContain('control')
+      expect(text.toLowerCase()).toContain('artifacts')
+      expect(text.toLowerCase()).toContain('vice')
+      expect(text.toLowerCase()).toContain('64tass')
+      expect(text.toLowerCase()).toContain('core')
+    }
+  })
+
+  test('standalone README follows the showcase structure with honest links and badges', () => {
+    if (!standalone) return
+    const readme = readFileSync(README, 'utf8')
+    expect(readme.startsWith('<!-- SPDX-License-Identifier: GPL-3.0-or-later -->')).toBe(true)
+    expect(readme).toContain(
+      `# commodore-mcp\n\nA headless [Model Context Protocol](https://modelcontextprotocol.io) server for Commodore. Version ${VERSION} exposes 55 tools`
+    )
+    expect(readme).not.toContain('{{version}}')
+    expect(readme).not.toContain('45 tools')
+    expect(readme).not.toContain('npx commodore-studio-mcp')
+    expect(readme.toLowerCase()).toContain('not published to npm')
+
+    expect(readme).toContain('actions/workflows/ci.yml/badge.svg')
+    expect(readme).toContain('img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass')
+    expect(readme).toContain(`img.shields.io/badge/npm%20version-${VERSION}%20%28unpublished%29`)
+    expect(readme).toContain('img.shields.io/badge/node-%3E%3D22.22.2')
+    expect(readme).toContain('img.shields.io/badge/license-GPL--3.0--or-later')
+
+    for (const heading of [
+      '## What it does',
+      '## Quick start',
+      '## Gallery',
+      '## Architecture',
+      '## Sample project and tests',
+      '## Verification',
+      '## Documentation'
+    ]) {
+      expect(readme, heading).toContain(heading)
+    }
+    expect(readme).toContain('deterministic')
+    expect(readme).toContain('BuildIdentity')
+    expect(readme).toContain('C64 is first-class')
+    for (const machine of ['C128', 'VIC-20', 'PET', 'Plus4']) {
+      expect(readme).toContain(machine)
+    }
+    for (const tool of [
+      'gameplay_test',
+      'frame_budget',
+      'input_replay',
+      'raster_heatmap',
+      'sprite_conflicts',
+      'sid_analyzer',
+      'visual_regression',
+      'performance_regression',
+      'keyboard_matrix',
+      'test_report'
+    ]) {
+      expect(readme).toContain(tool)
+    }
+    expect(readme).toMatch(/supported: ?false/)
+    expect(readme).toContain('init')
+    expect(readme).toContain('doctor')
+    expect(readme).toContain('"mcpServers"')
+    expect(readme).toContain('"mcp"')
+    expect(readme).toContain('--project-write')
+    expect(readme).toContain('docs/assets/hero/orbit-scoop-demo.gif')
+    expect(readme).toContain('docs/assets/gallery/title-2x.png')
+    expect(readme).toContain('docs/assets/gallery/gameplay-2x.png')
+    expect(readme).toContain('docs/assets/MANIFEST.json')
+    expect(readme).toContain('docs/assets/architecture.svg')
+    expect(readme).toContain('docs/assets/architecture.mmd')
+    expect(readme).toContain('examples/sample-game/README.md')
+    expect(readme).toContain('examples/sample-game/tests/scenarios/gameplay.json')
+    expect(readme).toContain('examples/sample-game/tests/replays/orbit-demo.json')
+    expect(readme).toContain('examples/sample-game/tests/visual/title.png')
+    expect(readme).toContain('examples/sample-game/benchmarks/orbit-scoop.json')
+    expect(readme).toContain('examples/sample-game/reports/')
+    expect(readme).toContain('.mjs')
+    expect(readme).toContain('MANUAL.md')
+    expect(readme).toContain('docs/verification.md')
+    expect(readme).toContain('docs/spikes/keyboard-matrix-vice39.md')
+    expect(readme.replace(/\s+/g, ' ')).toMatch(/not yet (?:been )?pushed|not pushed yet/i)
+
+    for (const link of markdownLinks(readme)) {
+      if (/^(?:https?:|mailto:|#)/.test(link)) continue
+      const clean = link.split('#')[0]
+      if (!clean) continue
+      expect(existsSync(resolve(ROOT, clean)), `broken README link ${link}`).toBe(true)
+    }
+  })
+
+  test('monorepo README links the showcase, sample, manual and verification docs', () => {
+    if (standalone) return
+    const readme = readFileSync(README, 'utf8')
+    expect(readme).toContain('A headless Model Context Protocol server for Commodore.')
+    expect(readme).toContain(`Version ${VERSION} exposes 55 tools`)
+    expect(readme).not.toContain('45 tools')
+    for (const snippet of [
+      `img.shields.io/badge/npm%20version-${VERSION}%20%28unpublished%29`,
+      'img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass',
+      'docs/assets/hero/orbit-scoop-demo.gif',
+      'docs/assets/gallery/title-2x.png',
+      'docs/assets/gallery/gameplay-2x.png',
+      'docs/assets/MANIFEST.json',
+      'docs/assets/architecture.svg',
+      'docs/assets/architecture.mmd',
+      'examples/sample-game/README.md',
+      'examples/sample-game/tests/scenarios/gameplay.json',
+      'examples/sample-game/tests/replays/orbit-demo.json',
+      'examples/sample-game/tests/visual/title.png',
+      'examples/sample-game/benchmarks/orbit-scoop.json',
+      'examples/sample-game/reports/',
+      'docs/verification.md',
+      'docs/mcp-manual.md'
+    ]) {
+      expect(readme, snippet).toContain(snippet)
+    }
+    for (const link of markdownLinks(readme)) {
+      if (/^(?:https?:|mailto:|#)/.test(link)) continue
+      if (!/^(?:docs\/|examples\/|LICENSE$|THIRD_PARTY_NOTICES$)/.test(link.split('#')[0])) {
+        continue
+      }
+      const clean = link.split('#')[0]
+      expect(existsSync(resolve(ROOT, clean)), `broken README link ${link}`).toBe(true)
+    }
+  })
+
+  test('manual documents the sample workflow and honest limitations in both layouts', () => {
+    const manual = readFileSync(MANUAL, 'utf8')
+    expect(manual).toContain(`Version ${VERSION} ships **55 tools**`)
+    expect(manual).not.toContain('{{version}}')
+    for (const snippet of [
+      'examples/sample-game',
+      'tests/scenarios/gameplay.json',
+      'tests/replays/orbit-demo.json',
+      'tests/visual/title',
+      'benchmarks/orbit-scoop.json',
+      'reports/',
+      'capture-showcase.mjs',
+      'run-sample.mjs',
+      'keyboard_matrix',
+      'skipped'
+    ]) {
+      expect(manual, snippet).toContain(snippet)
+    }
+  })
+
+  test('verification doc states local evidence, pinned toolchain checksums and honest CI status', () => {
+    const verificationPath = join(ROOT, 'docs', 'verification.md')
+    expect(existsSync(verificationPath)).toBe(true)
+    const doc = readFileSync(verificationPath, 'utf8')
+    expect(doc).toContain('VICE 3.9')
+    expect(doc).toContain('64tass 1.60.3243')
+    expect(doc).toContain('Node.js')
+    expect(doc).toContain('REQUIRE_VICE=1')
+    expect(doc).toContain('40202b63455e26b87ecc63eb5a52322c6fa3f57cab12acf0c227cf9f4daec370')
+    expect(doc).toContain('9d83be3d23a2c55e085b7c7a7856c2f96080447ea120a6a8c21a217ed76427f0')
+    expect(doc.toLowerCase()).toContain('monorepo')
+    expect(doc.toLowerCase()).toContain('standalone')
+    expect(doc).toContain('ci.yml')
+    expect(doc).toContain('release.yml')
+    expect(doc).toContain('npm run lint')
+    expect(doc).toContain('scripts/lint-mcp.mjs')
+    expect(doc).toMatch(/not yet (?:been )?pushed/i)
+    expect(doc).not.toContain('TBD')
+    expect(doc).not.toContain('.superpowers')
+    expect(doc).not.toContain('/home/adminnna')
+    expect(doc).not.toMatch(/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+/)
+  })
+})

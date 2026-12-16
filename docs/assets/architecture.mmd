@@ -1,0 +1,16 @@
+%% SPDX-License-Identifier: GPL-3.0-or-later
+flowchart LR
+  Client["MCP client<br/>opencode · Claude · scripts"]
+  Stdio["stdio JSON-RPC 2.0<br/>newline-delimited"]
+  Registry["Registry &amp; session<br/>commodore-mcp 3.0.0 · 55 tools<br/>one serialized queue · 4 permissions"]
+  Control["Control &amp; artifacts<br/>deterministic frames · snapshots<br/>builds/ · replays/ · reports/ · benchmarks/"]
+  Core["VICE 3.9 + 64tass + core<br/>x64sc · 64tass · 6502 / VIC-II / SID"]
+
+  Client -->|stdin/stdout| Stdio
+  Stdio -->|tools/list · tools/call| Registry
+  Registry -->|validated requests| Control
+  Control -->|binary + text monitors · PRG builds| Core
+  Core -->|screens · cycles · registers · memory| Control
+  Control -->|JSON results · confined artifacts| Registry
+  Registry -->|JSON-RPC responses| Stdio
+  Stdio -->|stdout| Client

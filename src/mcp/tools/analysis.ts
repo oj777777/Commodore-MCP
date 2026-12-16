@@ -31,6 +31,8 @@ export interface ProjectAnalysis {
     loadAddress?: number
     size?: number
     labels: number
+    buildId?: string
+    prgSha256?: string
   }
   problems: Problem[]
   warnings: string[]
@@ -251,6 +253,11 @@ function describeBuild(
   const described: LastBuildSummary = {
     ok: result.ok,
     labels: Object.keys(labels).length
+  }
+  const build = result.artifacts.build
+  if (build) {
+    described.buildId = build.buildId
+    described.prgSha256 = build.prgSha256
   }
 
   if (!result.artifacts.prg) {

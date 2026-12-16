@@ -1,0 +1,77 @@
+{
+  "boundaryLine": 250,
+  "build": {
+    "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+    "createdAt": "2026-12-16T12:56:02.855Z",
+    "entryAddress": 2064,
+    "entryFile": "main.asm",
+    "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
+    "loadAddress": 2049,
+    "machine": "c64",
+    "payloadLength": 558,
+    "prgBytes": 560,
+    "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+    "schemaVersion": 1,
+    "serverVersion": "3.0.0",
+    "toolchain": "64tass"
+  },
+  "checkpoints": [
+    {
+      "frame": 92,
+      "memory": [
+        {
+          "start": 49152,
+          "end": 49158,
+          "sha256": "114dabc2519e749603f1227261017b641ac475ca9d4a1ffaa12ee8176118aea7"
+        }
+      ]
+    }
+  ],
+  "createdAt": "2026-12-16T12:56:07.077Z",
+  "events": [
+    {
+      "action": "press",
+      "frame": 0,
+      "frames": 3,
+      "mask": 16,
+      "port": 2,
+      "sequence": 0,
+      "type": "joystick"
+    },
+    {
+      "action": "release",
+      "frame": 3,
+      "mask": 0,
+      "port": 2,
+      "sequence": 1,
+      "type": "joystick"
+    },
+    {
+      "action": "press",
+      "frame": 43,
+      "frames": 9,
+      "mask": 4,
+      "port": 2,
+      "sequence": 2,
+      "type": "joystick"
+    },
+    {
+      "action": "release",
+      "frame": 52,
+      "mask": 0,
+      "port": 2,
+      "sequence": 3,
+      "type": "joystick"
+    }
+  ],
+  "frames": 92,
+  "id": "orbit-demo",
+  "machine": "c64",
+  "name": "Orbit Scoop demo",
+  "schemaVersion": 1,
+  "serverVersion": "3.0.0",
+  "start": {
+    "kind": "fresh"
+  },
+  "videoStandard": "PAL"
+}

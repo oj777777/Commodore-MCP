@@ -12,9 +12,19 @@ import {
 import { docsTools } from './docs'
 import { emulatorTools } from './emulator'
 import { fileTools } from './file'
+import { frameBudgetTool } from './frameBudget'
+import { gameplayTestTool } from './gameplay'
+import { keyboardMatrixTool } from './keyboardMatrix'
 import { palNtscTestTool } from './palNtsc'
+import { performanceRegressionTool } from './performanceRegression'
 import { projectTools } from './project'
+import { rasterHeatmapTool } from './rasterHeatmap'
 import { hotReloadTool } from './reload'
+import { inputReplayTool } from './replay'
+import { sidAnalyzerTool } from './sidAnalyzer'
+import { spriteConflictTool } from './spriteConflicts'
+import { testReportTool } from './testReport'
+import { visualRegressionTool } from './visualRegression'
 import { snapshotLoadTool, snapshotSaveTool } from './snapshot'
 import {
   collisionStateTool,
@@ -35,8 +45,9 @@ import type { McpToolDef } from './types'
 import { charsetViewerTool, spriteViewerTool } from './viewers'
 
 /**
- * Build the complete v2 tool surface from the per-area factories. Every call
- * returns fresh tool instances so no mutable state is shared between servers.
+ * Build the complete 3.0.0 tool surface (19 v1, 26 v2 and 10 v3 tools) from the
+ * per-area factories. Every call returns fresh tool instances so no mutable
+ * state is shared between servers.
  */
 export function buildToolRegistry(): McpToolDef[] {
   const tools = [
@@ -70,7 +81,17 @@ export function buildToolRegistry(): McpToolDef[] {
     captureRegionTool(),
     projectAnalyzeTool(),
     spriteViewerTool(),
-    charsetViewerTool()
+    charsetViewerTool(),
+    gameplayTestTool(),
+    frameBudgetTool(),
+    inputReplayTool(),
+    rasterHeatmapTool(),
+    spriteConflictTool(),
+    sidAnalyzerTool(),
+    visualRegressionTool(),
+    performanceRegressionTool(),
+    keyboardMatrixTool(),
+    testReportTool()
   ]
   return tools as unknown as McpToolDef[]
 }

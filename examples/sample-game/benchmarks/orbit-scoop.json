@@ -1,0 +1,1338 @@
+{
+  "schemaVersion": 1,
+  "name": "orbit-scoop",
+  "build": {
+    "schemaVersion": 1,
+    "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+    "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+    "prgBytes": 560,
+    "loadAddress": 2049,
+    "payloadLength": 558,
+    "entryFile": "main.asm",
+    "machine": "c64",
+    "toolchain": "64tass",
+    "entryAddress": 2064,
+    "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
+    "createdAt": "2026-12-16T12:56:02.855Z",
+    "serverVersion": "3.0.0"
+  },
+  "labels": {
+    "check_right": 2366,
+    "clear_screen": 2161,
+    "clr_loop": 2165,
+    "div10": 2313,
+    "div_done": 2324,
+    "draw_score": 2308,
+    "draw_star": 2535,
+    "draw_title": 2197,
+    "fire_done": 2239,
+    "fire_loop": 2227,
+    "fire_text": 2578,
+    "frame_tick": 2116,
+    "game_state": 49153,
+    "handle_done": 2394,
+    "handle_player": 2340,
+    "hint_done": 2225,
+    "hint_loop": 2213,
+    "hint_text": 2564,
+    "main": 2064,
+    "no_carry": 2447,
+    "player_col": 49154,
+    "playing_loop_entry": 2137,
+    "resolve_miss": 2483,
+    "resolve_spawn": 2498,
+    "resolve_star": 2453,
+    "score": 49152,
+    "score_done": 2265,
+    "score_loop": 2253,
+    "score_text": 2592,
+    "spawn_star": 2502,
+    "star_col": 49156,
+    "star_cols": 2599,
+    "star_index": 49155,
+    "star_ptr": 49159,
+    "star_row": 49157,
+    "star_tick": 49158,
+    "start_game": 2240,
+    "start_round": 2131,
+    "tick_done": 2501,
+    "tick_star": 2395,
+    "title_done": 2211,
+    "title_loop": 2113,
+    "title_loop_copy": 2199,
+    "title_text": 2552,
+    "wait_arrive": 2153,
+    "wait_leave": 2146,
+    "wait_raster": 2146
+  },
+  "pinnedPrg": {
+    "file": "orbit-scoop-a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750.prg",
+    "sha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+    "bytes": 560
+  },
+  "machine": "c64",
+  "videoStandard": "PAL",
+  "viceVersion": "3.9.0",
+  "workload": {
+    "kind": "frames",
+    "frames": 120,
+    "warmupFrames": 2,
+    "boundaryLine": 250,
+    "videoStandard": "PAL",
+    "marker": {
+      "kind": "pc",
+      "symbol": "frame_tick"
+    },
+    "hash": "214a0414e34632cb52dbccdc8a1003f7c3a8f7cfe24bbec5b6fc237bc02f45e6"
+  },
+  "thresholds": {
+    "frameBudgetRegressionPercent": 5,
+    "totalCyclesRegressionPercent": 5,
+    "maxOverrunFramesDelta": 0
+  },
+  "metrics": {
+    "schemaVersion": 1,
+    "totalCycles": 2358720,
+    "frameBudget": {
+      "available": true,
+      "framesMeasured": 120,
+      "avgWorkCycles": 19655.95,
+      "minWorkCycles": 19651,
+      "peakWorkCycles": 19660,
+      "overrunFrames": 66,
+      "overrunCycles": 264,
+      "peakOverrunCycles": 4,
+      "budgetCycles": 19656,
+      "budgetModel": "geometry"
+    },
+    "profile": {
+      "available": true,
+      "frames": 120,
+      "totalCycles": 2358720,
+      "profiledCycles": 2229723,
+      "routineCount": 4,
+      "routines": [
+        {
+          "address": 2146,
+          "totalCycles": 2226963,
+          "selfCycles": 2226963,
+          "totalPercent": 99.876218,
+          "selfPercent": 99.876218,
+          "symbol": "wait_leave",
+          "offset": 0
+        },
+        {
+          "address": 42989,
+          "totalCycles": 2229723,
+          "selfCycles": 2760,
+          "totalPercent": 100,
+          "selfPercent": 0.123782
+        },
+        {
+          "address": 58402,
+          "totalCycles": 2229723,
+          "selfCycles": 0,
+          "totalPercent": 100,
+          "selfPercent": 0
+        },
+        {
+          "address": 64738,
+          "totalCycles": 2229723,
+          "selfCycles": 0,
+          "totalPercent": 100,
+          "selfPercent": 0
+        }
+      ],
+      "perFrame": [
+        {
+          "frame": 1,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 2,
+          "totalCycles": 19657,
+          "profiledCycles": 18582,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18559,
+              "selfCycles": 18559,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18582,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18582,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18582,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 3,
+          "totalCycles": 19658,
+          "profiledCycles": 18583,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18560,
+              "selfCycles": 18560,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18583,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 4,
+          "totalCycles": 19653,
+          "profiledCycles": 18578,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18555,
+              "selfCycles": 18555,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18578,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18578,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18578,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 5,
+          "totalCycles": 19658,
+          "profiledCycles": 18583,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18560,
+              "selfCycles": 18560,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18583,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 6,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 7,
+          "totalCycles": 19655,
+          "profiledCycles": 18580,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18557,
+              "selfCycles": 18557,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18580,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 8,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 9,
+          "totalCycles": 19655,
+          "profiledCycles": 18580,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18557,
+              "selfCycles": 18557,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18580,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 10,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 11,
+          "totalCycles": 19657,
+          "profiledCycles": 18582,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18559,
+              "selfCycles": 18559,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18582,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18582,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18582,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 12,
+          "totalCycles": 19658,
+          "profiledCycles": 18583,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18560,
+              "selfCycles": 18560,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18583,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 13,
+          "totalCycles": 19653,
+          "profiledCycles": 18578,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18555,
+              "selfCycles": 18555,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18578,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18578,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18578,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 14,
+          "totalCycles": 19658,
+          "profiledCycles": 18583,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18560,
+              "selfCycles": 18560,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18583,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 15,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 16,
+          "totalCycles": 19655,
+          "profiledCycles": 18580,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18557,
+              "selfCycles": 18557,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18580,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 17,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 18,
+          "totalCycles": 19655,
+          "profiledCycles": 18580,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18557,
+              "selfCycles": 18557,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18580,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 19,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 20,
+          "totalCycles": 19657,
+          "profiledCycles": 18582,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18559,
+              "selfCycles": 18559,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18582,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18582,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18582,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 21,
+          "totalCycles": 19658,
+          "profiledCycles": 18583,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18560,
+              "selfCycles": 18560,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18583,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 22,
+          "totalCycles": 19653,
+          "profiledCycles": 18578,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18555,
+              "selfCycles": 18555,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18578,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18578,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18578,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 23,
+          "totalCycles": 19658,
+          "profiledCycles": 18583,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18560,
+              "selfCycles": 18560,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18583,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 24,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 25,
+          "totalCycles": 19655,
+          "profiledCycles": 18580,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18557,
+              "selfCycles": 18557,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18580,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 26,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 27,
+          "totalCycles": 19655,
+          "profiledCycles": 18580,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18557,
+              "selfCycles": 18557,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18580,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18580,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 28,
+          "totalCycles": 19656,
+          "profiledCycles": 18581,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18558,
+              "selfCycles": 18558,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18581,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18581,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 29,
+          "totalCycles": 19657,
+          "profiledCycles": 18582,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18559,
+              "selfCycles": 18559,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18582,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18582,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18582,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 30,
+          "totalCycles": 19658,
+          "profiledCycles": 18583,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18560,
+              "selfCycles": 18560,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18583,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 31,
+          "totalCycles": 19653,
+          "profiledCycles": 18578,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18555,
+              "selfCycles": 18555,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18578,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18578,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18578,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        },
+        {
+          "frame": 32,
+          "totalCycles": 19658,
+          "profiledCycles": 18583,
+          "routines": [
+            {
+              "address": 2146,
+              "totalCycles": 18560,
+              "selfCycles": 18560,
+              "totalPercent": 99.9,
+              "selfPercent": 99.9,
+              "symbol": "wait_leave",
+              "offset": 0
+            },
+            {
+              "address": 42989,
+              "totalCycles": 18583,
+              "selfCycles": 23,
+              "totalPercent": 100,
+              "selfPercent": 0.1
+            },
+            {
+              "address": 58402,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            },
+            {
+              "address": 64738,
+              "totalCycles": 18583,
+              "selfCycles": 0,
+              "totalPercent": 100,
+              "selfPercent": 0
+            }
+          ]
+        }
+      ],
+      "perFrameTruncated": true,
+      "coverageNote": "Profile self cycles (2229723) differ from total emulated cycles (2358720); coverage may be partial."
+    }
+  },
+  "createdAt": "2026-12-16T12:56:12.825Z",
+  "serverVersion": "3.0.0"
+}

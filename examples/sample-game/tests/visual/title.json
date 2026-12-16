@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "name": "title",
+  "png": "title.png",
+  "sha256": "6fb2e4ef157ba16b69eb61b0fd183c415e5e6ddf5c382d321f6dc74be15a90a3",
+  "width": 320,
+  "height": 200,
+  "region": {
+    "x": 0,
+    "y": 0,
+    "width": 320,
+    "height": 200
+  },
+  "machine": "c64",
+  "videoStandard": "PAL",
+  "createdWithBuild": {
+    "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+    "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153"
+  },
+  "tolerance": {
+    "channelDelta": 0,
+    "maxChangedPixels": 0,
+    "maxPercent": 0
+  },
+  "masks": [],
+  "approvedAt": "2026-12-16T12:56:07.051Z",
+  "approvedBy": "local"
+}

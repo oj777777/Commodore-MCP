@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
-import type { MachineId } from '../../shared/types'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import type { BuildIdentity, BuildResult, MachineId } from '../../shared/types'
+import type { ArtifactStore } from './artifacts'
+import { readBuildManifest, verifyBuildArtifact } from './buildStore'
 import type { CheckpointOptions, ViceRegisterMap } from './client'
 import { rasterCondition } from './conditions'
 import type { TimingSnapshot } from './control'
@@ -12,41 +16,90 @@ import {
   type MachineProfile,
   type VideoStandard
 } from './machineProfiles'
+import {
+  palNtscTiming,
+  resolveGameTickForStandard,
+  resolvePalNtscFrames,
+  resolvePalNtscGameTicks,
+  standardTiming,
+  type GameTickMeasurementMethod,
+  type PalNtscCommon,
+  type PalNtscMode,
+  type PalNtscOptions,
+  type PalNtscRequested,
+  type PalNtscResolvedSource,
+  type PalNtscTiming,
+  type ResolvedGameTick,
+  type ResolvedPalNtscGameTicks
+} from './palNtscModes'
 import type { StopInfo, ViceSessionStartOptions } from './session'
+
+export {
+  DEFAULT_MAX_GAME_FRAMES,
+  DEFAULT_PAL_NTSC_FRAMES,
+  MAX_GAME_TICKS,
+  MAX_PAL_NTSC_FRAMES,
+  MIN_GAME_TICKS,
+  MIN_PAL_NTSC_FRAMES,
+  memoryWriteMatches,
+  memoryWriteTickCondition,
+  palNtscFramesForSeconds,
+  palNtscTiming,
+  resolveGameTickForStandard,
+  resolvePalNtscFrames,
+  resolvePalNtscGameTicks,
+  standardTiming
+} from './palNtscModes'
+export type {
+  GameTickCheckpointSpec,
+  GameTickMeasurementMethod,
+  PalNtscCommon,
+  PalNtscMode,
+  PalNtscOptions,
+  PalNtscRequested,
+  PalNtscResolvedSource,
+  PalNtscSource,
+  PalNtscTiming,
+  ResolvedGameTick,
+  ResolvedPalNtscGameTicks
+} from './palNtscModes'
 
 /** The largest number of memory ranges the comparison reads from one standard. */
 export const MAX_COMPARE_RANGES = 16
 /** The largest inclusive byte span of one compare range. */
 export const MAX_COMPARE_RANGE_BYTES = 4096
-/** `frames` bounds for one short-lived standard run. */
-export const MIN_PAL_NTSC_FRAMES = 1
-export const MAX_PAL_NTSC_FRAMES = 600
-export const DEFAULT_PAL_NTSC_FRAMES = 50
 
 export interface StandardRunResult {
   standard: VideoStandard
   ok: boolean
   error?: string
+  frames?: number
+  elapsedSeconds?: number
+  cycles?: number
   position?: TimingSnapshot
   registers?: ViceRegisterMap
   screenshot?: Buffer
   memory?: Record<string, string>
+  gameTicks?: number
+  gameTicksPerSecond?: number
+  measurementMethod?: GameTickMeasurementMethod
 }
 
-export interface PalNtscOptions {
-  frames?: number
-  includeImages?: 'none' | 'first-last' | 'all'
-  compareMemory?: Array<{ start: number; end: number }>
-}
+export type PalNtscResultTiming = Partial<PalNtscTiming>
 
 export interface PalNtscResult {
   experimental: true
+  mode: PalNtscMode
+  requested: PalNtscRequested
   pal: StandardRunResult
   ntsc: StandardRunResult
   diff?: DiffResult
-  timing: { palCycles?: number; ntscCycles?: number }
+  timing: PalNtscResultTiming
   memoryRanges: Array<{ start: number; end: number }>
   warnings: string[]
+  build?: BuildIdentity
+  sourceResolved?: PalNtscResolvedSource
+  primaryBuild?: BuildIdentity
 }
 
 /** One inclusive memory range selected for comparison. */
@@ -76,18 +129,51 @@ export interface PalNtscSession {
 /** Everything the coordinator needs from the primary session's last start. */
 export interface PalNtscRequest {
   machine: MachineId
+  /** Immutable, hash-verified PRG copy used by both temporary sessions. */
   prgPath: string
   runAddress?: number
   breakpointAddr?: number
   model?: string
-  /** Last successful build's PRG, used for the default compare ranges. */
+  /** Legacy field kept for compatibility; ranges always derive from prgPath. */
   lastBuildPrg?: string
+  /** Verified identity of the target build. */
+  build?: BuildIdentity
+  /** Artifact store used to re-verify the target identity in each temp session. */
+  buildStore?: ArtifactStore
+  /** Verified labels of the target build, used to resolve pc tick symbols. */
+  labels?: Record<string, number>
+  sourceResolved?: PalNtscResolvedSource
+  primaryBuild?: BuildIdentity
 }
 
 /** Injection seams for the coordinator; tests supply fakes here. */
 export interface PalNtscDeps {
   createSession: () => PalNtscSession
   readPrg: (path: string) => Buffer
+}
+
+/** Inputs for resolving one verified comparison target from session state. */
+export type PalNtscTargetOptions = Pick<PalNtscCommon, 'source' | 'buildId' | 'requireRunningMatch'>
+
+export interface PalNtscResolverContext {
+  store: ArtifactStore
+  primary: {
+    live: boolean
+    runningBuild?: BuildIdentity
+  }
+  lastBuild?: BuildResult
+}
+
+export interface ResolvedPalNtscTarget {
+  identity: BuildIdentity
+  prgPath: string
+  labels: Record<string, number>
+  machine: MachineId
+  runAddress?: number
+  breakpointAddr?: number
+  sourceResolved: PalNtscResolvedSource
+  primaryBuild?: BuildIdentity
+  warnings: string[]
 }
 
 const SUPPORTED_MACHINES: ReadonlySet<MachineId> = new Set(['c64', 'c128'])
@@ -98,16 +184,22 @@ const FRAME_STOP_TIMEOUT_MS = 10_000
 const FRAME_BUDGET_FACTOR = 2
 /** Alignment, screenshots and memory reads share this margin with the frames. */
 const FRAME_BUDGET_MARGIN_MS = 10_000
-/** A 600-frame run needs about 34 s on PAL; cap the deadline well above it. */
+/**
+ * Cap the deadline per standard; both standards may take up to ~240 s total of
+ * run budget, plus a bounded 10 s cleanup grace each on timeout/failure.
+ */
 const MAX_FRAME_BUDGET_MS = 120_000
+/** Shared bounded grace for checkpoint cleanup and stopping a temp session. */
+const CLEANUP_GRACE_MS = 10_000
+/** Reserve part of that grace so `stop()` is always initiated within the bound. */
+const CLEANUP_STOP_RESERVE_MS = 1_000
 
-const UNSUPPORTED_MACHINE_MESSAGE =
+export const UNSUPPORTED_MACHINE_MESSAGE =
   'PAL/NTSC comparison is only supported on C64 and C128 because other machines do not share the VIC-II PAL/NTSC model.'
 const NO_BUILD_MESSAGE =
   'PAL/NTSC comparison needs a successful build; build the project and start it once before retrying.'
 const NO_LAST_BUILD_PRG_MESSAGE =
   'The last build produced no PRG, so rebuild the project before calling pal_ntsc_test.'
-const FRAMES_MESSAGE = `PAL/NTSC frames must be an integer between ${MIN_PAL_NTSC_FRAMES} and ${MAX_PAL_NTSC_FRAMES}.`
 const RANGE_COUNT_MESSAGE = `PAL/NTSC comparison accepts at most ${MAX_COMPARE_RANGES} compare ranges.`
 const RANGE_BYTES_MESSAGE = `One PAL/NTSC compare range may cover at most ${MAX_COMPARE_RANGE_BYTES} bytes.`
 const RANGE_ORDER_MESSAGE =
@@ -126,11 +218,34 @@ interface RangePlan {
   warnings: string[]
 }
 
-type StandardFailure = 'run' | 'memory-range'
+export type StandardFailure =
+  | 'run'
+  | 'memory-range'
+  | 'tick-contract'
+  | 'game-tick-max-frames'
+  | 'game-tick-timeout'
+  | 'game-tick-stop'
 
-interface StandardOutcome {
+export interface StandardOutcome {
   result: StandardRunResult
   failure?: StandardFailure
+}
+
+class GameTickFailureError extends Error {
+  constructor(
+    message: string,
+    readonly failure: StandardFailure
+  ) {
+    super(message)
+    this.name = 'GameTickFailureError'
+  }
+}
+
+class CleanupTimeoutError extends Error {
+  constructor() {
+    super('Cleanup timed out.')
+    this.name = 'CleanupTimeoutError'
+  }
 }
 
 function formatAddress(address: number): string {
@@ -227,6 +342,195 @@ function rangeInRam(standard: VideoStandard, range: Range): string | undefined {
   return undefined
 }
 
+function entryAddressFor(
+  identity: BuildIdentity,
+  labels: Record<string, number>
+): number | undefined {
+  if (identity.entryFile.toLowerCase().endsWith('.bas')) return undefined
+  if (identity.entryAddress !== undefined) return identity.entryAddress
+  if (labels.main !== undefined) return labels.main
+  const first = Object.keys(labels)[0]
+  return first === undefined ? undefined : labels[first]
+}
+
+async function verifyStoredTarget(
+  store: ArtifactStore,
+  identity: BuildIdentity
+): Promise<{ prgPath: string; labels: Record<string, number> }> {
+  try {
+    return await verifyBuildArtifact(store, identity)
+  } catch (error) {
+    throw new Error(sentence(errorMessage(error)), { cause: error })
+  }
+}
+
+function verifyConveniencePrg(path: string, identity: BuildIdentity): void {
+  let bytes: Buffer
+  try {
+    bytes = readFileSync(path)
+  } catch (error) {
+    throw new Error(
+      `Could not read the built PRG at "${path}" to verify build "${identity.buildId}"; rebuild the project before calling pal_ntsc_test.`,
+      { cause: error }
+    )
+  }
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  if (bytes.length !== identity.prgBytes || digest !== identity.prgSha256) {
+    throw new Error(
+      `The built PRG at "${path}" does not match build "${identity.buildId}" (hash mismatch); rebuild the project before calling pal_ntsc_test.`
+    )
+  }
+}
+
+async function resolveRunningTarget(
+  context: PalNtscResolverContext
+): Promise<ResolvedPalNtscTarget> {
+  if (!context.primary.live) {
+    throw new Error(
+      "source 'running' requires a live primary session with a verified build identity; call run or start first."
+    )
+  }
+  const identity = context.primary.runningBuild
+  if (!identity) {
+    throw new Error(
+      'The live primary session has no verified build identity; restart it with run or start using the current server.'
+    )
+  }
+  const verified = await verifyStoredTarget(context.store, identity)
+  const entry = entryAddressFor(identity, verified.labels)
+  return {
+    identity,
+    prgPath: verified.prgPath,
+    labels: verified.labels,
+    machine: identity.machine,
+    ...(entry !== undefined ? { runAddress: entry, breakpointAddr: entry } : {}),
+    sourceResolved: 'running',
+    warnings: []
+  }
+}
+
+async function resolveLastBuildTarget(
+  context: PalNtscResolverContext
+): Promise<ResolvedPalNtscTarget> {
+  const lastBuild = context.lastBuild
+  if (!lastBuild || !lastBuild.ok) {
+    throw new Error(
+      "source 'last_build' requires a successful last build with a build identity; build the project first."
+    )
+  }
+  const identity = lastBuild.artifacts.build
+  if (!identity) {
+    throw new Error(
+      'The last build has no verified build identity; rebuild the project with the current server before calling pal_ntsc_test.'
+    )
+  }
+  const verified = await verifyStoredTarget(context.store, identity)
+  const conveniencePath = lastBuild.artifacts.prg
+  if (conveniencePath !== undefined) verifyConveniencePrg(conveniencePath, identity)
+  const entry = entryAddressFor(identity, verified.labels)
+  return {
+    identity,
+    prgPath: verified.prgPath,
+    labels: verified.labels,
+    machine: identity.machine,
+    ...(entry !== undefined ? { runAddress: entry, breakpointAddr: entry } : {}),
+    sourceResolved: 'last_build',
+    warnings: []
+  }
+}
+
+async function resolveBuildIdTarget(
+  context: PalNtscResolverContext,
+  buildId: string | undefined
+): Promise<ResolvedPalNtscTarget> {
+  if (buildId === undefined || buildId.trim() === '') {
+    throw new Error(
+      "source 'build_id' requires buildId; pass the build ID from a previous build or the builds/ store."
+    )
+  }
+  let identity: BuildIdentity
+  try {
+    identity = await readBuildManifest(context.store, buildId)
+  } catch (error) {
+    throw new Error(sentence(errorMessage(error)), { cause: error })
+  }
+  const verified = await verifyStoredTarget(context.store, identity)
+  const entry = entryAddressFor(identity, verified.labels)
+  return {
+    identity,
+    prgPath: verified.prgPath,
+    labels: verified.labels,
+    machine: identity.machine,
+    ...(entry !== undefined ? { runAddress: entry, breakpointAddr: entry } : {}),
+    sourceResolved: 'build_id',
+    warnings: []
+  }
+}
+
+function applyPrimaryMatch(
+  target: ResolvedPalNtscTarget,
+  context: PalNtscResolverContext,
+  requireRunningMatch: boolean
+): ResolvedPalNtscTarget {
+  const primaryBuild = context.primary.live ? context.primary.runningBuild : undefined
+  if (!primaryBuild || primaryBuild.buildId === target.identity.buildId) return target
+  if (requireRunningMatch) {
+    throw new Error(
+      `The selected build "${target.identity.buildId}" does not match the running primary build "${primaryBuild.buildId}"; stop the primary session or pass requireRunningMatch: false to compare it anyway.`
+    )
+  }
+  return {
+    ...target,
+    primaryBuild,
+    warnings: [
+      ...target.warnings,
+      `The selected build "${target.identity.buildId}" differs from the running primary build "${primaryBuild.buildId}"; the temporary sessions use the selected build.`
+    ]
+  }
+}
+
+/** Resolve exactly one verified build target for PAL/NTSC comparison. */
+export async function resolvePalNtscTarget(
+  options: PalNtscTargetOptions,
+  context: PalNtscResolverContext
+): Promise<ResolvedPalNtscTarget> {
+  const source = options.source ?? 'auto'
+  const requireRunningMatch = options.requireRunningMatch === true
+
+  if (source === 'running') return resolveRunningTarget(context)
+  if (source === 'last_build') {
+    return applyPrimaryMatch(await resolveLastBuildTarget(context), context, requireRunningMatch)
+  }
+  if (source === 'build_id') {
+    return applyPrimaryMatch(
+      await resolveBuildIdTarget(context, options.buildId),
+      context,
+      requireRunningMatch
+    )
+  }
+  if (source !== 'auto') {
+    throw new Error("PAL/NTSC source must be 'auto', 'running', 'last_build' or 'build_id'.")
+  }
+
+  if (context.primary.live && context.primary.runningBuild) {
+    const target = await resolveRunningTarget(context)
+    const lastIdentity =
+      context.lastBuild?.ok === true ? context.lastBuild.artifacts.build : undefined
+    if (lastIdentity && lastIdentity.buildId !== target.identity.buildId) {
+      return {
+        ...target,
+        primaryBuild: target.identity,
+        warnings: [
+          ...target.warnings,
+          `The running primary build "${target.identity.buildId}" differs from the last build "${lastIdentity.buildId}"; the temporary sessions use the running primary build.`
+        ]
+      }
+    }
+    return target
+  }
+  return resolveLastBuildTarget(context)
+}
+
 function readRegister(registers: ViceRegisterMap, name: string): number {
   const direct = registers[name]
   if (direct !== undefined) return direct
@@ -239,9 +543,11 @@ function readRegister(registers: ViceRegisterMap, name: string): number {
 
 /**
  * One standard's overall frame budget. The stepper's 10 s per-stop default
- * cannot cover the documented 600-frame maximum (about 12 s on PAL), so scale
- * the deadline with the refresh rate, keep the 10 s floor for short runs and
- * cap it so a wedged emulator still fails in bounded time.
+ * cannot cover long runs (3600 PAL frames take about 72 s), so scale the
+ * deadline with the actual frame count and refresh rate, keep the 10 s floor
+ * for short runs and cap each standard at 120 s so a wedged emulator still
+ * fails in bounded time (both standards together are capped at ~240 s of run
+ * budget, plus a bounded 10 s cleanup grace each).
  */
 export function frameStopBudgetMs(frames: number, refreshHz: number | null): number {
   const expectedMs =
@@ -277,6 +583,15 @@ function derivedCycles(
   )
 }
 
+/**
+ * Build the stop position with the same formula as `derivedCycles`:
+ * `cycles = frame * cyclesPerFrame + offset from boundaryLine`, where the
+ * boundary line contributes zero and a raster line before the boundary wraps
+ * into the previous frame. `equal_game_ticks` reports `frames` with a minimum
+ * of 1 (including ticks that complete before the first frame boundary), so
+ * `position.cycles` differs from the whole-frame `cycles` field by the stop
+ * raster offset from boundary line 250 and can approach one full frame.
+ */
 function timingSnapshot(
   profile: MachineProfile,
   frame: number,
@@ -342,15 +657,7 @@ function createFrameHost(
       await session.setCondition(checkpoint, rasterCondition(line))
     },
     resumeAndWait: async (timeoutMs): Promise<FrameStop> => {
-      // Arm the wait before resuming: VICE can emit the stop in the same tick.
-      const stopped = session.waitForStop(timeoutMs)
-      try {
-        await session.run()
-      } catch (error) {
-        stopped.catch(() => undefined)
-        throw error
-      }
-      const stop = await stopped
+      const stop = await resumeAndWait(session, timeoutMs)
       return {
         pc: stop.pc,
         ...(stop.checkpoint !== undefined ? { checkpoint: stop.checkpoint } : {}),
@@ -394,6 +701,8 @@ async function runStandard(
       headless: true,
       textMonitor: false,
       videoStandard: standard === 'PAL' ? 'pal' : 'ntsc',
+      ...(request.build !== undefined ? { build: request.build } : {}),
+      ...(request.buildStore !== undefined ? { buildStore: request.buildStore } : {}),
       ...(request.runAddress !== undefined ? { runAddress: request.runAddress } : {}),
       ...(request.breakpointAddr !== undefined ? { breakpointAddr: request.breakpointAddr } : {}),
       ...(request.model !== undefined ? { model: request.model } : {})
@@ -434,6 +743,7 @@ async function runStandard(
 
     const registers = await session.registers()
     const position = timingSnapshot(profile, stepper.frame, boundaryLine, registers)
+    const timing = standardTiming(standard, frames, request.machine)
     const screenshot = decodeScreenshotPng(await session.refreshScreenshot())
 
     const memory: Record<string, string> = {}
@@ -446,6 +756,9 @@ async function runStandard(
       result: {
         standard,
         ok: true,
+        frames: timing.frames,
+        elapsedSeconds: timing.elapsedSeconds,
+        cycles: timing.cycles,
         position,
         registers,
         screenshot,
@@ -494,13 +807,14 @@ function resolveRanges(
     return options.compareMemory.map((range) => ({ ...range }))
   }
 
-  if (request.lastBuildPrg === undefined) throw new Error(NO_BUILD_MESSAGE)
+  const rangesPrgPath = request.prgPath || request.lastBuildPrg
+  if (rangesPrgPath === undefined || rangesPrgPath === '') throw new Error(NO_BUILD_MESSAGE)
   let prg: Buffer
   try {
-    prg = deps.readPrg(request.lastBuildPrg)
+    prg = deps.readPrg(rangesPrgPath)
   } catch (error) {
     throw new Error(
-      `Could not read the last built PRG ${request.lastBuildPrg} (${errorMessage(error)}); rebuild it and try again.`,
+      `Could not read the built PRG ${rangesPrgPath} (${errorMessage(error)}); rebuild it and try again.`,
       { cause: error }
     )
   }
@@ -509,6 +823,673 @@ function resolveRanges(
   const plan = defaultCompareRanges(prg)
   warnings.push(...plan.warnings)
   return plan.ranges
+}
+
+const GAME_TICK_TIMING_WARNING =
+  'Game ticks are counted with VICE checkpoint stops; frames count completed frame-boundary crossings after program entry with a minimum of 1, and elapsed seconds/cycles derive from that frame count.'
+const STOP_TIMEOUT_PATTERN = /VICE did not stop within \d+ ms\./
+
+function isStopTimeout(error: unknown): error is Error {
+  return error instanceof Error && STOP_TIMEOUT_PATTERN.test(error.message)
+}
+
+function gameTickTimeoutError(
+  standard: VideoStandard,
+  budgetMs: number,
+  detail: string
+): GameTickFailureError {
+  return new GameTickFailureError(
+    `The ${standard} equal_game_ticks run timed out after ${budgetMs} ms while ${detail}; increase maxFrames or simplify the game loop.`,
+    'game-tick-timeout'
+  )
+}
+
+function remainingBudget(
+  deadline: number,
+  standard: VideoStandard,
+  budgetMs: number,
+  detail: string
+): number {
+  const left = deadline - Date.now()
+  if (left <= 0) throw gameTickTimeoutError(standard, budgetMs, detail)
+  return left
+}
+
+/**
+ * Check the remaining wall budget before invoking a session operation, then
+ * bound its await. The thunk keeps monitor commands from being issued after the
+ * deadline; the early catch keeps late rejections from becoming unhandled.
+ */
+async function awaitWithinDeadline<T>(
+  operation: () => Promise<T>,
+  deadline: number,
+  standard: VideoStandard,
+  budgetMs: number,
+  detail: string
+): Promise<T> {
+  const left = remainingBudget(deadline, standard, budgetMs, detail)
+  const promise = operation()
+  promise.catch(() => undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(gameTickTimeoutError(standard, budgetMs, detail)),
+          Math.max(1, Math.ceil(left))
+        )
+      })
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+function awaitWithinTimeout<T>(timeoutMs: number, operation: () => Promise<T>): Promise<T> {
+  if (timeoutMs <= 0) return Promise.reject(new CleanupTimeoutError())
+  let promise: Promise<T>
+  try {
+    promise = operation()
+  } catch (error) {
+    return Promise.reject(error)
+  }
+  promise.catch(() => undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new CleanupTimeoutError()), Math.max(1, Math.ceil(timeoutMs)))
+    })
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer)
+  })
+}
+
+function roundRate(value: number): number {
+  return Math.round((value + Number.EPSILON) * 1_000_000) / 1_000_000
+}
+
+/**
+ * Resume and wait for the next stop within one deadline. `run()` is raced as
+ * well as the stop wait so a hung resume can neither wedge the run nor leak an
+ * unhandled rejection when it settles later.
+ */
+async function resumeAndWait(session: PalNtscSession, timeoutMs: number): Promise<StopInfo> {
+  const bounded = Math.max(1, Math.ceil(timeoutMs))
+  const stopped = session.waitForStop(timeoutMs)
+  stopped.catch(() => undefined)
+  const running = session.run()
+  running.catch(() => undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`VICE did not stop within ${bounded} ms.`)), bounded)
+  })
+  deadline.catch(() => undefined)
+  const stopRejection = stopped.then(
+    () => new Promise<never>(() => undefined),
+    (error) => Promise.reject(error)
+  )
+  stopRejection.catch(() => undefined)
+  try {
+    // Keep the existing ordering (run reply, then stop result) while also
+    // failing promptly if the stop wait rejects or either side hangs.
+    await Promise.race([running, stopRejection, deadline])
+    return await Promise.race([stopped, deadline])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    running.catch(() => undefined)
+    stopped.catch(() => undefined)
+    stopRejection.catch(() => undefined)
+  }
+}
+
+/**
+ * Resume a fresh session from the BASIC READY state through the monitor-load
+ * readyAndSys handshake and stop at the inherited entry checkpoint. VICE emits
+ * a monitor-induced stop while readyAndSys polls; that startup stop is consumed
+ * only here, before tick counting, while a next wait is already armed so the
+ * entry checkpoint cannot be missed.
+ */
+async function waitForEntryStop(
+  session: PalNtscSession,
+  entryCheckpoint: number,
+  deadline: number,
+  standard: VideoStandard,
+  budgetMs: number
+): Promise<void> {
+  const remaining = (): number => {
+    const left = deadline - Date.now()
+    if (left <= 0) throw gameTickTimeoutError(standard, budgetMs, 'waiting for the program entry')
+    return left
+  }
+  const timeoutError = (): Error =>
+    gameTickTimeoutError(standard, budgetMs, 'waiting for the program entry')
+  const bounded = async <T>(promise: Promise<T>): Promise<T> => {
+    promise.catch(() => undefined)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(timeoutError()), Math.max(1, Math.ceil(remaining())))
+        })
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+  let currentWait: Promise<StopInfo> | undefined
+  let runTracked: Promise<void> | undefined
+  let runFailure: Promise<never> | undefined
+  try {
+    currentWait = session.waitForStop(remaining())
+    currentWait.catch(() => undefined)
+    let runDone = false
+    runTracked = session.run().then(
+      () => {
+        runDone = true
+      },
+      (error) => {
+        runDone = true
+        throw error
+      }
+    )
+    runTracked.catch(() => undefined)
+    runFailure = runTracked.then(
+      () => new Promise<never>(() => undefined),
+      (error) => Promise.reject(error)
+    )
+    runFailure.catch(() => undefined)
+    for (;;) {
+      const stop = await bounded(Promise.race([currentWait, runFailure]))
+      if (stop.checkpoint === entryCheckpoint) {
+        await bounded(runTracked)
+        return
+      }
+      if (stop.checkpoint === undefined && !runDone) {
+        currentWait = session.waitForStop(remaining())
+        currentWait.catch(() => undefined)
+        continue
+      }
+      throw new GameTickFailureError(
+        `The ${standard} equal_game_ticks run saw an unexpected stop before the program entry (PC $${stop.pc.toString(16).padStart(4, '0')}); remove other breakpoints and retry.`,
+        'game-tick-stop'
+      )
+    }
+  } catch (error) {
+    currentWait?.catch(() => undefined)
+    runTracked?.catch(() => undefined)
+    runFailure?.catch(() => undefined)
+    if (error instanceof GameTickFailureError) throw error
+    if (isStopTimeout(error)) {
+      throw gameTickTimeoutError(standard, budgetMs, 'waiting for the program entry')
+    }
+    throw error
+  }
+}
+
+/**
+ * Count one standard's exact game tick events with VICE checkpoints and stop
+ * at the event completing gameTicks. Every created checkpoint is explicitly
+ * deleted before the temporary session is stopped.
+ */
+export async function countGameTicks(
+  deps: PalNtscDeps,
+  request: PalNtscRequest,
+  standard: VideoStandard,
+  game: ResolvedPalNtscGameTicks,
+  ranges: Range[]
+): Promise<StandardOutcome> {
+  const invalid = ranges
+    .map((range) => rangeInRam(standard, range))
+    .find((message) => message !== undefined)
+  if (invalid !== undefined) {
+    return {
+      result: { standard, ok: false, error: invalid },
+      failure: 'memory-range'
+    }
+  }
+
+  let resolved: ResolvedGameTick
+  try {
+    resolved = resolveGameTickForStandard(game.requested.tick, request.labels, standard)
+  } catch (error) {
+    return {
+      result: { standard, ok: false, error: standardError(standard, error) },
+      failure: 'tick-contract'
+    }
+  }
+
+  let session: PalNtscSession | undefined
+  const toDelete = new Set<number>()
+  let success: StandardRunResult | undefined
+  let failure: { error: GameTickFailureError; failure: StandardFailure } | undefined
+  let cleanupFailure: GameTickFailureError | undefined
+  let budgetMs = 0
+  let deadline = Number.POSITIVE_INFINITY
+
+  try {
+    session = deps.createSession()
+    const profile = machineProfile(request.machine, standard)
+    const boundaryLine = frameBoundaryFor(profile)
+    budgetMs = frameStopBudgetMs(game.maxFrames, profile.refreshHz)
+    deadline = Date.now() + budgetMs
+
+    const runAddress = request.runAddress
+    let breakpointAddr = request.breakpointAddr
+    let syntheticEntry = false
+    if (runAddress !== undefined && breakpointAddr === undefined) breakpointAddr = runAddress
+    if (breakpointAddr === undefined && runAddress === undefined && request.machine === 'c64') {
+      // A BASIC PRG has no machine-code entry; force monitor-load so the CPU
+      // stays halted at READY until tick checkpoints are armed before RUN.
+      breakpointAddr = 0x0000
+      syntheticEntry = true
+    }
+
+    await awaitWithinDeadline(
+      () =>
+        session!.start({
+          machine: request.machine,
+          prgPath: request.prgPath,
+          headless: true,
+          textMonitor: false,
+          videoStandard: standard === 'PAL' ? 'pal' : 'ntsc',
+          ...(request.build !== undefined ? { build: request.build } : {}),
+          ...(request.buildStore !== undefined ? { buildStore: request.buildStore } : {}),
+          ...(runAddress !== undefined ? { runAddress } : {}),
+          ...(breakpointAddr !== undefined ? { breakpointAddr } : {}),
+          ...(request.model !== undefined ? { model: request.model } : {})
+        }),
+      deadline,
+      standard,
+      budgetMs,
+      'starting the temporary emulator'
+    )
+
+    const entryCheckpoint = session.checkpoint
+    if (entryCheckpoint !== undefined) toDelete.add(entryCheckpoint)
+
+    if (entryCheckpoint !== undefined && !syntheticEntry && breakpointAddr !== undefined) {
+      await waitForEntryStop(session, entryCheckpoint, deadline, standard, budgetMs)
+    }
+    if (entryCheckpoint !== undefined) {
+      await awaitWithinDeadline(
+        () => session!.removeBreakpoint(entryCheckpoint),
+        deadline,
+        standard,
+        budgetMs,
+        'removing the entry checkpoint'
+      )
+      toDelete.delete(entryCheckpoint)
+    }
+
+    const createCheckpoint = async (
+      options: CheckpointOptions,
+      detail: string
+    ): Promise<number> => {
+      let pending: Promise<number> | undefined
+      try {
+        const id = await awaitWithinDeadline(
+          () => {
+            pending = session!.setCheckpoint(options)
+            return pending
+          },
+          deadline,
+          standard,
+          budgetMs,
+          detail
+        )
+        toDelete.add(id)
+        return id
+      } catch (error) {
+        if (
+          pending !== undefined &&
+          error instanceof GameTickFailureError &&
+          error.failure === 'game-tick-timeout'
+        ) {
+          // VICE may still answer after the deadline; delete the late checkpoint
+          // as soon as its id arrives instead of leaking it.
+          void pending.then(
+            async (lateId) => {
+              try {
+                await session?.removeBreakpoint(lateId)
+              } catch {
+                // The stopped temporary session already drops the checkpoint.
+              }
+            },
+            () => undefined
+          )
+        }
+        throw error
+      }
+    }
+
+    const tickCheckpoints = new Set<number>()
+    for (const spec of resolved.checkpoints) {
+      const id = await createCheckpoint(
+        {
+          start: spec.start,
+          end: spec.end,
+          operation: spec.operation,
+          stop: true,
+          enabled: true,
+          temporary: false
+        },
+        'arming tick checkpoints'
+      )
+      tickCheckpoints.add(id)
+      if (spec.condition !== undefined) {
+        await awaitWithinDeadline(
+          () => session!.setCondition(id, spec.condition!),
+          deadline,
+          standard,
+          budgetMs,
+          'arming tick checkpoint conditions'
+        )
+      }
+    }
+
+    const frameCheckpoint = await createCheckpoint(
+      {
+        start: 0x0000,
+        end: 0xffff,
+        operation: 0x04,
+        stop: true,
+        enabled: true,
+        temporary: false
+      },
+      'arming the frame checkpoint'
+    )
+    await awaitWithinDeadline(
+      () => session!.setCondition(frameCheckpoint, rasterCondition(boundaryLine - 1)),
+      deadline,
+      standard,
+      budgetMs,
+      'arming the frame condition'
+    )
+
+    let framePhase: 'before' | 'at' = 'before'
+    let framesCrossed = 0
+    let ticks = 0
+    let lastStopSignature: string | undefined
+
+    while (ticks < game.gameTicks) {
+      const left = remainingBudget(
+        deadline,
+        standard,
+        budgetMs,
+        `waiting for game tick ${ticks + 1}`
+      )
+      let stop: StopInfo
+      try {
+        stop = await resumeAndWait(session, left)
+      } catch (error) {
+        if (isStopTimeout(error)) {
+          throw gameTickTimeoutError(standard, budgetMs, `waiting for game tick ${ticks + 1}`)
+        }
+        throw error
+      }
+      const registersAtStop = stop.registers ?? {}
+      const signature = [
+        stop.checkpoint ?? 'none',
+        stop.pc,
+        registersAtStop.LIN ?? '',
+        registersAtStop.CYC ?? '',
+        framesCrossed
+      ].join('|')
+      if (signature === lastStopSignature) {
+        throw new GameTickFailureError(
+          `The ${standard} equal_game_ticks run saw a duplicate stop at PC $${stop.pc.toString(16).padStart(4, '0')} without any progress; retry the comparison.`,
+          'game-tick-stop'
+        )
+      }
+      lastStopSignature = signature
+
+      if (stop.checkpoint === undefined) {
+        throw new GameTickFailureError(
+          `The ${standard} equal_game_ticks run saw an unexpected stop at PC $${stop.pc.toString(16).padStart(4, '0')} without a checkpoint; remove other breakpoints and retry.`,
+          'game-tick-stop'
+        )
+      }
+      if (tickCheckpoints.has(stop.checkpoint)) {
+        ticks += 1
+        if (ticks >= game.gameTicks) break
+        continue
+      }
+      if (stop.checkpoint === frameCheckpoint) {
+        if (framePhase === 'before') {
+          framePhase = 'at'
+          await awaitWithinDeadline(
+            () => session!.setCondition(frameCheckpoint, rasterCondition(boundaryLine)),
+            deadline,
+            standard,
+            budgetMs,
+            `waiting for game tick ${ticks + 1}`
+          )
+          continue
+        }
+        framePhase = 'before'
+        framesCrossed += 1
+        if (framesCrossed >= game.maxFrames) {
+          throw new GameTickFailureError(
+            `The ${standard} equal_game_ticks run did not reach ${game.gameTicks} game ticks within maxFrames=${game.maxFrames}; increase maxFrames or shorten the game loop.`,
+            'game-tick-max-frames'
+          )
+        }
+        await awaitWithinDeadline(
+          () => session!.setCondition(frameCheckpoint, rasterCondition(boundaryLine - 1)),
+          deadline,
+          standard,
+          budgetMs,
+          `waiting for game tick ${ticks + 1}`
+        )
+        continue
+      }
+      throw new GameTickFailureError(
+        `The ${standard} equal_game_ticks run saw an unexpected stop at checkpoint ${stop.checkpoint} (PC $${stop.pc.toString(16).padStart(4, '0')}); remove other breakpoints and retry.`,
+        'game-tick-stop'
+      )
+    }
+
+    const registers = await awaitWithinDeadline(
+      () => session!.registers(),
+      deadline,
+      standard,
+      budgetMs,
+      'reading final registers'
+    )
+    const frames = framesCrossed > 0 ? framesCrossed : 1
+    const timing = standardTiming(standard, frames, request.machine)
+    const position = timingSnapshot(profile, frames, boundaryLine, registers)
+    const screenshot = decodeScreenshotPng(
+      await awaitWithinDeadline(
+        () => session!.refreshScreenshot(),
+        deadline,
+        standard,
+        budgetMs,
+        'capturing the final screenshot'
+      )
+    )
+    const memory: Record<string, string> = {}
+    for (const range of ranges) {
+      const bytes = await awaitWithinDeadline(
+        () => session!.readMemory(range.start, range.end),
+        deadline,
+        standard,
+        budgetMs,
+        'reading compared memory'
+      )
+      memory[rangeKey(range)] = toHex(bytes)
+    }
+    success = {
+      standard,
+      ok: true,
+      gameTicks: game.gameTicks,
+      frames,
+      elapsedSeconds: timing.elapsedSeconds,
+      cycles: timing.cycles,
+      gameTicksPerSecond: roundRate(game.gameTicks / timing.elapsedSeconds),
+      measurementMethod: resolved.measurementMethod,
+      position,
+      registers,
+      screenshot,
+      ...(ranges.length > 0 ? { memory } : {})
+    }
+  } catch (error) {
+    if (error instanceof GameTickFailureError) {
+      failure = { error, failure: error.failure }
+    } else {
+      failure = {
+        error: new GameTickFailureError(standardError(standard, error), 'run'),
+        failure: 'run'
+      }
+    }
+  }
+
+  if (session !== undefined) {
+    // A timed-out start/operation can still leave the session's entry
+    // checkpoint armed after the deadline; capture it before cleanup.
+    const lateEntryCheckpoint = session.checkpoint
+    if (lateEntryCheckpoint !== undefined) toDelete.add(lateEntryCheckpoint)
+    // Deleting newest checkpoints first avoids VICE's quadratic renumbering
+    // walk when thousands of range watchpoints were armed. Checkpoint deletion
+    // and stop share one 10 s cleanup grace; part of it is reserved so stop is
+    // always initiated even if deletion used its share.
+    const cleanupDeadline = Date.now() + CLEANUP_GRACE_MS
+    const checkpointDeadline = cleanupDeadline - CLEANUP_STOP_RESERVE_MS
+    const cleanupTimeoutError = (): GameTickFailureError =>
+      new GameTickFailureError(
+        `The ${standard} equal_game_ticks run timed out during cleanup after ${budgetMs} ms; stop the emulator and retry.`,
+        'game-tick-timeout'
+      )
+    for (const id of [...toDelete].reverse()) {
+      const left = checkpointDeadline - Date.now()
+      if (left <= 0) {
+        if (cleanupFailure === undefined) cleanupFailure = cleanupTimeoutError()
+        break
+      }
+      try {
+        await awaitWithinTimeout(left, () => session!.removeBreakpoint(id))
+      } catch (error) {
+        if (error instanceof CleanupTimeoutError) {
+          if (cleanupFailure === undefined) cleanupFailure = cleanupTimeoutError()
+          break
+        }
+        if (cleanupFailure === undefined) {
+          cleanupFailure = new GameTickFailureError(
+            `The ${standard} equal_game_ticks run could not remove checkpoint ${id} during cleanup; stop the emulator and retry.`,
+            'game-tick-stop'
+          )
+        }
+      }
+    }
+    const stopLeft = cleanupDeadline - Date.now()
+    try {
+      await awaitWithinTimeout(stopLeft > 0 ? stopLeft : 1, () => session!.stop())
+    } catch {
+      // Teardown is best effort: the original result or failure wins.
+    }
+  }
+
+  if (failure !== undefined) {
+    return {
+      result: { standard, ok: false, error: failure.error.message },
+      failure: failure.failure
+    }
+  }
+  if (cleanupFailure !== undefined) {
+    return {
+      result: { standard, ok: false, error: cleanupFailure.message },
+      failure: cleanupFailure.failure
+    }
+  }
+  return { result: success as StandardRunResult }
+}
+
+function gameTickTiming(
+  pal: StandardRunResult,
+  ntsc: StandardRunResult,
+  machine: MachineId
+): PalNtscResultTiming {
+  if (pal.ok && ntsc.ok && pal.frames !== undefined && ntsc.frames !== undefined) {
+    return palNtscTiming(pal.frames, ntsc.frames, machine)
+  }
+  const timing: PalNtscResultTiming = {}
+  if (
+    pal.ok &&
+    pal.frames !== undefined &&
+    pal.elapsedSeconds !== undefined &&
+    pal.cycles !== undefined
+  ) {
+    timing.palFrames = pal.frames
+    timing.palSeconds = pal.elapsedSeconds
+    timing.palCycles = pal.cycles
+  }
+  if (
+    ntsc.ok &&
+    ntsc.frames !== undefined &&
+    ntsc.elapsedSeconds !== undefined &&
+    ntsc.cycles !== undefined
+  ) {
+    timing.ntscFrames = ntsc.frames
+    timing.ntscSeconds = ntsc.elapsedSeconds
+    timing.ntscCycles = ntsc.cycles
+  }
+  return timing
+}
+
+async function palNtscGameTicksTest(
+  request: PalNtscRequest,
+  options: PalNtscOptions,
+  game: ResolvedPalNtscGameTicks,
+  deps: PalNtscDeps
+): Promise<PalNtscResult> {
+  const warnings = [VIC_MODEL_WARNING, COLD_START_WARNING]
+  const ranges = resolveRanges(request, options, deps, warnings)
+  warnings.push(DERIVED_CYCLES_WARNING, GAME_TICK_TIMING_WARNING)
+
+  const palOutcome = await countGameTicks(deps, request, 'PAL', game, ranges)
+  const ntscOutcome = await countGameTicks(deps, request, 'NTSC', game, ranges)
+  const pal = palOutcome.result
+  const ntsc = ntscOutcome.result
+
+  const bothFailed = !pal.ok && !ntsc.ok
+  const bothOrdinaryRunFailures = palOutcome.failure === 'run' && ntscOutcome.failure === 'run'
+  if (bothFailed && bothOrdinaryRunFailures) {
+    throw new Error(
+      `The PAL and NTSC comparison runs both failed (PAL: ${pal.error ?? 'unknown'}; ` +
+        `NTSC: ${ntsc.error ?? 'unknown'}); fix the emulator or program and retry.`
+    )
+  }
+
+  const timing = gameTickTiming(pal, ntsc, request.machine)
+  let diff: DiffResult | undefined
+  if (pal.screenshot !== undefined && ntsc.screenshot !== undefined) {
+    try {
+      diff = await diffPng(pal.screenshot, ntsc.screenshot, 0, false)
+    } catch (error) {
+      warnings.push(
+        `The PAL and NTSC screenshots could not be compared (${errorMessage(error)}); ` +
+          'the per-standard results are still reported.'
+      )
+    }
+  }
+
+  return {
+    experimental: true,
+    mode: 'equal_game_ticks',
+    requested: game.requested,
+    pal,
+    ntsc,
+    ...(diff !== undefined ? { diff } : {}),
+    timing,
+    memoryRanges: ranges.map((range) => ({ ...range })),
+    warnings,
+    ...(request.build !== undefined ? { build: request.build } : {}),
+    ...(request.sourceResolved !== undefined ? { sourceResolved: request.sourceResolved } : {}),
+    ...(request.primaryBuild !== undefined ? { primaryBuild: request.primaryBuild } : {})
+  }
 }
 
 /**
@@ -525,17 +1506,20 @@ export async function palNtscTest(
 ): Promise<PalNtscResult> {
   if (!SUPPORTED_MACHINES.has(request.machine)) throw new Error(UNSUPPORTED_MACHINE_MESSAGE)
 
-  const frames = options.frames ?? DEFAULT_PAL_NTSC_FRAMES
-  if (!Number.isInteger(frames) || frames < MIN_PAL_NTSC_FRAMES || frames > MAX_PAL_NTSC_FRAMES) {
-    throw new Error(FRAMES_MESSAGE)
+  if (options.mode === 'equal_game_ticks') {
+    const game = resolvePalNtscGameTicks(options)
+    return palNtscGameTicksTest(request, options, game, deps)
   }
+
+  const resolution = resolvePalNtscFrames(options)
+  const baseTiming = palNtscTiming(resolution.palFrames, resolution.ntscFrames, request.machine)
 
   const warnings = [VIC_MODEL_WARNING, COLD_START_WARNING]
   const ranges = resolveRanges(request, options, deps, warnings)
   warnings.push(DERIVED_CYCLES_WARNING)
 
-  const palOutcome = await runStandard(deps, request, 'PAL', frames, ranges)
-  const ntscOutcome = await runStandard(deps, request, 'NTSC', frames, ranges)
+  const palOutcome = await runStandard(deps, request, 'PAL', resolution.palFrames, ranges)
+  const ntscOutcome = await runStandard(deps, request, 'NTSC', resolution.ntscFrames, ranges)
   const pal = palOutcome.result
   const ntsc = ntscOutcome.result
 
@@ -549,9 +1533,16 @@ export async function palNtscTest(
     )
   }
 
-  const timing: PalNtscResult['timing'] = {}
-  if (pal.ok && pal.position !== undefined) timing.palCycles = pal.position.cycles
-  if (ntsc.ok && ntsc.position !== undefined) timing.ntscCycles = ntsc.position.cycles
+  const timing: PalNtscResultTiming = {
+    palFrames: baseTiming.palFrames,
+    ntscFrames: baseTiming.ntscFrames,
+    palSeconds: baseTiming.palSeconds,
+    ntscSeconds: baseTiming.ntscSeconds,
+    deltaSeconds: baseTiming.deltaSeconds,
+    frameRatio: baseTiming.frameRatio,
+    ...(pal.ok && pal.position !== undefined ? { palCycles: baseTiming.palCycles } : {}),
+    ...(ntsc.ok && ntsc.position !== undefined ? { ntscCycles: baseTiming.ntscCycles } : {})
+  }
 
   let diff: DiffResult | undefined
   if (pal.screenshot !== undefined && ntsc.screenshot !== undefined) {
@@ -567,11 +1558,16 @@ export async function palNtscTest(
 
   return {
     experimental: true,
+    mode: resolution.mode,
+    requested: resolution.requested,
     pal,
     ntsc,
     ...(diff !== undefined ? { diff } : {}),
     timing,
     memoryRanges: ranges.map((range) => ({ ...range })),
-    warnings
+    warnings,
+    ...(request.build !== undefined ? { build: request.build } : {}),
+    ...(request.sourceResolved !== undefined ? { sourceResolved: request.sourceResolved } : {}),
+    ...(request.primaryBuild !== undefined ? { primaryBuild: request.primaryBuild } : {})
   }
 }

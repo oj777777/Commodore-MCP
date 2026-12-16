@@ -2,7 +2,10 @@
 import type { McpImage, McpToolContext, McpToolDef } from '../../../mcp/tools/types'
 import type { ToolPermission } from '../../shared/ai'
 
-/** The only tools a batch may call. Lifecycle, project, build and audio stay out. */
+/**
+ * The only tools a batch may call. Lifecycle, project, build, audio and every
+ * v3 tool (including gameplay_test and test_report) stay out of this v2 list.
+ */
 export const BATCH_ALLOWLIST: ReadonlySet<string> = new Set([
   'cycle_count',
   'frame_advance',

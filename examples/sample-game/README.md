@@ -1,0 +1,154 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+# Orbit Scoop — original sample game
+
+Orbit Scoop is a small, original C64 game written for this repository to
+exercise the Commodore Studio MCP 3.0.0 deterministic workflow. It is licensed
+under **GPL-3.0-or-later**. All code, design, text and screen art in this
+directory are original to this repository; no third-party code or assets are
+included. The game is intentionally tiny so every mechanism fits in a single
+`main.asm` and stays deterministic in real VICE.
+
+## Gameplay
+
+- Controls: joystick port 2. Move left/right with the stick; fire starts a round
+  from the title screen.
+- A star falls one row every two frames from column 19, then columns
+  10, 29, 15, 24, 8, 32 and 17 on later spawns.
+- The collector (screen code `^`) moves one column per frame while the stick is
+  held. If it lines up with the star's column when the star reaches row 21, the
+  catch increments `SCORE` (displayed at the top of the screen and stored at
+  `$c000`); otherwise the star is missed and the next star spawns.
+- Fixed variable map: `score=$c000`, `game_state=$c001`, `player_col=$c002`,
+  `star_index=$c003`, `star_col=$c004`, `star_row=$c005`, `star_tick=$c006`,
+  `star_ptr=$c007`. The labels are exported by 64tass in the build's
+  immutable labels map.
+- The program syncs the game loop once per frame at raster line 128 and exposes
+  the `frame_tick` label. `commodore-studio.json` configures both
+  `testing.gameTick` and `testing.frameBudget.marker` to that symbol.
+
+## Files
+
+| Path                                                        | What it is                                                                                   |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `main.asm`                                                  | 64tass source: BASIC `SYS 2064` stub, game logic, title/HUD screen codes.                    |
+| `commodore-studio.json`                                     | `schemaVersion: 1` project config (`c64`, `64tass`, `frame_tick` markers).                   |
+| `tests/scenarios/gameplay.json`                             | 12-step deterministic `gameplay_test` scenario.                                              |
+| `tests/replays/orbit-demo.json`                             | Real recorded joystick replay with a memory checkpoint at `$c000-$c006`.                     |
+| `tests/visual/title.png` + `title.json`                     | Approved `visual_regression` baseline for the title screen.                                  |
+| `benchmarks/orbit-scoop.json` + `orbit-scoop-<buildId>.prg` | Committed copy of a real `performance_regression save_baseline` baseline and its pinned PRG. |
+| `reports/orbit-scoop-sample-20261216-125619-3819372b/`      | Real `test_report finish` bundle: `report.html`, `report.json`, `assets/`.                   |
+| `scripts/run-sample.mjs`                                    | Runs the whole committed workflow over MCP stdio in a temporary project copy.                |
+| `scripts/capture-showcase.mjs`                              | Regenerates `docs/assets/` demo GIF/gallery stills from real VICE frames.                    |
+
+The committed scenario, replay, visual baseline, benchmark and report were
+produced by real VICE 3.9 through the MCP tools in this repository; no hash,
+screenshot or result is hand-written. Generated artifacts are committed as
+examples/baselines and are isolated from tests (tests copy the project and seed
+temporary artifact roots).
+
+## Step-by-step MCP workflow
+
+Build and open the sample server (this checkout, `--full` for the sample
+workflow):
+
+```bash
+commodore-studio-mcp --project /absolute/path/to/examples/sample-game --full --headless
+```
+
+Expected results per MCP tool call:
+
+1. `build {}` — assembles `main.asm` with 64tass. Expected `ok: true` and a
+   `build` identity (`buildId`, `prgSha256`); writes the immutable copy under
+   `<artifact-dir>/builds/<buildId>/`.
+2. `run {}` — starts the title screen in a headless VICE. Expected
+   `state: "running"` and the same `build.buildId`.
+3. `gameplay_test { "scenario": "tests/scenarios/gameplay.json", "includeImages": "all" }`
+   — runs in a fresh isolated VICE, default target `isolated`. Expected
+   `ok: true`, `scenario: { stepsTotal: 12, stepsPassed: 12, stepsFailed: 0, stepsSkipped: 0 }`,
+   `framesAdvanced: 97` (the title capture, fire press, two 40-frame waits and
+   the 9-frame left press), two screenshots (`title.png`, `playfield.png`) and
+   a per-run JSON report under `reports/gameplay-orbit-scoop-catch-…/report.json`.
+4. `visual_regression { "action": "approve", "name": "title", "after": { "frames": 2, "align": true } }`
+   — captures the live primary title screen and atomically writes
+   `tests/visual/title.png` + `title.json`. Only run this to refresh the
+   committed baseline (requires `--project-write`); normal verification uses
+   `compare`:
+   `visual_regression { "name": "title", "after": { "frames": 2, "align": true }, "requireSameBuild": true }`
+   → expected `ok: true`, `pass: true`, `metrics.changedPixels: 0`,
+   `totalPixels: 64000`.
+5. Input replay: with the primary running after `build`/`run`:
+   `input_replay { "action": "record_start", "id": "orbit-demo", "name": "Orbit Scoop demo" }`,
+   `joystick_input { "port": 2, "action": "press", "fire": true, "frames": 3 }`,
+   `frame_advance { "count": 40, "align": false }`,
+   `joystick_input { "port": 2, "action": "press", "left": true, "frames": 9 }`,
+   `frame_advance { "count": 40, "align": false }`,
+   then `input_replay { "action": "record_stop", "exportPath": "tests/replays/orbit-demo.json" }`.
+   Expected `frames: 92`, `eventCount: 4`. The committed replay also records
+   the live end memory bytes `[2, 1, 10, 2, 29, 13, 1]` as a SHA-256 checkpoint
+   at frame 92. Verify it in an isolated VICE with
+   `input_replay { "action": "verify", "id": "orbit-demo" }` (seed a temporary
+   artifact root's `replays/` with the committed file) → expected `ok: true`,
+   `passed: true`, `checkpointsChecked: 1`, `mismatches: []`.
+6. Performance baseline: `performance_regression { "action": "save_baseline", "name": "orbit-scoop", "frames": 120, "warmupFrames": 2, "metrics": ["frameBudget", "profile"] }`
+   runs fresh isolated VICE sessions and writes `benchmarks/orbit-scoop.json`
+   plus the pinned PRG under the artifact root. Compare with
+   `performance_regression { "action": "compare", "baseline": "orbit-scoop", "candidate": "last_build", "frames": 120, "warmupFrames": 2, "metrics": ["frameBudget", "profile"] }`
+   → expected `ok: true`, `regressions: []`, `totalCycles: 2358720`, with two
+   honest warnings (geometry budgets do not model VIC-II DMA; per-frame profile
+   rows are capped at 32). The committed copies in `benchmarks/` are the exact
+   store artifacts; to use them in a fresh session, copy both files into
+   `<artifact-dir>/benchmarks/` (the sample test and `run-sample.mjs` do this).
+7. Test report:
+   `test_report { "action": "start", "name": "orbit-scoop-sample", "title": "Orbit Scoop sample workflow" }`,
+   then run `gameplay_test`, `visual_regression compare`, `input_replay verify`
+   and `performance_regression compare` while the run is active, then
+   `test_report { "action": "finish", "includeImages": true, "exportPath": "reports/<runId>" }`.
+   Expected `summary: { total: 4, pass: 3, fail: 0, warn: 1 }`; the warn is the
+   performance result's two documented warnings. The bundle contains
+   `report.html` (self-contained, JavaScript-free, strict CSP), `report.json`
+   and `assets/` with the captured screenshots/diff PNG.
+
+One command runs this verification in a temporary copy without changing the
+sample directory:
+
+```bash
+node examples/sample-game/scripts/run-sample.mjs \
+  --server dist/main.js \
+  --toolchain /path/to/toolchain \
+  --out /tmp/orbit-scoop-report
+```
+
+(`--server` accepts the built standalone `dist/main.js`, the monorepo
+`out/main/mcp.js`, or an installed `commodore-studio-mcp` executable. When
+run from the standalone package in this workspace, pass
+`--toolchain /path/to/commodore_studio/vendor/tools/linux`.)
+
+Regenerate the README demo media and manifest from real VICE frames with:
+
+```bash
+node examples/sample-game/scripts/capture-showcase.mjs \
+  --server dist/main.js --toolchain /path/to/toolchain
+```
+
+The script drives a temporary copy through `build`, `run`, `joystick_input`,
+`screenshot_sequence` and `capture_region`, then writes
+`docs/assets/hero/orbit-scoop-demo.gif`, `docs/assets/gallery/title-2x.png`,
+`docs/assets/gallery/gameplay-2x.png` and `docs/assets/MANIFEST.json`.
+
+## Unconfigured or skipped checks (honest notes)
+
+- `keyboard_matrix` is unavailable on VICE 3.9 (documented in
+  `docs/spikes/keyboard-matrix-vice39.md`), so the sample scenario uses only
+  joystick port 2 input; keyboard scenario steps would be reported skipped and
+  are deliberately not part of the passing scenario.
+- The sample has no SID music or audio, so `sid_analyzer` / `sid_audio_record`
+  are not configured for it.
+- `sprite_conflicts` and `raster_heatmap` are not exercised by the committed
+  sample; the game uses character-cell graphics only.
+- `pal_ntsc_test` equal-time/equal-ticks comparisons are not part of the
+  committed baseline; the `frame_tick` game-tick marker is configured and can
+  be used for manual `pal_ntsc_test` recipes.
+- `performance_regression` reports its two documented warnings (total VIC-II
+  bus-cycle geometry model, and the 32-row per-frame profile cap) and the
+  report summary therefore shows 1 `warn` alongside 3 passes and 0 failures.

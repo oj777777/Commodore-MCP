@@ -4,7 +4,13 @@ import { extname } from 'node:path'
 import { z } from 'zod'
 import { buildAndRun, buildProject } from '../../core/main/build/orchestrator'
 import { toProjectRelative } from '../../core/main/project/files'
-import type { BuildRequest, BuildResult, Problem, ViceSessionState } from '../../core/shared/types'
+import type {
+  BuildIdentity,
+  BuildRequest,
+  BuildResult,
+  Problem,
+  ViceSessionState
+} from '../../core/shared/types'
 import { asciiToPetscii } from '../../core/main/vice/asciiPetscii'
 import {
   RUN_UNTIL_DEFAULT_MS,
@@ -88,6 +94,7 @@ interface RunResult {
   state: ViceSessionState
   problems: Problem[]
   prg?: string
+  build?: BuildIdentity
 }
 
 interface StartResult extends RunResult {
@@ -195,11 +202,14 @@ export function emulatorTools(): McpToolDef[] {
       const request = buildRequest(ctx, entryFile)
       const result = await buildAndRun(request, ctx.session.buildDeps())
       ctx.session.recordBuild(result)
-      return withPrg(request.projectDir, result, {
+      const output = withPrg(request.projectDir, result, {
         ok: result.ok,
         state: ctx.session.vice.state,
         problems: result.problems
       })
+      const build = ctx.session.vice.runningBuild ?? result.artifacts.build
+      if (build) output.build = build
+      return output
     }
   }
 
@@ -244,7 +254,8 @@ export function emulatorTools(): McpToolDef[] {
         runAddress: entry,
         breakpointAddr: entry,
         textMonitor: true,
-        videoStandard
+        videoStandard,
+        ...(result.artifacts.build ? { build: result.artifacts.build } : {})
       })
 
       // This path starts VICE directly instead of through buildDeps.startVice,
@@ -264,6 +275,8 @@ export function emulatorTools(): McpToolDef[] {
         problems: result.problems
       }
       withPrg(request.projectDir, result, output)
+      const runningBuild = ctx.session.vice.runningBuild ?? result.artifacts.build
+      if (runningBuild) output.build = runningBuild
 
       if (entry === undefined) {
         // BASIC autostart is resumed by the session; nothing to wait for.

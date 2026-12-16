@@ -3,6 +3,7 @@ name: CI
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -16,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       # Branch pushes cost one Ubuntu job while the repository is private.
-      # Manual runs and v* tags exercise the full three-OS matrix.
+      # Manual runs and v* tags exercise the full three-OS unit matrix.
       matrix:
         os: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["ubuntu-latest","windows-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
 
@@ -33,3 +34,80 @@ jobs:
 
       - name: Verify
         run: npm run verify
+
+  real-vice:
+    name: real VICE 3.9 (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install build dependencies for pinned toolchain
+        run: |
+          sudo apt-get update -o Acquire::Retries=5
+          sudo apt-get install -y --no-install-recommends build-essential flex bison texinfo dos2unix xa65 pkg-config file libpng-dev libpulse-dev libasound2-dev libsdl2-dev libsdl2-image-dev ca-certificates unzip curl -o Acquire::Retries=5
+
+      - name: Build pinned VICE 3.9 and 64tass 1.60.3243 from SHA-256 verified sources
+        env:
+          VICE_URL: https://sourceforge.net/projects/vice-emu/files/releases/vice-3.9.tar.gz/download
+          VICE_SHA256: 40202b63455e26b87ecc63eb5a52322c6fa3f57cab12acf0c227cf9f4daec370
+          TASS_URL: https://sourceforge.net/projects/tass64/files/source/64tass-1.60.3243-src.zip/download
+          TASS_SHA256: 9d83be3d23a2c55e085b7c7a7856c2f96080447ea120a6a8c21a217ed76427f0
+        run: |
+          set -euo pipefail
+          toolchain="$GITHUB_WORKSPACE/.ci-toolchain"
+          mkdir -p "$toolchain" /tmp/vice-src /tmp/tass-src "$HOME/.local/share/vice"
+          curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 900 -o /tmp/vice-3.9.tar.gz "$VICE_URL"
+          printf '%s  %s\n' "$VICE_SHA256" /tmp/vice-3.9.tar.gz | sha256sum -c -
+          tar -xzf /tmp/vice-3.9.tar.gz -C /tmp/vice-src --strip-components=1
+          cd /tmp/vice-src
+          ./configure --prefix="$toolchain/vice" --enable-sdl2ui --disable-pdf-docs --disable-ffmpeg --disable-arch --without-libcurl --without-libieee1284 --disable-catweasel --disable-parsid
+          make -j"$(nproc)"
+          make install
+          curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 300 -o /tmp/64tass-1.60.3243-src.zip "$TASS_URL"
+          printf '%s  %s\n' "$TASS_SHA256" /tmp/64tass-1.60.3243-src.zip | sha256sum -c -
+          unzip -q /tmp/64tass-1.60.3243-src.zip -d /tmp/tass-src
+          cd "$(dirname "$(find /tmp/tass-src -name 64tass.c -print -quit)")"
+          make -j"$(nproc)"
+          strip 64tass
+          cp 64tass "$toolchain/64tass"
+          chmod +x "$toolchain/64tass"
+          cp -R /tmp/vice-src/data/. "$HOME/.local/share/vice/"
+          "$toolchain/vice/bin/x64sc" --version
+          "$toolchain/64tass" --version
+
+      - name: Verify with REQUIRE_VICE=1 and JUnit output
+        env:
+          REQUIRE_VICE: '1'
+          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+          MCP_JUNIT_OUTPUT: test-results/junit.xml
+        run: |
+          mkdir -p test-results
+          npm run verify
+
+      - name: Run sample game scenario and report on real VICE
+        env:
+          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+        run: node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out test-results/sample
+
+      - name: Upload test and sample artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-vice-results
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            test-results/

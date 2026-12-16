@@ -53,8 +53,14 @@ export function allocateFreePort(): Promise<number> {
   })
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function waitForEarlyExitOrDelay<T>(exitInfo: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined
+  const fallback = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms)
+  })
+  return Promise.race([exitInfo, fallback]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
 }
 
 function waitForSpawn(child: ChildProcess): Promise<void> {
@@ -78,6 +84,16 @@ function removeRegisteredChild(child: ChildProcess): void {
 
 export interface SpawnViceOptions {
   machine: MachineId
+  /** Explicit emulator binary; isolated callers avoid process-wide env lookups. */
+  binary?: string
+  /**
+   * Complete child environment. When provided it replaces `process.env`; the
+   * headless SDL variables and `viceSpawnEnv` (LD_LIBRARY_PATH on Linux) are
+   * applied on top in a fresh copy, never to process.env or the caller's object.
+   */
+  env?: NodeJS.ProcessEnv
+  /** Explicit VICE system-file directory passed as `-directory`. */
+  directory?: string
   prg?: string
   headless: boolean
   textMonitor?: boolean
@@ -86,6 +102,8 @@ export interface SpawnViceOptions {
   videoStandard?: 'pal' | 'ntsc'
   /** Explicit VICE machine model passed as `-model`. */
   model?: string
+  /** Called immediately after the VICE child is spawned, before monitor setup. */
+  onSpawned?: (child: ChildProcess) => void
 }
 
 export interface SpawnViceResult {
@@ -113,7 +131,7 @@ export function hasDisplay(
  * spawned. Callers retry the monitor connection until the emulator is ready.
  */
 export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceResult> {
-  const binary = findViceBinary(options.machine)
+  const binary = options.binary ?? findViceBinary(options.machine)
   if (!binary) {
     throw new Error(
       `VICE (${VICE_BINARIES[options.machine]}) was not found. Install VICE 3.6 or newer, ` +
@@ -128,7 +146,7 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
       textPort = await allocateFreePort()
     } while (textPort === port)
   }
-  const baseEnv: NodeJS.ProcessEnv = { ...process.env }
+  const baseEnv: NodeJS.ProcessEnv = options.env ? { ...options.env } : { ...process.env }
   if (options.headless) {
     // SDL builds use these; GTK builds ignore them and rely on -gtkbackend.
     baseEnv.SDL_VIDEODRIVER = 'dummy'
@@ -141,7 +159,9 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
   const env = viceSpawnEnv(process.platform, binary, baseEnv)
   // The GTK probe spawns the same binary, so it needs the same child-only env
   // (notably LD_LIBRARY_PATH) to work on a clean host.
-  const gtkBackend = options.headless ? await probeGtkBackend(binary, env) : false
+  const gtkBackend = options.headless
+    ? await probeGtkBackend(binary, env, options.onSpawned)
+    : false
 
   const args = buildViceArgs({
     prg: options.prg,
@@ -151,6 +171,7 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
     console: !hasDisplay(),
     textMonitor: options.textMonitor,
     textPort,
+    ...(options.directory !== undefined ? { directory: options.directory } : {}),
     soundDevice: options.soundDevice,
     soundArg: options.soundArg,
     videoStandard: options.videoStandard,
@@ -162,6 +183,7 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
     stdio: 'ignore',
     env
   })
+  options.onSpawned?.(child)
   registerChildForCleanup(child)
 
   const exitInfo = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
@@ -183,7 +205,7 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
   if (options.headless && !gtkBackend) {
     // Give classic builds a moment to report that headless startup is impossible
     // without blocking on monitor readiness for builds that do start.
-    const earlyExit = await Promise.race([exitInfo, delay(1000).then(() => null)])
+    const earlyExit = await waitForEarlyExitOrDelay(exitInfo, 1000)
     if (earlyExit && earlyExit.code !== 0) {
       throw new Error(HEADLESS_UNSUPPORTED_MESSAGE)
     }

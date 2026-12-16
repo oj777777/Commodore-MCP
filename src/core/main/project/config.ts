@@ -1,10 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { projectConfigSchema, type ProjectConfig } from '../../shared/types'
+import {
+  parseFrameBudgetMarker,
+  projectConfigSchema,
+  type FrameBudgetMarker,
+  type ProjectConfig
+} from '../../shared/types'
 import { ProjectError } from './manager'
 
 export const CONFIG_FILE_NAME = 'commodore-studio.json'
+
+/**
+ * Return the validated project-configured frame-budget marker, if present.
+ * Callers pass the inline request marker first and only fall back to this.
+ */
+export function frameBudgetMarkerFromConfig(
+  config: ProjectConfig | null | undefined
+): FrameBudgetMarker | undefined {
+  const marker = config?.testing?.frameBudget?.marker
+  return marker === undefined ? undefined : parseFrameBudgetMarker(marker)
+}
 
 export function loadConfig(dir: string): ProjectConfig {
   const file = join(dir, CONFIG_FILE_NAME)
