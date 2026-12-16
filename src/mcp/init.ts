@@ -542,6 +542,32 @@ function canonicalizePath(path: string): string {
 }
 
 /**
+ * macOS ships root-level compatibility symlinks (`/var` -> `/private/var`,
+ * `/tmp` -> `/private/tmp`, `/etc` -> `/private/etc`). Their paths are normal
+ * system locations returned by APIs such as `os.tmpdir()` and are not
+ * user-controlled symlink escapes, so they are not rejected as config/project
+ * symlink components. Any user-created symlink below them is still rejected.
+ */
+const TRUSTED_SYSTEM_SYMLINKS: Readonly<Record<string, string>> =
+  process.platform === 'darwin'
+    ? {
+        '/var': '/private/var',
+        '/tmp': '/private/tmp',
+        '/etc': '/private/etc'
+      }
+    : {}
+
+function isTrustedSystemSymlink(candidate: string): boolean {
+  const expected = TRUSTED_SYSTEM_SYMLINKS[resolve(candidate)]
+  if (expected === undefined) return false
+  try {
+    return realpathSync(candidate) === expected
+  } catch {
+    return false
+  }
+}
+
+/**
  * Return the first symlink component along `path` (optionally only below
  * `startAfter`, which is used to trust a project root that is itself a symlink).
  */
@@ -568,7 +594,7 @@ function findSymlinkComponent(path: string, startAfter?: string): string | null 
       if (code === 'ENOENT' || code === 'ENOTDIR') return null
       throw error
     }
-    if (info.isSymbolicLink()) return current
+    if (info.isSymbolicLink() && !isTrustedSystemSymlink(current)) return current
   }
   return null
 }
