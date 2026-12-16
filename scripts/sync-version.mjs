@@ -13,9 +13,9 @@
  * explicit documentation version markers without invoking npm or the network.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 export const STRICT_SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
@@ -579,10 +579,16 @@ function runCli(argv) {
   process.exitCode = 1
 }
 
-const invokedDirectly =
-  Boolean(process.argv[1]) && pathToFileURL(resolve(process.argv[1])).href === import.meta.url
+function invokedDirectly(metaUrl) {
+  if (!process.argv[1]) return false
+  try {
+    return realpathSync(fileURLToPath(metaUrl)) === realpathSync(resolve(process.argv[1]))
+  } catch {
+    return false
+  }
+}
 
-if (invokedDirectly) {
+if (invokedDirectly(import.meta.url)) {
   try {
     runCli(process.argv.slice(2))
   } catch (error) {

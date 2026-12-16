@@ -17,9 +17,9 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 export const SPDX_TAG = 'SPDX-License-Identifier: GPL-3.0-or-later'
 
@@ -434,10 +434,16 @@ function runCli(argv) {
   process.exitCode = 1
 }
 
-const invokedDirectly =
-  Boolean(process.argv[1]) && pathToFileURL(resolve(process.argv[1])).href === import.meta.url
+function invokedDirectly(metaUrl) {
+  if (!process.argv[1]) return false
+  try {
+    return realpathSync(fileURLToPath(metaUrl)) === realpathSync(resolve(process.argv[1]))
+  } catch {
+    return false
+  }
+}
 
-if (invokedDirectly) {
+if (invokedDirectly(import.meta.url)) {
   try {
     runCli(process.argv.slice(2))
   } catch (error) {
