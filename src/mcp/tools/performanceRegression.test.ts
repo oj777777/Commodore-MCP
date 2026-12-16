@@ -682,7 +682,7 @@ describe('performance_regression actions', () => {
       }
     })
     const baselineRequest = h.measure.mock.calls.find((call) =>
-      String(call[0].prgPath).includes(`benchmarks/demo-`)
+      /[\\/]benchmarks[\\/]demo-/.test(String(call[0].prgPath))
     )?.[0]
     expect(baselineRequest).toMatchObject({
       build: { buildId: h.identity.buildId }
@@ -901,7 +901,7 @@ describe('performance_regression actions', () => {
     h.measure.mockClear()
     h.measure.mockImplementation(async (request: PerformanceMeasureRequest) =>
       measurement('3.9.0', {
-        totalCycles: String(request.prgPath).includes('benchmarks/') ? 0 : 100
+        totalCycles: /[\\/]benchmarks[\\/]/.test(String(request.prgPath)) ? 0 : 100
       })
     )
     const result = await h.invoke({

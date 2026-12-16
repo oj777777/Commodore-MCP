@@ -1955,35 +1955,39 @@ describe('smoke build and handshake checks', () => {
     expect(snapshotTree(includeProject)).toEqual(includeBefore)
     expect(existsSync(join(includeProject, 'build'))).toBe(false)
 
-    const basicProject = join(root, 'basic-smoke-project')
-    writeProject(basicProject, { entry: 'basic' })
-    const basicBefore = snapshotTree(basicProject)
-    const fakePetcat = join(root, 'fake-petcat')
-    makeExecutable(
-      fakePetcat,
-      [
-        '#!/bin/sh',
-        'out=""',
-        'while [ $# -gt 0 ]; do',
-        '  if [ "$1" = "-o" ]; then out="$2"; shift; fi',
-        '  shift',
-        'done',
-        '[ -n "$out" ] && printf PRG > "$out"',
-        'exit 0',
-        ''
-      ].join('\n')
-    )
-    const basicSummary = await runDoctor(
-      optionsFor(basicProject, { smoke: true }),
-      depsForProject(basicProject, {
-        findPetcat: () => ({ path: fakePetcat, source: 'flag' }),
-        runSmokeHandshake: async () => smokeHandshakeResult()
-      })
-    )
-    expect(checkById(basicSummary, 'smoke-build').status).toBe('ok')
-    expect(checkById(basicSummary, 'smoke-build').details).toMatchObject({ prgBytes: 3 })
-    expect(snapshotTree(basicProject)).toEqual(basicBefore)
-    expect(existsSync(join(basicProject, 'build'))).toBe(false)
+    if (process.platform !== 'win32') {
+      // A POSIX shell-script fake cannot be spawned directly on Windows; real
+      // Windows installs provide petcat.exe.
+      const basicProject = join(root, 'basic-smoke-project')
+      writeProject(basicProject, { entry: 'basic' })
+      const basicBefore = snapshotTree(basicProject)
+      const fakePetcat = join(root, 'fake-petcat')
+      makeExecutable(
+        fakePetcat,
+        [
+          '#!/bin/sh',
+          'out=""',
+          'while [ $# -gt 0 ]; do',
+          '  if [ "$1" = "-o" ]; then out="$2"; shift; fi',
+          '  shift',
+          'done',
+          '[ -n "$out" ] && printf PRG > "$out"',
+          'exit 0',
+          ''
+        ].join('\n')
+      )
+      const basicSummary = await runDoctor(
+        optionsFor(basicProject, { smoke: true }),
+        depsForProject(basicProject, {
+          findPetcat: () => ({ path: fakePetcat, source: 'flag' }),
+          runSmokeHandshake: async () => smokeHandshakeResult()
+        })
+      )
+      expect(checkById(basicSummary, 'smoke-build').status).toBe('ok')
+      expect(checkById(basicSummary, 'smoke-build').details).toMatchObject({ prgBytes: 3 })
+      expect(snapshotTree(basicProject)).toEqual(basicBefore)
+      expect(existsSync(join(basicProject, 'build'))).toBe(false)
+    }
   })
 
   test('smoke-build fails cleanly when config or entry checks already failed', async () => {
