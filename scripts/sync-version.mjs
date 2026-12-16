@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Keeps every MCP product version target synchronized with the canonical
- * `src/mcp/VERSION` (monorepo) or `VERSION` (standalone package).
+ * `src/mcp/MCP_VERSION` (monorepo) or `VERSION` (standalone package).
  *
  * Usage:
  *   node scripts/sync-version.mjs --check [--root <dir>]
@@ -143,7 +143,7 @@ function writeText(root, relativePath, content) {
 
 function detectLayout(root) {
   if (
-    existsSync(join(root, 'src', 'mcp', 'VERSION')) ||
+    existsSync(join(root, 'src', 'mcp', 'MCP_VERSION')) ||
     existsSync(join(root, 'docs', 'mcp-manual.md')) ||
     existsSync(join(root, 'scripts', 'extract-mcp.mjs'))
   ) {
@@ -153,7 +153,7 @@ function detectLayout(root) {
 }
 
 function sourcePathFor(layout) {
-  return layout === 'monorepo' ? 'src/mcp/VERSION' : 'VERSION'
+  return layout === 'monorepo' ? 'src/mcp/MCP_VERSION' : 'VERSION'
 }
 
 function inspectSource(root, layout) {

@@ -305,8 +305,8 @@ Fixed check IDs in output order:
   and windowed VICE).
 - `version`: locates the verified installed MCP package root from the module or
   executable location (a standalone `package.json` named `commodore-studio-mcp`
-  with `VERSION`/`version.ts`, or a monorepo with `src/mcp/VERSION` and
-  `src/mcp/version.ts`) and checks consistency across `VERSION`,
+  with `VERSION`/`version.ts`, or a monorepo with `src/mcp/MCP_VERSION` and
+  `src/mcp/version.ts`) and checks consistency across `VERSION`/`MCP_VERSION`,
   `src/mcp/version.ts`, `package.json`/`package-lock.json` and built
   `dist/mcp/version.js` when present. A user project's own `VERSION` file is
   not treated as MCP metadata. Drift fails with
@@ -887,6 +887,9 @@ emulated seconds, 18000 frames and 100 MB of WAV output.
   through `withResume`, so a running primary session is not left halted.
 - Recording launches a short-lived internal VICE process with the same machine,
   model and video standard plus `-sound -sounddev wav -soundarg <temp.wav>`.
+  Other headless VICE processes default to `-sounddev dummy` when no sound
+  device is requested, so they do not fail on hosts without an audio server and
+  snapshots keep sound enabled for later recording.
   It UNDUMPs the snapshot, aligns to the frame boundary, runs the requested
   frames, deletes its recording checkpoint, then sends the binary-monitor Quit
   command (`0xbb`). Quit flushes and finalises the RIFF/data sizes and exits the

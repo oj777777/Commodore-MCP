@@ -528,7 +528,7 @@ describe('test_report generate, export permissions and pruning', () => {
 
     const symlinkParent = join(writable.projectDir, 'link-parent')
     mkdirSync(join(writable.root, 'outside'), { recursive: true })
-    symlinkSync(join(writable.root, 'outside'), symlinkParent)
+    symlinkSync(join(writable.root, 'outside'), symlinkParent, 'dir')
     const badLink = await writable
       .invoke({ action: 'generate', exportPath: 'link-parent/report', results: [] })
       .catch((error: unknown) => error)

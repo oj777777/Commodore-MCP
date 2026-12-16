@@ -4901,6 +4901,7 @@ export async function runGameplayTest(
       )
       const settled = await waitForPromises(pending, cleanupDeadline)
       if (!settled || pendingProfileStarts.size > 0) {
+        if (!settled) cleanupDeadline = Math.min(cleanupDeadline, Date.now())
         recordCleanupFailure(
           new Error(
             sentence(
@@ -4980,6 +4981,7 @@ export async function runGameplayTest(
         cleanupDeadline
       )
       if (!settled) {
+        cleanupDeadline = Math.min(cleanupDeadline, Date.now())
         recordCleanupFailure(
           new Error(
             'Gameplay test timed out while waiting for late-completing checkpoint saves during cleanup; check the snapshots directory and retry.'
@@ -4995,6 +4997,7 @@ export async function runGameplayTest(
       if (lateCheckpointCleanups.size > 0) {
         const cleaned = await waitForPromises([...lateCheckpointCleanups], cleanupDeadline)
         if (!cleaned) {
+          cleanupDeadline = Math.min(cleanupDeadline, Date.now())
           recordCleanupFailure(
             new Error(
               'Gameplay test timed out while deleting late-completing checkpoint snapshots during cleanup; check the snapshots directory and retry.'

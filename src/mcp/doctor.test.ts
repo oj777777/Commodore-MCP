@@ -221,7 +221,7 @@ function writeVersionFixture(
   const versionTs = options.versionTs ?? canonical
   if (layout === 'monorepo') {
     mkdirSync(join(dir, 'src', 'mcp'), { recursive: true })
-    writeFileSync(join(dir, 'src', 'mcp', 'VERSION'), `${canonical}\n`)
+    writeFileSync(join(dir, 'src', 'mcp', 'MCP_VERSION'), `${canonical}\n`)
     if (versionTs !== null) {
       writeFileSync(
         join(dir, 'src', 'mcp', 'version.ts'),
@@ -684,7 +684,7 @@ describe('host, version and toolchain checks', () => {
     writeProject(projectDir)
     const driftRoot = join(root, 'drift-fixture')
     mkdirSync(join(driftRoot, 'src', 'mcp'), { recursive: true })
-    writeFileSync(join(driftRoot, 'src', 'mcp', 'VERSION'), '3.0.1\n')
+    writeFileSync(join(driftRoot, 'src', 'mcp', 'MCP_VERSION'), '3.0.1\n')
     writeFileSync(
       join(driftRoot, 'src', 'mcp', 'version.ts'),
       "export const SERVER_VERSION = '3.0.0'\n"

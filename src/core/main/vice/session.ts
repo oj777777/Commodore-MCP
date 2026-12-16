@@ -129,6 +129,7 @@ function formatAddress(address: number): string {
 export interface ViceSessionClient extends EventEmitter {
   getViceInfo(): Promise<ViceInfo>
   getRegisters(): Promise<ViceRegisterMap>
+  setRegisters?(values: Record<string, number>): Promise<void>
   setExecBreakpoint(start: number, end: number): Promise<number>
   setWatchpoint(start: number, end: number, kind: ViceWatchpointKind): Promise<number>
   setCheckpoint(options: CheckpointOptions): Promise<number>
@@ -860,9 +861,14 @@ export class ViceSession extends EventEmitter {
    * signal rejects promptly and removes every listener and timer, so a caller
    * whose resume fails can abandon the wait without leaking them.
    */
-  async waitForStop(timeoutMs = WAIT_FOR_STOP_TIMEOUT_MS, signal?: AbortSignal): Promise<StopInfo> {
+  async waitForStop(
+    timeoutMs = WAIT_FOR_STOP_TIMEOUT_MS,
+    signal?: AbortSignal,
+    options: { requireCheckpoint?: boolean } = {}
+  ): Promise<StopInfo> {
     const client = this.requireClient()
     if (signal?.aborted) throw new Error(WAIT_FOR_STOP_CANCELLED_MESSAGE)
+    const requireCheckpoint = options.requireCheckpoint === true
 
     return new Promise<StopInfo>((resolve, reject) => {
       let registers: ViceRegisterMap = {}
@@ -878,6 +884,10 @@ export class ViceSession extends EventEmitter {
       }
       const finish = async (): Promise<void> => {
         if (settled) return
+        // Text-monitor commands can open VICE's monitor traps and emit an
+        // unattributed stopped/resumed pair on the binary socket. Callers that
+        // wait for a checkpoint must ignore those and keep waiting.
+        if (requireCheckpoint && checkpoint === undefined) return
         settled = true
         cleanup()
         // VICE can split the register snapshot and the stop frame across TCP
@@ -1504,12 +1514,19 @@ export class ViceSession extends EventEmitter {
   }
 
   /**
-   * Set the program counter through the text monitor. Hot reload uses this to
-   * jump to the newly injected entry point without restarting the machine.
+   * Set the program counter through the binary monitor register-write command
+   * when available. Hot reload uses this to jump to the newly injected entry
+   * point without restarting the machine; avoiding the text monitor also
+   * avoids monitor open/close event races after a binary reset.
    */
   async setPc(pc: number): Promise<void> {
     if (!Number.isInteger(pc) || pc < 0 || pc > 0xffff) {
       throw new Error(`Invalid program counter 0x${pc.toString(16)}; use 0x0000-0xffff.`)
+    }
+    const client = this.requireClient()
+    if (typeof client.setRegisters === 'function') {
+      await client.setRegisters({ PC: pc })
+      return
     }
     await this.textCommand(`r pc=$${pc.toString(16).padStart(4, '0')}`)
   }

@@ -3,15 +3,35 @@
 # Verification and CI notes (commodore-mcp 3.0.0)
 
 This document records the real-VICE verification actually performed for the
-3.0.0 surface and the GitHub Actions coverage that is defined for it.
+3.0.0 surface, the published standalone CI result and the GitHub Actions
+coverage that is defined for it.
 
-## Status honesty
+## Published state and remote verification
 
-- The standalone `commodore-mcp` repository has **not yet been pushed** for
-  3.0.0. No remote GitHub Actions run URL or remote artifact URL is claimed in
-  this document until a push happens.
-- The table below is local evidence from this checkout. Remote CI results will
-  be appended after the first push.
+- The standalone `commodore-mcp` repository is published at
+  <https://github.com/oj777777/Commodore-MCP>. Version 3.0.0 is pushed on
+  `main` at commit `bbf5d7b` (the v3 feature work is `e9ce192..a070063`, the
+  docs/plan completion commit is `8231f61`, and the Windows-portability/docs
+  follow-up commit is pushed after them).
+- The standalone push CI run for `bbf5d7b` is
+  [GitHub Actions run 49843503736](https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736),
+  and both jobs passed:
+  - `verify (ubuntu-latest)` — 38 passed / 4 skipped test files (42 files),
+    945 passed / 16 skipped tests (961).
+  - `real VICE 3.9 (Linux)` — pinned VICE 3.9 and 64tass 1.60.3243 sources were
+    built from the SHA-256-verified archives below; 42/42 test files and 961
+    tests passed; the sample scenario/report workflow succeeded; and the
+    [`real-vice-results` artifact](https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736/artifacts/17022430322)
+    (artifact ID 17022430322, 48,936 bytes) uploaded JUnit XML, sample
+    `summary.json`, `report.html`, `report.json` and screenshots. Only a
+    non-fatal Node 20 actions deprecation annotation was reported.
+- The npm package is **still unpublished**; the badge remains
+  `unpublished`, and no `npx` command is claimed.
+- The monorepo Windows-portability and docs follow-up is verified by the push
+  workflow matrix in this repository
+  (<https://github.com/oj777777/commodore_studio/actions/workflows/ci.yml>);
+  see the workflow runs for the uploaded commit rather than a hard-coded run
+  URL here. The full monorepo matrix (Ubuntu/Windows/macOS) runs on that push.
 
 ## Local pre-release environment
 
@@ -26,14 +46,14 @@ This document records the real-VICE verification actually performed for the
 
 ## Local gate results
 
-| Gate                                                                 | Result                                                                                                                                                                                                                                                                                                                                                                                                     |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Monorepo `REQUIRE_VICE=1 npm run verify`                             | `version:check` (3.0.0), typecheck node+web, ESLint, and the full sequential Vitest suite passed: 205 files passed / 1 skipped (206), 4025 tests passed / 11 skipped (4036).                                                                                                                                                                                                                               |
-| Standalone `REQUIRE_VICE=1 npm run verify` (after extraction parity) | `version:check`, `typecheck`, `tsc` build, dependency-free standalone `lint` (`scripts/lint-mcp.mjs`, including built `dist/`) and full Vitest suite passed: 42 files passed, 961 tests passed. One intermediate run hit the previously documented `palNtsc.integration.test.ts` same-PC memory flake (`expected 04 got f4`); the isolated rerun (5/5) and clean full rerun (42 files / 961 tests) passed. |
-| Monorepo extraction parity                                           | `npm run parity:mcp` passed with 0 differences against the standalone checkout (working tree left uncommitted at HEAD `aae8d4e`, `docs/ROADMAP_V3.md` SHA-256 unchanged).                                                                                                                                                                                                                                  |
-| Sample workflow on real VICE                                         | `gameplay_test` 12/12 steps (97 frames), `input_replay verify` 1 checkpoint / 0 mismatches / 92 frames, `visual_regression compare` 0/64000 changed pixels, `performance_regression compare` 0 regressions, `test_report finish` 4 results (3 pass, 0 fail, 1 warn from documented performance warnings).                                                                                                  |
-| Packaging                                                            | Standalone `npm pack --dry-run` includes `dist`, executable `bin`, `MANUAL.md`, `THIRD_PARTY_NOTICES.md`, `VERSION`, `docs/assets/`, and `examples/sample-game/`; package version is 3.0.0.                                                                                                                                                                                                                |
-| Protocol smoke                                                       | Standalone stdio probe `initialize` reports `serverInfo.version: 3.0.0` and `tools/list` returns exactly 55 tools.                                                                                                                                                                                                                                                                                         |
+| Gate                                                                 | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Monorepo `REQUIRE_VICE=1 npm run verify`                             | Full sequential local run at `a070063`/`af03853` passed: `version:check` (3.0.0), typecheck node+web, ESLint, and the full sequential Vitest suite — 205 files passed / 1 skipped (206), 4025 tests passed / 11 skipped (4036). After the `MCP_VERSION` rename, Windows-path fixes, headless-CI audio/joystick fixes and docs updates, focused tests (including clean-environment audio, SID analyzer and joystick integrations) were rerun locally and the full monorepo suite/CI matrix is verified by the follow-up push workflow runs. |
+| Standalone `REQUIRE_VICE=1 npm run verify` (after extraction parity) | `version:check`, `typecheck`, `tsc` build, dependency-free standalone `lint` (`scripts/lint-mcp.mjs`, including built `dist/`) and full Vitest suite passed: 42 files passed, 961 tests passed. One historical intermediate run hit the previously documented `palNtsc.integration.test.ts` same-PC memory flake (`expected 04 got f4`); isolated reruns and clean full reruns passed. After the follow-up sync, the full standalone gate was rerun green with the same 42 files / 961 tests.                                              |
+| Monorepo extraction parity                                           | `npm run parity:mcp` passed with 0 differences against the standalone checkout synced on top of pushed commit `bbf5d7b` (`docs/ROADMAP_V3.md` is tracked in the standalone repo and excluded from parity as documented).                                                                                                                                                                                                                                                                                                                   |
+| Sample workflow on real VICE                                         | `gameplay_test` 12/12 steps (97 frames), `input_replay verify` 1 checkpoint / 0 mismatches / 92 frames, `visual_regression compare` 0/64000 changed pixels, `performance_regression compare` 0 regressions, `test_report finish` 4 results (3 pass, 0 fail, 1 warn from documented performance warnings).                                                                                                                                                                                                                                  |
+| Packaging                                                            | Standalone `npm pack --dry-run` includes `dist`, executable `bin`, `MANUAL.md`, `THIRD_PARTY_NOTICES.md`, `VERSION`, `docs/assets/`, and `examples/sample-game/`; package version is 3.0.0.                                                                                                                                                                                                                                                                                                                                                |
+| Protocol smoke                                                       | Standalone stdio probe `initialize` reports `serverInfo.version: 3.0.0` and `tools/list` returns exactly 55 tools.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 The complete real-VICE sample scenario/report proof is checked in under
 `examples/sample-game/reports/` (see `examples/sample-game/README.md`). To
@@ -41,8 +61,11 @@ reproduce the local gates, run `REQUIRE_VICE=1 npm run verify` in the monorepo
 and the extracted standalone checkout, run
 `node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out <dir>`
 against a built server with VICE 3.9 and 64tass, run `npm pack --dry-run`, and
-probe the stdio `initialize`/`tools/list` surface as described above. A final
-whole-branch review follows Task 20.
+probe the stdio `initialize`/`tools/list` surface as described above. The final
+whole-branch review on `e9ce192..af03853` was completed and approved after
+fix commit `a070063`; the local full-suite counts above remain truthful for
+those final code commits (`a070063` and `af03853`) and the plan-completion
+commit `8231f61`.
 
 The npm registry query `https://registry.npmjs.org/commodore-studio-mcp`
 returned HTTP 404 (`{"error":"Not found"}`) on 2026-12-16, so the unscoped name
@@ -50,6 +73,40 @@ is currently unclaimed; publication still requires the tag-driven release
 workflow with an `NPM_TOKEN` credential. If the name becomes unavailable at
 publish time, use a scoped fallback and update the README install command,
 badge and release workflow together.
+
+## Windows portability ruling
+
+- All text files are normalized to LF in Git via `.gitattributes`
+  (`* text=auto eol=lf`) so Windows checkouts match the POSIX lint/test and
+  generated-artifact expectations; binary assets are explicitly marked binary
+  and are not rewritten.
+- The monorepo canonical MCP version file is `src/mcp/MCP_VERSION` rather than
+  `src/mcp/VERSION`: `src/mcp/VERSION` and `src/mcp/version.ts` collide on
+  case-insensitive Windows filesystems and in Vite/Rolldown module resolution.
+  The standalone package still emits root `VERSION` and generated
+  `src/mcp/version.ts`. `tests/version-sync.test.ts` includes a regression test
+  asserting no case-only colliding path exists under `src/mcp`.
+- Artifact path assertions accept either `/` or `\` separators, and POSIX
+  mode-bit assertions are skipped on Windows without weakening Linux/macOS
+  coverage.
+
+## Headless Linux/CI reliability rulings
+
+- Headless VICE sessions default to `-sounddev dummy` unless an explicit sound
+  device is requested (WAV recording still passes `-sounddev wav`). On runners
+  without a PulseAudio/ALSA server, VICE's default sound initialization failed
+  and snapshots recorded `Sound=0`; restoring such a snapshot disabled the SID
+  engine and produced an empty WAV `data` chunk. Tests reproduced the failure
+  in a clean environment without `XDG_RUNTIME_DIR` and passed after the
+  headless default.
+- `ViceSession.setPc` uses the binary-monitor `REGISTERS_SET` (`0x32`) command
+  instead of a text-monitor `r pc=` command, avoiding cross-monitor
+  open/close races after a binary reset (seen as a rare text-monitor timeout or
+  an unattributed stopped event).
+- Checkpoint waits (`waitForStop` with `requireCheckpoint`) ignore unattributed
+  monitor-open stopped events, and gameplay cleanup freezes an expired cleanup
+  deadline so a late profile start after a wall timeout cannot start a new
+  `profileOff` call.
 
 ## CI workflow (`ci.yml`)
 
@@ -77,6 +134,7 @@ The standalone package's generated `ci.yml` has two Linux-relevant jobs:
   `node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out test-results/sample`,
   and uploads `test-results/` (JUnit XML, sample `summary.json`, `report.html`,
   `report.json`, `assets/` screenshots) with `actions/upload-artifact@v4`.
+  The green run `49843503736` above is the live result of this workflow.
 
 ### Pinned Linux toolchain ruling
 

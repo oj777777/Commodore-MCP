@@ -14,10 +14,12 @@ this package by hand.
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.22.2-blue)](https://nodejs.org)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or-later-blue)](LICENSE)
 
-> **Status:** version 3.0.0 is verified locally against real VICE 3.9 and
-> 64tass 1.60.3243 (see [`docs/verification.md`](docs/verification.md)). The
-> package is **not yet published to npm**, so this repository does not promise
-> `npx` installation. Build a checkout or a local tarball as shown below.
+> **Status:** version 3.0.0 passed local real-VICE verification and the
+> standalone push CI
+> ([run 49843503736](https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736))
+> (see [`docs/verification.md`](docs/verification.md)). The package is **not yet
+> published to npm**, so this repository does not promise `npx` installation.
+> Build a checkout or a local tarball as shown below.
 
 Capabilities include deterministic frame stepping and raster/cycle reporting,
 snapshots with checkpoint re-arming, grouped watchpoints, wait and assert
@@ -221,12 +223,28 @@ not configure SID music, sprite-conflict, raster-heatmap or PAL/NTSC baselines.
 
 ## Verification
 
+Version 3.0.0 is pushed to
+[`oj777777/Commodore-MCP`](https://github.com/oj777777/Commodore-MCP).
+[GitHub Actions run 49843503736](https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736)
+for commit `bbf5d7b` passed both jobs:
+
+- `verify (ubuntu-latest)`: 38 passed / 4 skipped test files (42 files),
+  945 passed / 16 skipped tests (961).
+- `real VICE 3.9 (Linux)`: built pinned VICE 3.9 and 64tass 1.60.3243 sources
+  from SHA-256-verified archives, passed 42/42 test files and 961 tests, ran the
+  sample scenario/report successfully, and uploaded the
+  [`real-vice-results` artifact](https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736/artifacts/17022430322)
+  (artifact ID 17022430322) with JUnit XML, sample `summary.json`,
+  `report.html`, `report.json` and screenshots. Only a non-fatal Node 20
+  actions deprecation annotation appeared.
+
 Local pre-release verification (2026-12-16, Ubuntu Linux x64, Node.js 22.23.4,
 VICE 3.9, 64tass 1.60.3243) ran `REQUIRE_VICE=1 npm run verify` in both the
 monorepo and the extracted standalone package, plus extraction parity, pack
 dry-run and stdio smoke checks; exact results are recorded in
-[`docs/verification.md`](docs/verification.md). This checkout has **not yet been
-pushed** for 3.0.0, so no remote GitHub Actions run URL is claimed here.
+[`docs/verification.md`](docs/verification.md). The monorepo CI matrix will run
+after the Windows-portability/docs follow-up push; no monorepo CI run URL is
+claimed here.
 
 The generated CI workflow (`ci.yml`) keeps the fast unit job and adds a
 Linux-only real-VICE job that builds VICE 3.9 and 64tass 1.60.3243 from pinned
@@ -235,7 +253,7 @@ scenario/report workflow, and uploads JUnit XML, JSON, HTML reports and
 screenshots. The generated release workflow (`release.yml`) checks
 `VERSION`/tag agreement, typecheck/lint/build/tests, `npm pack --dry-run`, a gated
 `--provenance` npm publish, a GitHub release and a clean-container smoke.
-Remote verification artifacts will be linked after the first push.
+The package remains **not published to npm**.
 
 ## Toolchain
 

@@ -551,7 +551,7 @@ describe('performance_regression permission preflight', () => {
     expect(existsSync(join(h.store.root, 'benchmarks'))).toBe(false)
     expect(existsSync(join(h.store.root, 'reports'))).toBe(false)
 
-    symlinkSync(join(h.projectDir, 'reports'), join(h.projectDir, 'linked-parent'))
+    symlinkSync(join(h.projectDir, 'reports'), join(h.projectDir, 'linked-parent'), 'dir')
     await expect(
       h.invoke({
         action: 'save_baseline',

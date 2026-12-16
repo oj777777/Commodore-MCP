@@ -841,7 +841,7 @@ function locateToolchain(context: DoctorContext): {
 }
 
 function isMcpVersionRoot(root: string): boolean {
-  const monorepoVersion = join(root, 'src', 'mcp', 'VERSION')
+  const monorepoVersion = join(root, 'src', 'mcp', 'MCP_VERSION')
   const monorepoVersionTs = join(root, 'src', 'mcp', 'version.ts')
   if (existsSync(monorepoVersion) && existsSync(monorepoVersionTs)) return true
   const packagePath = join(root, 'package.json')
@@ -894,7 +894,8 @@ function checkVersion(context: DoctorContext): DoctorCheck {
     return {
       id: 'version',
       status: 'fail',
-      message: 'Could not locate VERSION/version.ts/package.json for version consistency.',
+      message:
+        'Could not locate MCP_VERSION/VERSION/version.ts/package.json for version consistency.',
       remediation:
         'Run doctor from the Commodore MCP package directory or reinstall commodore-studio-mcp.',
       details
@@ -903,7 +904,7 @@ function checkVersion(context: DoctorContext): DoctorCheck {
   details.root = root
   let foundSource = false
   let packageName: string | undefined
-  const monorepoVersion = join(root, 'src', 'mcp', 'VERSION')
+  const monorepoVersion = join(root, 'src', 'mcp', 'MCP_VERSION')
   const standaloneVersion = join(root, 'VERSION')
   if (existsSync(monorepoVersion)) {
     foundSource = true
@@ -911,10 +912,10 @@ function checkVersion(context: DoctorContext): DoctorCheck {
     try {
       const raw = readFileSync(monorepoVersion, 'utf8').trim()
       if (raw !== serverVersion) {
-        issues.push(`src/mcp/VERSION is "${raw}", expected "${serverVersion}"`)
+        issues.push(`src/mcp/MCP_VERSION is "${raw}", expected "${serverVersion}"`)
       }
     } catch (error) {
-      issues.push(`src/mcp/VERSION could not be read (${errorMessage(error)})`)
+      issues.push(`src/mcp/MCP_VERSION could not be read (${errorMessage(error)})`)
     }
   } else if (existsSync(standaloneVersion)) {
     foundSource = true
@@ -928,7 +929,7 @@ function checkVersion(context: DoctorContext): DoctorCheck {
       issues.push(`VERSION could not be read (${errorMessage(error)})`)
     }
   } else {
-    issues.push('no VERSION file was found (expected src/mcp/VERSION or VERSION)')
+    issues.push('no VERSION file was found (expected src/mcp/MCP_VERSION or VERSION)')
   }
 
   const packagePath = join(root, 'package.json')

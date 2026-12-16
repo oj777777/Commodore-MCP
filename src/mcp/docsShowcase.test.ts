@@ -210,7 +210,10 @@ describe('README showcase, docs assets and manual', () => {
     expect(readme).toContain('MANUAL.md')
     expect(readme).toContain('docs/verification.md')
     expect(readme).toContain('docs/spikes/keyboard-matrix-vice39.md')
-    expect(readme.replace(/\s+/g, ' ')).toMatch(/not yet (?:been )?pushed|not pushed yet/i)
+    expect(readme).toContain('https://github.com/oj777777/Commodore-MCP')
+    expect(readme).toContain('https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736')
+    expect(readme).toContain('17022430322')
+    expect(readme.replace(/\s+/g, ' ')).not.toMatch(/not yet (?:been )?pushed|not pushed yet/i)
 
     for (const link of markdownLinks(readme)) {
       if (/^(?:https?:|mailto:|#)/.test(link)) continue
@@ -226,6 +229,8 @@ describe('README showcase, docs assets and manual', () => {
     expect(readme).toContain('A headless Model Context Protocol server for Commodore.')
     expect(readme).toContain(`Version ${VERSION} exposes 55 tools`)
     expect(readme).not.toContain('45 tools')
+    expect(readme.replace(/\s+/g, ' ')).not.toMatch(/not yet (?:been )?pushed|not pushed yet/i)
+    expect(readme).toContain('https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736')
     for (const snippet of [
       `img.shields.io/badge/npm%20version-${VERSION}%20%28unpublished%29`,
       'img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass',
@@ -276,7 +281,7 @@ describe('README showcase, docs assets and manual', () => {
     }
   })
 
-  test('verification doc states local evidence, pinned toolchain checksums and honest CI status', () => {
+  test('verification doc states local evidence, published CI results and pinned toolchain checksums', () => {
     const verificationPath = join(ROOT, 'docs', 'verification.md')
     expect(existsSync(verificationPath)).toBe(true)
     const doc = readFileSync(verificationPath, 'utf8')
@@ -292,10 +297,14 @@ describe('README showcase, docs assets and manual', () => {
     expect(doc).toContain('release.yml')
     expect(doc).toContain('npm run lint')
     expect(doc).toContain('scripts/lint-mcp.mjs')
-    expect(doc).toMatch(/not yet (?:been )?pushed/i)
+    expect(doc).not.toMatch(/not yet (?:been )?pushed|not pushed yet/i)
+    expect(doc).toContain('https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736')
+    expect(doc).toContain('49843503736')
+    expect(doc).toContain('17022430322')
+    expect(doc).toContain('bbf5d7b')
+    expect(doc).toMatch(/github\.com\/oj777777\/Commodore-MCP\/actions\/runs\/\d+/)
     expect(doc).not.toContain('TBD')
     expect(doc).not.toContain('.superpowers')
     expect(doc).not.toContain('/home/adminnna')
-    expect(doc).not.toMatch(/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+/)
   })
 })

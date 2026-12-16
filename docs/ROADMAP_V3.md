@@ -113,7 +113,7 @@ Dependencies: build identity precedes all evidence-bearing tools; version repair
 
 **Canonical source:**
 
-- Monorepo: `src/mcp/VERSION` (strict SemVer text, e.g. `3.0.0`) is the sole MCP product version.
+- Monorepo: `src/mcp/MCP_VERSION` (strict SemVer text, e.g. `3.0.0`; renamed from `src/mcp/VERSION` so it cannot collide with `version.ts` on case-insensitive Windows filesystems) is the sole MCP product version.
 - Extractor emits standalone root `VERSION`, generated `src/mcp/version.ts` with SPDX header + “generated — do not edit”, `package.json` version, and replaces `{{version}}` placeholders in generated README/MANUAL.
 - Lockfile root versions are synchronized by `sync-version.mjs` / `npm install --package-lock-only`.
 - Format/schema versions (`schemaVersion: 1` for project config, build/replay/report manifests) are independent and additive.
@@ -763,7 +763,7 @@ Example quality JSON (use real fields; do not put a fake server version):
 
 | Area | Files (proposed) |
 |---|---|
-| Version/parity | `VERSION`, `scripts/sync-version.mjs`, generated `src/mcp/version.ts`; monorepo `src/mcp/VERSION`, extractor template + parity script |
+| Version/parity | `VERSION`, `scripts/sync-version.mjs`, generated `src/mcp/version.ts`; monorepo `src/mcp/MCP_VERSION`, extractor template + parity script |
 | Build identity | `src/core/shared/types.ts` (`BuildIdentity`), `src/core/main/build/identity.ts`, `orchestrator.ts`, `src/core/main/vice/artifacts.ts` (`builds` kind), `session.ts`, `control.ts`, `src/mcp/tools/build.ts`, `emulator.ts`, `reload.ts`, snapshot/audio/capture manifest writers |
 | PAL/NTSC | `src/core/main/vice/palNtsc.ts`, `src/mcp/tools/palNtsc.ts`, project config `testing` schema |
 | CLI/onboarding | `src/mcp/cli.ts`, `main.ts`, new `init.ts`/`doctor.ts` or core onboarding modules |
@@ -817,7 +817,7 @@ Example quality JSON (use real fields; do not put a fake server version):
 | Risk / decision | Impact | Handling |
 |---|---|---|
 | Standalone/monorepo drift | Next extraction reverts hotfixes | Back-port now; extraction-parity gate; document source of truth |
-| Version source drift | Clients see wrong version; npm/tag mismatch | Canonical `src/mcp/VERSION`, generated outputs, `sync-version --check` in verify/release |
+| Version source drift | Clients see wrong version; npm/tag mismatch | Canonical `src/mcp/MCP_VERSION`, generated outputs, `sync-version --check` in verify/release |
 | `equal_time` rounding/caps | Different frame counts; long runs | Nearest rounding + residue; explicit max frame/seconds; per-standard budget and docs note total time |
 | `equal_game_ticks` checkpoint cost/accuracy | Slow or missed ticks | Real-VICE spike first; checkpoint counting with exact contract; no silent sampling; maxFrames/error |
 | Build store pruning/references | Missing baseline/replay evidence | Pins/copies for performance baselines; informational build for visual; explicit missing-artifact errors |
@@ -841,7 +841,7 @@ Example quality JSON (use real fields; do not put a fake server version):
 
 **Phase 0 — reconciliation/version repair**
 - [ ] Back-port standalone README heading and `run()` fixes to monorepo; add extraction-parity job to match standalone tracked files.
-- [ ] Add canonical `src/mcp/VERSION` + extractor emission + `sync-version.mjs --write/--check`; repair package/lock/version.ts/README/MANUAL/serverInfo/CLI to `3.0.0`; tests for drift.
+- [ ] Add canonical `src/mcp/MCP_VERSION` + extractor emission + `sync-version.mjs --write/--check`; repair package/lock/version.ts/README/MANUAL/serverInfo/CLI to `3.0.0`; tests for drift.
 - [ ] npm publish readiness: `prepack`, `npm pack --dry-run`, name check/fallback, version/tag release checks.
 
 **Phase 1 — v2.1**

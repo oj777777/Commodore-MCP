@@ -699,22 +699,67 @@ export class ViceClient extends EventEmitter {
     this.ensureOk(response, CMD.CHECKPOINT_DELETE)
   }
 
+  private async ensureRegisterNames(): Promise<void> {
+    if (this.registerNames.size > 0) return
+    const available = await this.request(CMD.REGISTERS_AVAILABLE, Buffer.from([0]))
+    this.ensureOk(available, CMD.REGISTERS_AVAILABLE)
+    this.readRegisterNames(available.body)
+  }
+
   /**
    * Read all CPU registers. The 0x83 "registers available" response supplies
    * the ID-to-name mapping; the 0x31 response supplies the values.
    */
   async getRegisters(): Promise<ViceRegisterMap> {
-    if (this.registerNames.size === 0) {
-      const available = await this.request(CMD.REGISTERS_AVAILABLE, Buffer.from([0]))
-      this.ensureOk(available, CMD.REGISTERS_AVAILABLE)
-      this.readRegisterNames(available.body)
-    }
+    await this.ensureRegisterNames()
 
     const response = await this.request(CMD.REGISTERS_GET, Buffer.from([0]))
     this.ensureOk(response, CMD.REGISTERS_GET)
     const registers = this.decodeRegisters(response.body)
     this.lastRegisters = registers
     return registers
+  }
+
+  /**
+   * Write CPU registers through binary monitor command 0x32. The response is
+   * the register-info list (0x83), not a value snapshot; callers that need the
+   * registers read them back with getRegisters().
+   */
+  async setRegisters(values: Record<string, number>): Promise<void> {
+    await this.ensureRegisterNames()
+    const entries: Array<[number, number]> = []
+    const fallback = Object.entries(FALLBACK_REGISTER_NAMES)
+
+    for (const [requestedName, value] of Object.entries(values)) {
+      if (!Number.isInteger(value) || value < 0 || value > 0xffff) {
+        throw new Error(`Invalid value for register ${requestedName}: expected an integer 0-65535.`)
+      }
+      const wanted = requestedName.toUpperCase()
+      const fromVice = [...this.registerNames.entries()].find(
+        ([, name]) => name.toUpperCase() === wanted
+      )
+      const matched =
+        fromVice ??
+        (fallback.find(([, name]) => name.toUpperCase() === wanted) as [string, string] | undefined)
+      if (!matched) {
+        throw new Error(`VICE does not expose register "${requestedName}".`)
+      }
+      entries.push([Number(matched[0]), value])
+    }
+
+    const body = Buffer.alloc(3 + entries.length * 4)
+    body[0] = 0
+    body.writeUInt16LE(entries.length, 1)
+    let offset = 3
+    for (const [id, value] of entries) {
+      body[offset] = 3
+      body[offset + 1] = id
+      body.writeUInt16LE(value, offset + 2)
+      offset += 4
+    }
+
+    const response = await this.request(CMD.REGISTERS_SET, body)
+    this.ensureOk(response, CMD.REGISTERS_SET)
   }
 
   /**

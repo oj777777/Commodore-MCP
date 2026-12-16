@@ -153,6 +153,11 @@ export function buildViceArgs(options: ViceArgsOptions): string[] {
   }
   if (options.soundDevice !== undefined) {
     args.push('-sounddev', options.soundDevice)
+  } else if (options.headless) {
+    // Headless sessions must not depend on a host audio server. Without an
+    // explicit device VICE tries PulseAudio/ALSA, fails on CI and records
+    // Sound=0 into snapshots, which disables the SID engine after UNDUMP.
+    args.push('-sounddev', 'dummy')
   }
   if (options.soundArg !== undefined) {
     args.push('-soundarg', options.soundArg)

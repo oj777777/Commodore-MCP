@@ -2716,7 +2716,9 @@ export class ViceControl implements FrameHost {
     // socket tick as the resume reply. Abort the wait if resume fails or the
     // wait will not be consumed, so its listeners and timer cannot leak.
     const controller = new AbortController()
-    const stopped = this.session.waitForStop(timeoutMs, controller.signal)
+    const stopped = this.session.waitForStop(timeoutMs, controller.signal, {
+      requireCheckpoint: true
+    })
     try {
       await this.session.run()
     } catch (error) {
@@ -2798,7 +2800,7 @@ export class ViceControl implements FrameHost {
   async resumeAndWait(timeoutMs: number): Promise<FrameStop> {
     // VICE can emit the stop in the same socket tick as the resume reply, so the
     // listener must be armed before the CPU is resumed.
-    const stopped = this.session.waitForStop(timeoutMs)
+    const stopped = this.session.waitForStop(timeoutMs, undefined, { requireCheckpoint: true })
     try {
       await this.session.run()
     } catch (error) {
