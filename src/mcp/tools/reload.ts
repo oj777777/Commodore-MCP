@@ -63,7 +63,8 @@ export function hotReloadTool(
         projectDir,
         entryFile,
         machine: config.machine,
-        toolchain: config.toolchain
+        toolchain: config.toolchain,
+        ...(config.runEntry !== undefined ? { runEntry: config.runEntry } : {})
       }
       const buildDeps = ctx.session.buildDeps()
       const build = overrides.buildProject ?? buildProjectImpl

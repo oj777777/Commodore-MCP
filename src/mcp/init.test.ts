@@ -277,7 +277,8 @@ describe('scaffolding and adoption', () => {
         '  "schemaVersion": 1,\n' +
         '  "name": "hello-c64",\n' +
         '  "machine": "c64",\n' +
-        '  "toolchain": "64tass"\n' +
+        '  "toolchain": "64tass",\n' +
+        '  "entryFile": "main.asm"\n' +
         '}\n'
     )
     expect(projectConfigSchema.safeParse(JSON.parse(configText)).success).toBe(true)
@@ -322,9 +323,9 @@ describe('scaffolding and adoption', () => {
     writeFileSync(join(project, 'main.asm'), asmText)
 
     const result = await runInit(options(project, { machine: 'vic20' }), deps)
-    expect(result.actions.config).toBe('adopted')
+    expect(result.actions.config).toBe('updated')
     expect(result.actions.entry).toBe('adopted')
-    expect(readFileSync(join(project, 'commodore-studio.json'), 'utf8')).toBe(configText)
+    expect(await readConfig(project)).toEqual({ ...existingConfig, entryFile: 'main.asm' })
     expect(readFileSync(join(project, 'main.asm'), 'utf8')).toBe(asmText)
     expect(result.machine).toBe('vic20')
 

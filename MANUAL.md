@@ -188,12 +188,12 @@ commodore-mcp init [dir] [options]
 | `--dir <dir>` / positional `[dir]`       | Target directory (default `.`); pass only one of positional or `--dir`.                                                        |
 | `--yes` / `-y`                           | Non-interactive: accept safe defaults and never prompt. Required when stdin is not a TTY.                                      |
 | `--machine <id>`                         | `c64` default, or `c128`, `vic20`, `pet`, `plus4` for a new scaffold.                                                          |
-| `--entry <file>`                         | Adopt an existing confined `.asm`/`.bas` source file instead of `main.asm`/`main.bas`.                                         |
+| `--entry <file>`                         | Adopt an existing confined `.asm`/`.bas` source (project-relative or absolute inside the project) instead of automatic discovery. |
 | `--toolchain auto\|path\|download`       | Dependency strategy (default `auto`). `path` and `--no-install` detect local toolchains only and never download.               |
 | `--client opencode\|claude\|codex\|none` | Print a client-specific config snippet (default `none`; the generic MCP config is always printed).                             |
 | `--write-client-config [path]`           | Opt-in only: merge/write an explicit absolute client config path (or the selected client's default path). Requires `--client`. |
 | `--no-install`                           | Detect only; skip toolchain downloads.                                                                                         |
-| `--force`                                | Explicitly overwrite an existing generated `main.asm` and/or `commodore-studio.json` (and a conflicting client server entry).  |
+| `--force`                                | Destructively reset generated `main.asm`/`commodore-studio.json` (clears `entryFile`, `runEntry`, `aiModel`, `testing` and unknown top-level keys) and a conflicting client server entry. |
 | `--smoke`                                | Build, start a temporary headless VICE, verify binary monitor `VICE_INFO`, stop it, and report timing/warnings.                |
 | `--json`                                 | Print a stable machine-readable plan/result JSON object on stdout; diagnostics stay on stderr.                                 |
 
@@ -209,18 +209,26 @@ What `init` does:
    are writable before any project write. In a non-TTY without `--yes` it exits
    nonzero with remediation instead of blocking on a prompt. In an interactive
    terminal it asks for confirmation before writing project files.
-2. **Project inspection.** An existing valid `commodore-studio.json` is
-   adopted without rewriting it. Existing `main.asm` or `main.bas` is detected
-   (a load-address stub can identify the machine as a best-effort hint), and an
-   existing single `.asm`/`.bas` file is adopted; multiple candidates require
-   `--entry`. A new or empty directory gets a deterministic minimal scaffold:
-   `commodore-studio.json` (`schemaVersion: 1`, `name`, `machine`, `toolchain`)
-   and `main.asm` with a BASIC `SYS` stub for the chosen machine. Existing user
-   files are never overwritten unless `--force` is given. `--entry` must name an
-   existing confined regular `.asm`/`.bas` file: symlinked files or symlinked
-   path components are rejected, and auto-detection uses `lstat` so symlinked
-   `main.asm`/`main.bas` or single top-level sources are never followed. Config
-   writes are atomic.
+2. **Project inspection.** Source precedence is request/CLI `--entry`, then an
+   existing persisted `entryFile`, then the shared deterministic discovery
+   (`main.asm`, `main.bas`, or the sole `.asm`/`.bas` file under a bounded
+   recursive depth-4 scan; multiple candidates require `--entry`). The selected
+   source is persisted as normalized project-relative `entryFile` in
+   `commodore-studio.json`; non-force rewrites preserve unknown top-level keys,
+   `runEntry`, `aiModel` and `testing`, compare semantic JSON equality plus
+   source state, and report `updated` only when a write was needed or
+   `unchanged` when no write was needed (`adopted` remains for adopting an
+   existing source). A new or empty directory gets a deterministic minimal
+   scaffold: `commodore-studio.json` (`schemaVersion: 1`, `name`, `machine`,
+   `toolchain`, `entryFile`) and `main.asm` with a BASIC `SYS` stub for the
+   chosen machine. Existing user files are never overwritten unless `--force`
+   is given; `--force` ignores the existing config selection and clears
+   `entryFile`, `runEntry`, `aiModel`, `testing` and unknown keys. A `.bas`
+   source combined with inherited/requested `runEntry` is rejected before any
+   write. `--entry` accepts a project-relative path or an absolute path whose
+   canonical target is inside the project; symlinked files or symlinked
+   components below the project root are rejected while a symlinked project
+   root and system ancestors are allowed. Config writes are atomic.
 3. **Toolchain verification.** Uses the existing precedence
    (`COMMODORE_MCP_TOOLCHAIN`, per-user cache, checkout `vendor/tools`,
    then `PATH`) and verifies `x64sc` version `>=3.6` (3.9 recommended),
@@ -305,7 +313,7 @@ commodore-mcp doctor --project ~/projects/hello-c64 --smoke --json
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--project <dir>`      | Project directory to inspect (default: the current working directory).                                                                                                                                          |
 | `--machine <id>`       | Override the project machine for checks: `c64`, `c128`, `vic20`, `pet`, `plus4`.                                                                                                                                |
-| `--entry <file>`       | Override the entry source checked and used by `--smoke` (confined project-relative `.asm`/`.bas`).                                                                                                              |
+| `--entry <file>`       | Override the persisted/auto-discovered entry checked and used by `--smoke` (project-relative or absolute path inside the project).                                                                               |
 | `--toolchain <dir>`    | Toolchain root containing `vice/bin` and `64tass` (same precedence as serve: flag, `COMMODORE_MCP_TOOLCHAIN`, cache, checkout vendor, PATH).                                                                 |
 | `--artifact-dir <dir>` | Artifact root to inspect (default: `~/.cache/commodore-mcp/<project-hash>/`, matching the server).                                                                                                       |
 | `--smoke`              | Build a temporary copy and run a temporary headless VICE handshake plus `cycle_count`, then stop VICE and clean up.                                                                                             |
@@ -367,9 +375,11 @@ Fixed check IDs in output order:
   project config loader, including `toolchain: "64tass"`; missing, malformed,
   invalid or unsupported configs fail without mutation and recommend `init` or
   a fix.
-- `entry`: validates the configured/overridden/auto-detected entry exists, is
-  a confined regular `.asm`/`.bas` file (symlinked files/components rejected),
-  and resolves ambiguity with `--entry`.
+- `entry`: uses `--entry`, then persisted config `entryFile`, then shared
+  deterministic discovery; reports the source (`flag`, `config`, `default`,
+  `detected`), validates a confined regular `.asm`/`.bas` file (symlinked
+  files/components rejected) and names the config path when a selected
+  configured source is invalid.
 - `artifact-root`: verifies the artifact root is outside the project and
   writable using a temporary probe file that is removed in a `finally` block;
   newly created empty directories are removed again while pre-existing user
@@ -457,12 +467,19 @@ A project is a directory containing `commodore-studio.json`:
   "schemaVersion": 1,
   "name": "hello-c64",
   "machine": "c64",
-  "toolchain": "64tass"
+  "toolchain": "64tass",
+  "entryFile": "src/game.asm",
+  "runEntry": { "kind": "label", "label": "gameEntry" }
 }
 ```
 
 `machine` is one of `c64`, `c128`, `vic20`, `pet`, `plus4`. `toolchain` must be
-`64tass` for the MCP server.
+`64tass` for the MCP server. `entryFile` is an optional normalized
+project-relative POSIX `.asm`/`.bas` path persisted by `init`; `runEntry` is an
+optional strict `{ "kind": "label", "label": "gameEntry" }` or
+`{ "kind": "address", "address": 2061 }` selection union. Unknown top-level keys
+remain readable, while `testing` stays strict. `.bas` combined with `runEntry`
+is rejected.
 
 The MCP package ships no sample project of its own (use `init` above to
 scaffold one). Copy an existing project, or create the two files by hand:
@@ -479,12 +496,44 @@ main:
         rts
 ```
 
-Entry resolution is: `--entry <file>` if given, otherwise `main.asm`, otherwise
-`main.bas`, otherwise the only `.asm`/`.bas` file in the project. If several
-candidates exist and none is `main.asm`, pass `--entry`. Entry files and path
-components must be regular confined files inside the real project directory;
-symlinked entries are rejected rather than followed by either `--entry` or
-auto-detection.
+Source selection everywhere is: request-level path where supported, then
+`--entry <file>` (project-relative or an absolute path inside the project),
+then persisted `entryFile`, then deterministic auto-discovery (`main.asm`,
+`main.bas`, or the sole `.asm`/`.bas` file under the bounded recursive scan).
+A higher-precedence override may ignore a missing or filesystem-invalid
+configured path; when config is selected, its error names the config path and
+reason. Entry files below the project root must be regular confined files;
+symlinked entries/components are rejected, while a symlinked project root and
+system ancestors are allowed.
+
+Entry-address resolution happens once per build in this order:
+
+1. explicit numeric `runEntry.address` (integer `0..65535`, inside the loaded
+   PRG payload),
+2. explicit `runEntry.label` (existing label, exact case, inside the payload),
+3. conventional `main` label (legacy behavior; warns if outside the payload),
+4. detected C64 BASIC `SYS` startup stub in the compiled PRG at `$0801`,
+5. first emitted label (legacy fallback; actionable warning advising
+   `runEntry`, plus an outside-payload warning when applicable),
+6. no entry: BASIC `RUN`/autostart (`address: null`).
+
+Explicit-entry mistakes (missing label, invalid address, outside payload,
+`.bas`+`runEntry`, unreadable PRG) are build errors (`ok: false`) and never
+fall back. A C64 BASIC `SYS` stub is validated strictly after seeing the first
+line's `$9E` token (line number `0..63999`, decimal target without leading
+zeros/signs/expressions/colons/extra statements, complete next-pointer chain
+and `$0000` end marker; bytes after the end marker are opaque data). Only the
+first NUL/bounds-checked chain is read, never a byte scan. Malformed,
+unsupported or out-of-payload stubs emit a warning and fall through to the
+legacy fallback; non-C64, non-`$0801` and ordinary machine-code PRGs are
+silently `not-applicable`. `resolvedEntry` is additive non-hashed build
+metadata (never stored in manifests); `BuildIdentity.schemaVersion`,
+`BuildIdFields`, `prgSha256` and `labelsSha256` are unchanged, equivalent
+effective addresses produce the same `buildId`, and a different effective
+address changes it. Old manifests with `entryAddress` stay authoritative; old
+manifests without it keep the legacy fallback and warn once that configuration
+and a rebuild are recommended. See
+[`docs/entry-point-resolution.md`](docs/entry-point-resolution.md).
 
 ---
 
@@ -543,7 +592,7 @@ Tool "file_write" needs the write permission; start the server with --project-wr
 | Flag                   | Meaning                                                   |
 | ---------------------- | --------------------------------------------------------- |
 | `--project <dir>`      | Project to serve. Required for `serve`; opened at startup |
-| `--entry <file>`       | Build this file instead of the resolved default           |
+| `--entry <file>`       | Build this file (project-relative or absolute inside project) instead of the resolved default |
 | `--machine <id>`       | Override the machine from the project file                |
 | `--toolchain <dir>`    | Use a specific toolchain tree                             |
 | `--artifact-dir <dir>` | Replace the artifact root (see below)                     |
@@ -5659,7 +5708,8 @@ every request, expected value and skipped/unconfigured note.
 | `Toolchain release has no … asset`                                                                                    | The release lacks an archive for your platform/arch. Check `gh release view toolchain-v3.9 -R oj777777/Commodore-MCP`.                                                                                                                                                                                                                                                                                                           |
 | `The serve command requires --project <dir>.`                                                                         | `--project` is mandatory for `serve`; add it to the client configuration.                                                                                                                                                                                                                                                                                                                                                        |
 | `No project is open. Call project_open first.`                                                                        | The process has no active project; call `project_open` with an absolute path.                                                                                                                                                                                                                                                                                                                                                    |
-| `No source file to build. Pass --entry or create main.asm.`                                                           | Add `main.asm`/`main.bas` or pass `--entry`.                                                                                                                                                                                                                                                                                                                                                                                     |
+| `No source file found; expected main.asm, main.bas or a single .asm/.bas file.`                                       | Add `main.asm`/`main.bas`, add a single nested source, or pass `--entry` (multiple sources are listed in the error).                                                                                                                                                                                                                                                                                                              |
+| `entry: …` build error or warning                                                                                      | Explicit `runEntry`/`.bas`/PRG errors fail the build; malformed/unsupported/out-of-payload BASIC `SYS` stubs and first-label fallback only warn. Fix `runEntry`, the BASIC stub, or configure `runEntry`; see `docs/entry-point-resolution.md`.                                                                                                                                                                                    |
 | `No VICE session is running. Call run first.`                                                                         | `registers`, memory, disassembly, screenshots, `type_text`, `hot_reload` and `sid_audio_record` need a session.                                                                                                                                                                                                                                                                                                                  |
 | `The emulator is not stopped.`                                                                                        | `run_until` and `step` need a halted CPU; wait for a breakpoint or call `stop` then `start`.                                                                                                                                                                                                                                                                                                                                     |
 | `Tool "…" needs the … permission; start the server with …`                                                            | Grant the named permission (`--emulator-control` or `--agent`, `--full` or `--agent`, or `--project-write`). Remember `--read-only` last resets earlier flags and `--agent` never grants project write.                                                                                                                                                                                                                          |

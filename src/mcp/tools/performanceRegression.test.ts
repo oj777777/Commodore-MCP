@@ -19,10 +19,11 @@ import type { BuildIdentity, BuildResult, MachineId } from '../../core/shared/ty
 import { computeBuildIdentity } from '../../core/main/build/identity'
 import { ArtifactStore } from '../../core/main/vice/artifacts'
 import { storeBuild } from '../../core/main/vice/buildStore'
-import type {
-  PerformanceMeasurement,
-  PerformanceMeasureRequest,
-  PerformanceMetricsSnapshot
+import {
+  resolvePerformanceBuildCandidate,
+  type PerformanceMeasurement,
+  type PerformanceMeasureRequest,
+  type PerformanceMetricsSnapshot
 } from '../../core/main/vice/performanceRegression'
 import type { McpSession } from '../session'
 import { performanceRegressionTool } from './performanceRegression'
@@ -280,6 +281,44 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     readBaseline
   }
 }
+
+describe('performance build candidate entry metadata', () => {
+  test('carries fresh resolvedEntry metadata from last_build while keeping identity authoritative', async () => {
+    const root = tempDir()
+    const projectDir = join(root, 'project')
+    mkdirSync(projectDir, { recursive: true })
+    const store = new ArtifactStore({ projectDir, root: join(root, 'artifacts'), projectWrite: false })
+    const identity = computeBuildIdentity({
+      projectDir,
+      entryFile: 'main.asm',
+      machine: 'c64',
+      toolchain: '64tass',
+      prg: PRG_A,
+      labels: { main: 0x0801 },
+      entryAddress: 0x0801,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      serverVersion: '4.0.0'
+    })
+    await storeBuild(store, identity, PRG_A, { main: 0x0801 })
+    const fresh = {
+      ok: true,
+      problems: [],
+      artifacts: { build: identity, labels: { main: 0x0801 } },
+      resolvedEntry: {
+        address: 0x0801,
+        source: 'main' as const,
+        warnings: ['performance fresh warning']
+      }
+    }
+    const resolved = await resolvePerformanceBuildCandidate('last_build', undefined, {
+      store,
+      primary: { live: false },
+      lastBuild: fresh
+    })
+    expect(resolved.identity.buildId).toBe(identity.buildId)
+    expect(resolved.resolvedEntry).toEqual(fresh.resolvedEntry)
+  })
+})
 
 describe('performance_regression tool metadata and validation', () => {
   test('exports the registered tool with roadmap metadata and schema', () => {

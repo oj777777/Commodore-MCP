@@ -53,6 +53,7 @@ import {
 import type { StopInfo, ViceSessionStartOptions } from './session'
 import { SymbolIndex } from './symbols'
 import { parseCpuHistoryRows, type TraceInstruction } from './trace'
+import { entryAddressForBuildTarget } from '../build/entryPoint'
 
 export const MIN_FRAME_BUDGET_FRAMES = 1
 export const MAX_FRAME_BUDGET_FRAMES = 3600
@@ -420,16 +421,6 @@ function formatAddress(address: number): string {
   return `$${address.toString(16).padStart(4, '0')}`
 }
 
-function entryAddressFor(
-  identity: BuildIdentity,
-  labels: Record<string, number>
-): number | undefined {
-  if (identity.entryFile.toLowerCase().endsWith('.bas')) return undefined
-  if (identity.entryAddress !== undefined) return identity.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 /**
  * Resolve a validated marker contract to VICE checkpoint specs. pc symbols
@@ -846,7 +837,8 @@ export async function resolveFrameBudgetTarget(
       )
     }
     const verified = await verifyStoredTarget(context.store, identity)
-    const entry = entryAddressFor(identity, verified.labels)
+    const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+    const entry = entryResolution.address
     return {
       target,
       identity,
@@ -856,7 +848,7 @@ export async function resolveFrameBudgetTarget(
       videoStandard: context.videoStandard,
       ...(context.model !== undefined ? { model: context.model } : {}),
       ...(entry !== undefined ? { runAddress: entry, breakpointAddr: entry } : {}),
-      warnings: []
+      warnings: entryResolution.warnings
     }
   }
 
@@ -875,7 +867,8 @@ export async function resolveFrameBudgetTarget(
     )
   }
   const verified = await verifyStoredTarget(context.store, identity)
-  const entry = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+  const entry = entryResolution.address
   return {
     target,
     identity,
@@ -885,7 +878,7 @@ export async function resolveFrameBudgetTarget(
     videoStandard: context.videoStandard,
     ...(context.model !== undefined ? { model: context.model } : {}),
     ...(entry !== undefined ? { runAddress: entry, breakpointAddr: entry } : {}),
-    warnings: targetWarningsFor(target, context, identity)
+    warnings: [...targetWarningsFor(target, context, identity), ...entryResolution.warnings]
   }
 }
 

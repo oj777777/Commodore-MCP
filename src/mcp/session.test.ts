@@ -35,7 +35,7 @@ import type { McpToolContext } from './tools/types'
 
 const READ_ONLY: ReadonlySet<ToolPermission> = new Set(['read'])
 const NO_PROJECT_MESSAGE = 'No project is open. Call project_open first.'
-const NO_SOURCE_MESSAGE = 'No source file to build. Pass --entry or create main.asm.'
+const NO_SOURCE_MESSAGE = 'No source file found; expected main.asm, main.bas or a single .asm/.bas file.'
 
 interface FakeViceCalls {
   start: unknown[]
@@ -459,13 +459,13 @@ describe('McpSession.resolveEntry', () => {
     await expect(session.resolveEntry()).rejects.toThrow(NO_SOURCE_MESSAGE)
   })
 
-  test('throws the pinned message when several source files are ambiguous', async () => {
+  test('throws an actionable multiple-source message when ambiguous', async () => {
     writeProject(root)
     write('a.asm')
     write('b.bas')
     const { session } = makeSession({ projectDir: root })
 
-    await expect(session.resolveEntry()).rejects.toThrow(NO_SOURCE_MESSAGE)
+    await expect(session.resolveEntry()).rejects.toThrow(/Multiple source files found \(a\.asm, b\.bas\)/)
   })
 })
 

@@ -1077,6 +1077,10 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
           "description": "Run the build pipeline before analysing (default false).",
           "type": "boolean",
         },
+        "runEntry": {
+          "description": "Optional run entry override: {"kind":"label","label":"name"} or {"kind":"address","address":2061}.",
+          "type": "object",
+        },
       },
       "required": [],
       "type": "object",

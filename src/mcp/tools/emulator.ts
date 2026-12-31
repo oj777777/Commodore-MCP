@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
-import { extname } from 'node:path'
 import { z } from 'zod'
 import { buildAndRun, buildProject } from '../../core/main/build/orchestrator'
 import { toProjectRelative } from '../../core/main/project/files'
@@ -10,6 +9,7 @@ import type {
   BuildResult,
   MachineId,
   Problem,
+  ResolvedEntry,
   ViceSessionState
 } from '../../core/shared/types'
 import { asciiToPetscii } from '../../core/main/vice/asciiPetscii'
@@ -120,15 +120,16 @@ type TypeTextArgs = z.infer<typeof typeTextArgs>
 type ScreenshotArgs = z.infer<typeof screenshotArgs>
 type ScreenTextArgs = z.infer<typeof screenTextArgs>
 
-interface RunResult {
+export interface RunResult {
   ok: boolean
   state: ViceSessionState
   problems: Problem[]
   prg?: string
   build?: BuildIdentity
+  resolvedEntry?: ResolvedEntry
 }
 
-interface StartResult extends RunResult {
+export interface StartResult extends RunResult {
   entry?: number
   /** Program counter once the start handshake settled. */
   pc?: number
@@ -173,18 +174,6 @@ function sessionVideoStandard(ctx: McpToolContext): 'PAL' | 'NTSC' {
   return value === 'NTSC' ? 'NTSC' : 'PAL'
 }
 
-/** `main` is the conventional entry label; otherwise the first emitted label wins. */
-function entryFromLabels(labels?: Record<string, number>): number | undefined {
-  if (!labels) return undefined
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
-
-function isBasicEntry(entryFile: string): boolean {
-  return extname(entryFile).toLowerCase() === '.bas'
-}
-
 /** VICE accepts at most 255 PETSCII bytes in one keyboard-feed command. */
 const MAX_KEYBOARD_BYTES = 255
 
@@ -218,7 +207,8 @@ function buildRequest(ctx: McpToolContext, entryFile: string): BuildRequest {
     projectDir,
     entryFile,
     machine: config.machine,
-    toolchain: config.toolchain
+    toolchain: config.toolchain,
+    ...(config.runEntry !== undefined ? { runEntry: config.runEntry } : {})
   }
 }
 
@@ -268,6 +258,7 @@ export function emulatorTools(): McpToolDef[] {
       })
       const build = ctx.session.vice.runningBuild ?? result.artifacts.build
       if (build) output.build = build
+      if (result.resolvedEntry) output.resolvedEntry = result.resolvedEntry
       return output
     }
   }
@@ -301,7 +292,7 @@ export function emulatorTools(): McpToolDef[] {
       const prgPath = result.artifacts.prg
       if (!prgPath) throw new Error(MISSING_PRG_MESSAGE)
 
-      const entry = isBasicEntry(entryFile) ? undefined : entryFromLabels(result.artifacts.labels)
+      const entry = result.resolvedEntry?.address ?? undefined
 
       // A fresh emulator must never inherit the previous program's memory.
       await ctx.session.vice.stop()
@@ -336,6 +327,7 @@ export function emulatorTools(): McpToolDef[] {
       withPrg(request.projectDir, result, output)
       const runningBuild = ctx.session.vice.runningBuild ?? result.artifacts.build
       if (runningBuild) output.build = runningBuild
+      if (result.resolvedEntry) output.resolvedEntry = result.resolvedEntry
 
       if (entry === undefined) {
         // BASIC autostart is resumed by the session; nothing to wait for.

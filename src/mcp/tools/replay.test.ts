@@ -1262,6 +1262,42 @@ describe('input_replay isolated play and verify', () => {
     expect(h.control.loadSnapshot).not.toHaveBeenCalled()
   })
 
+  test('propagates fresh resolvedEntry metadata into isolated runtime startup and warnings', async () => {
+    const h = makeHarness()
+    const build = makeBuild(h.projectDir)
+    const { prgPath } = await seedBuild(h, build)
+    const replay = makeReplay(build, {
+      frames: 2,
+      events: [],
+      checkpoints: [memoryCheckpoint()]
+    })
+    await writeReplayArtifact(h.store, replay)
+    ;(h.session as unknown as { lastBuild?: BuildResult }).lastBuild = {
+      ok: true,
+      problems: [],
+      artifacts: { build, prg: prgPath },
+      resolvedEntry: {
+        address: 0x0801,
+        source: 'main',
+        warnings: ['fresh replay entry warning']
+      }
+    }
+
+    const played = (await runTool(h, {
+      action: 'play',
+      id: 'demo',
+      source: 'last_build',
+      target: 'isolated'
+    })) as { warnings: string[] }
+    expect(h.sessions).toHaveLength(1)
+    const temp = h.sessions[0] as FakeTempSession
+    expect(temp.startOptions[0]).toMatchObject({
+      runAddress: 0x0801,
+      breakpointAddr: 0x0801
+    })
+    expect(played.warnings).toContain('fresh replay entry warning')
+  })
+
   test('plays and verifies compact v2 loop replays with expanded event accounting', async () => {
     const h = makeHarness()
     const build = makeBuild(h.projectDir)

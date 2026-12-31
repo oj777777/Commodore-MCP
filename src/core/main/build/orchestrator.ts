@@ -13,6 +13,12 @@ import type {
 import type { ArtifactStore } from '../vice/artifacts'
 import { storeBuild } from '../vice/buildStore'
 import type { BasicTokenizer } from './adapters/petcat'
+import {
+  entryResolutionProblem,
+  entryWarningProblem,
+  prgUnreadableError,
+  resolveEntryPoint
+} from './entryPoint'
 import { computeBuildIdentity } from './identity'
 import type { ToolchainAdapter } from './toolchain'
 
@@ -103,6 +109,21 @@ function errorResult(file: string, message: string): BuildResult {
 export async function buildProject(req: BuildRequest, deps: BuildDeps): Promise<BuildResult> {
   const outDir = buildOutputDir(req.projectDir)
 
+  if (isBasicEntry(req.entryFile) && req.runEntry !== undefined) {
+    return {
+      ok: false,
+      problems: [
+        entryResolutionProblem({
+          code: 'bas-run-entry-incompatible',
+          message:
+            'runEntry cannot be used with a BASIC (.bas) entry source; remove runEntry and let BASIC RUN/autostart start the program',
+          file: req.entryFile
+        })
+      ],
+      artifacts: {}
+    }
+  }
+
   let result: BuildResult
   if (isBasicEntry(req.entryFile)) {
     result = await deps.basic.tokenize(req, outDir)
@@ -114,25 +135,63 @@ export async function buildProject(req: BuildRequest, deps: BuildDeps): Promise<
     result = await adapter.assemble(req, outDir)
   }
 
-  return attachBuildIdentity(req, result, deps)
-}
-
-async function attachBuildIdentity(
-  req: BuildRequest,
-  result: BuildResult,
-  deps: BuildDeps
-): Promise<BuildResult> {
-  if (!result.ok || !result.artifacts.prg || !deps.artifactStore) return result
+  if (!result.ok) return result
 
   const prgPath = result.artifacts.prg
+  if (!prgPath) {
+    return {
+      ok: false,
+      problems: [
+        ...result.problems,
+        entryResolutionProblem(
+          prgUnreadableError(req.entryFile, 'the successful build did not produce a PRG path')
+        )
+      ],
+      artifacts: result.artifacts
+    }
+  }
+
   let prgBytes: Buffer
   try {
     prgBytes = await readFile(prgPath)
   } catch (error) {
-    throw new Error(`Could not read the built PRG "${prgPath}" to compute its build identity.`, {
-      cause: error
-    })
+    const detail = error instanceof Error ? error.message : String(error)
+    return {
+      ok: false,
+      problems: [
+        ...result.problems,
+        entryResolutionProblem(prgUnreadableError(req.entryFile, `"${prgPath}" (${detail})`))
+      ],
+      artifacts: result.artifacts
+    }
   }
+
+  const resolution = resolveEntryPoint({
+    machine: req.machine,
+    entryFile: req.entryFile,
+    prgBytes,
+    ...(result.artifacts.labels !== undefined ? { labels: result.artifacts.labels } : {}),
+    ...(req.runEntry !== undefined ? { runEntry: req.runEntry } : {})
+  })
+  if (!resolution.ok) {
+    return {
+      ok: false,
+      problems: [...result.problems, entryResolutionProblem(resolution.error)],
+      artifacts: result.artifacts
+    }
+  }
+
+  const resolvedEntry = resolution.entry
+  const warningProblems = resolvedEntry.warnings.map((warning) =>
+    entryWarningProblem(req.entryFile, warning)
+  )
+  let resolvedResult: BuildResult = {
+    ...result,
+    problems: [...result.problems, ...warningProblems],
+    resolvedEntry
+  }
+
+  if (!deps.artifactStore) return resolvedResult
 
   const identity = computeBuildIdentity({
     projectDir: req.projectDir,
@@ -141,43 +200,26 @@ async function attachBuildIdentity(
     toolchain: req.toolchain,
     prg: prgBytes,
     labels: result.artifacts.labels,
-    entryAddress: runAddressFromLabels(req.entryFile, result.artifacts.labels),
+    ...(resolvedEntry.address !== null ? { entryAddress: resolvedEntry.address } : {}),
     ...(deps.toolchainVersion !== undefined ? { toolchainVersion: deps.toolchainVersion } : {}),
     ...(deps.now ? { createdAt: deps.now().toISOString() } : {}),
     ...(deps.serverVersion !== undefined ? { serverVersion: deps.serverVersion } : {})
   })
+  if ((identity.entryAddress ?? null) !== resolvedEntry.address) {
+    throw new Error(
+      'Build entry invariant failed: BuildIdentity.entryAddress does not match resolvedEntry.address.'
+    )
+  }
   // storeBuild verifies and reuses an immutable stored build directory, but
   // the build response must report the freshly computed metadata (current
   // serverVersion/createdAt) rather than the timestamp of an older cached build.
   await storeBuild(deps.artifactStore, identity, prgBytes, result.artifacts.labels)
 
-  return {
-    ...result,
-    artifacts: { ...result.artifacts, build: identity }
+  resolvedResult = {
+    ...resolvedResult,
+    artifacts: { ...resolvedResult.artifacts, build: identity }
   }
-}
-
-/**
- * Entry point for Build & Debug: `main` wins, otherwise the first label in the
- * generated label file. Undefined when the build produced no labels (BASIC).
- */
-function breakpointFromLabels(labels?: Record<string, number>): number | undefined {
-  if (!labels) return undefined
-  if (labels.main !== undefined) return labels.main
-  const firstName = Object.keys(labels)[0]
-  return firstName === undefined ? undefined : labels[firstName]
-}
-
-/**
- * BASIC PRGs autostart with RUN and need no SYS. Assembly builds have no BASIC
- * stub, so the entry label is fed to SYS once the READY prompt appears.
- */
-function runAddressFromLabels(
-  entryFile: string,
-  labels?: Record<string, number>
-): number | undefined {
-  if (isBasicEntry(entryFile)) return undefined
-  return breakpointFromLabels(labels)
+  return resolvedResult
 }
 
 /**
@@ -195,7 +237,7 @@ export async function buildAndRun(
   const result = await buildProject(req, deps)
   if (!result.ok || !result.artifacts.prg) return result
 
-  const runAddress = runAddressFromLabels(req.entryFile, result.artifacts.labels)
+  const runAddress = result.resolvedEntry?.address ?? undefined
   // Rebuild + run must show the new binary, not whatever was loaded before.
   await deps.stopVice?.()
   await deps.startVice({
@@ -226,13 +268,14 @@ export async function buildAndDebug(
   const result = await buildProject(req, deps)
   if (!result.ok) return result
 
+  const entryAddress = result.resolvedEntry?.address ?? undefined
   await deps.stopVice?.()
   await deps.startVice({
     machine: req.machine,
     prgPath: result.artifacts.prg,
     headless: false,
-    breakpointAddr: breakpointFromLabels(result.artifacts.labels),
-    runAddress: runAddressFromLabels(req.entryFile, result.artifacts.labels),
+    breakpointAddr: entryAddress,
+    runAddress: entryAddress,
     ...(result.artifacts.build ? { build: result.artifacts.build } : {}),
     ...startOptions
   })

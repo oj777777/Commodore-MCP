@@ -35,6 +35,7 @@ import { machineProfile, type MachineProfile, type VideoStandard } from './machi
 import type { StopInfo, ViceSessionStartOptions } from './session'
 import { parseSnapshotManifest, type SnapshotManifest } from './snapshot'
 import { cpuFlagsEqual } from './cpuFlags'
+import { entryAddressForBuild } from '../build/entryPoint'
 import {
   expandReplayEvents,
   serializeReplayCompact,
@@ -1166,16 +1167,6 @@ export interface ReplayTempSession {
   setJoyport(port: 1 | 2, value: number): Promise<void>
 }
 
-export function entryAddressForReplayBuild(
-  build: BuildIdentity,
-  labels: Record<string, number>
-): number | undefined {
-  if (build.entryFile.toLowerCase().endsWith('.bas')) return undefined
-  if (build.entryAddress !== undefined) return build.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 function readRegister(registers: ViceRegisterMap, name: string): number {
   for (const [key, value] of Object.entries(registers)) {
@@ -1422,6 +1413,7 @@ export interface ReplayRuntimeHandle {
   runtime: ReplayRuntime
   session: ReplayTempSession
   cleanup(): Promise<void>
+  warnings?: string[]
 }
 
 export async function createIsolatedReplayRuntime(options: {
@@ -1431,6 +1423,7 @@ export async function createIsolatedReplayRuntime(options: {
   candidateBuild: BuildIdentity
   prgPath: string
   labels: Record<string, number>
+  resolvedEntry?: import('../../shared/types').ResolvedEntry
   snapshotPath?: string
   /** Snapshot manifest model used when the replay itself omits `model`. */
   snapshotModel?: string
@@ -1448,6 +1441,7 @@ export async function createIsolatedReplayRuntime(options: {
   const model =
     options.snapshotPath !== undefined ? (replay.model ?? options.snapshotModel) : replay.model
   const cropMode = effectiveReplayCropMode(replay)
+  const entryWarnings: string[] = []
   let started = false
   try {
     if (options.snapshotPath !== undefined) {
@@ -1462,7 +1456,13 @@ export async function createIsolatedReplayRuntime(options: {
       started = true
       await session.undumpSnapshot(options.snapshotPath)
     } else {
-      const runAddress = entryAddressForReplayBuild(options.candidateBuild, options.labels)
+      const entryResolution = entryAddressForBuild({
+        identity: options.candidateBuild,
+        labels: options.labels,
+        ...(options.resolvedEntry !== undefined ? { resolvedEntry: options.resolvedEntry } : {})
+      })
+      entryWarnings.push(...entryResolution.warnings)
+      const runAddress = entryResolution.address
       await session.start({
         machine: options.candidateBuild.machine,
         prgPath: options.prgPath,
@@ -1588,6 +1588,7 @@ export async function createIsolatedReplayRuntime(options: {
     return {
       runtime,
       session,
+      ...(entryWarnings.length > 0 ? { warnings: entryWarnings } : {}),
       cleanup: async () => {
         let failure: unknown
         try {

@@ -40,6 +40,7 @@ import type {
   MachineId,
   Problem,
   ProjectConfig,
+  RunEntry,
   ViceBreakpoint,
   ViceSessionState,
   ViceStartOptions
@@ -362,6 +363,7 @@ interface FakeOptions {
   buildResult?: BuildResult
   headless?: boolean
   videoStandard?: VideoStandard
+  runEntry?: RunEntry
 }
 
 function buildIdentity(): BuildIdentity {
@@ -375,6 +377,12 @@ function buildIdentity(): BuildIdentity {
   })
 }
 
+function minimalPrgFixture(): Buffer {
+  const header = Buffer.from([0x01, 0x08])
+  const payload = Buffer.alloc(0x200, 0x60)
+  return Buffer.concat([header, payload])
+}
+
 function defaultBuildResult(prg = join(PROJECT_DIR, 'build/main.prg')): BuildResult {
   return {
     ok: true,
@@ -384,13 +392,16 @@ function defaultBuildResult(prg = join(PROJECT_DIR, 'build/main.prg')): BuildRes
 }
 
 function fakeEnvironment(options: FakeOptions = {}): FakeEnvironment {
+  mkdirSync(join(PROJECT_DIR, 'build'), { recursive: true })
+  writeFileSync(join(PROJECT_DIR, 'build', 'main.prg'), minimalPrgFixture())
   const vice = new FakeVice()
   const project: FakeProject = {
     config: {
       schemaVersion: 1,
       name: 'demo',
       machine: options.machine ?? 'c64',
-      toolchain: '64tass'
+      toolchain: '64tass',
+      ...(options.runEntry !== undefined ? { runEntry: options.runEntry } : {})
     },
     entryFile: options.entryFile ?? 'main.asm',
     buildResult: options.buildResult ?? defaultBuildResult()
@@ -694,10 +705,50 @@ describe('run', () => {
       ok: true,
       state: 'running',
       problems: [],
-      prg: 'build/main.prg'
+      prg: 'build/main.prg',
+      resolvedEntry: { address: 0x0810, source: 'main', warnings: [] }
     })
     // The build tool result feeds later symbol lookups.
-    expect(recordedBuilds).toEqual([defaultBuildResult()])
+    expect(recordedBuilds).toEqual([
+      {
+        ...defaultBuildResult(),
+        resolvedEntry: { address: 0x0810, source: 'main', warnings: [] }
+      }
+    ])
+  })
+
+  test('threads configured runEntry into the build request and reports resolvedEntry', async () => {
+    const { session, vice, requests, startOptions } = fakeEnvironment({
+      runEntry: { kind: 'address', address: 0x0830 }
+    })
+
+    const result = (await callTool('run', {}, session)) as Record<string, unknown>
+
+    expect(requests[0]?.runEntry).toEqual({ kind: 'address', address: 0x0830 })
+    expect(startOptions[0]).toMatchObject({ runAddress: 0x0830 })
+    expect(result.resolvedEntry).toEqual({
+      address: 0x0830,
+      source: 'explicit-address',
+      warnings: []
+    })
+    expect(vice.calls.map((call) => call.name)).toEqual(['stop', 'start'])
+  })
+
+  test('propagates explicit entry errors as ok:false problems without starting VICE', async () => {
+    const { session, vice } = fakeEnvironment({
+      runEntry: { kind: 'label', label: 'missingEntry' }
+    })
+    const result = (await callTool('run', {}, session)) as {
+      ok: boolean
+      problems: Problem[]
+    }
+
+    expect(result.ok).toBe(false)
+    expect(result.problems[0]).toMatchObject({
+      severity: 'error',
+      message: expect.stringContaining('entry: runEntry.label "missingEntry"')
+    })
+    expect(vice.calls).toEqual([])
   })
 
   test('a failed build never starts VICE and is still recorded', async () => {
@@ -751,9 +802,15 @@ describe('start', () => {
       problems: [],
       prg: 'build/main.prg',
       entry: 0x0810,
-      pc: 0x0810
+      pc: 0x0810,
+      resolvedEntry: { address: 0x0810, source: 'main', warnings: [] }
     })
-    expect(recordedBuilds).toEqual([buildResult])
+    expect(recordedBuilds).toEqual([
+      {
+        ...buildResult,
+        resolvedEntry: { address: 0x0810, source: 'main', warnings: [] }
+      }
+    ])
   })
 
   test('forwards the NTSC video standard to the spawned emulator', async () => {
@@ -867,7 +924,8 @@ describe('start', () => {
       ok: true,
       state: 'running',
       problems: [],
-      prg: 'build/main.prg'
+      prg: 'build/main.prg',
+      resolvedEntry: { address: null, source: 'autostart', warnings: [] }
     })
   })
 
@@ -905,7 +963,8 @@ describe('start failed entry cleanup', () => {
       problems: [],
       prg: 'build/main.prg',
       entry: 0x0810,
-      error: 'The program did not reach its entry point within 10 seconds.'
+      error: 'The program did not reach its entry point within 10 seconds.',
+      resolvedEntry: { address: 0x0810, source: 'main', warnings: [] }
     })
   })
 
@@ -1957,6 +2016,24 @@ describe('run/start build identity reporting', () => {
 
     expect(result.build).toEqual(identity)
     expect((vice.argsFor('start')[0] as Record<string, unknown>).build).toEqual(identity)
+  })
+
+  test('unreadable PRG on a successful adapter result is an actionable entry error', async () => {
+    const missing = join(PROJECT_DIR, 'build', 'never-written.prg')
+    const { session, vice } = fakeEnvironment({
+      buildResult: {
+        ok: true,
+        problems: [],
+        artifacts: { prg: missing, labels: { main: 0x0810 } }
+      }
+    })
+    const result = (await callTool('run', {}, session)) as {
+      ok: boolean
+      problems: Problem[]
+    }
+    expect(result.ok).toBe(false)
+    expect(result.problems[0]?.message).toMatch(/^entry: could not read the built PRG/)
+    expect(vice.calls).toEqual([])
   })
 
   test('a failed build does not report a build identity', async () => {

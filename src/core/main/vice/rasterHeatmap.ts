@@ -35,6 +35,7 @@ import { prepareSnapshot, restorePreparedSnapshotDetailed, type PreparedSnapshot
 import { SymbolIndex } from './symbols'
 import type { TextMonitorClient } from './textMonitor'
 import type { TraceInstruction } from './trace'
+import { entryAddressForBuildTarget } from '../build/entryPoint'
 
 export const MIN_RASTER_HEATMAP_FRAMES = 1
 export const MAX_RASTER_HEATMAP_FRAMES = 60
@@ -1395,16 +1396,6 @@ export function aggregateRasterHeatmapSamples(
   }
 }
 
-function entryAddressFor(
-  identity: BuildIdentity,
-  labels: Record<string, number>
-): number | undefined {
-  if (identity.entryFile.toLowerCase().endsWith('.bas')) return undefined
-  if (identity.entryAddress !== undefined) return identity.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 async function verifyStoredTarget(
   store: ArtifactStore,
@@ -1452,7 +1443,8 @@ export async function resolveRasterHeatmapTarget(
     }
     const identity = context.primary.runningBuild
     const verified = await verifyStoredTarget(context.store, identity)
-    const entry = entryAddressFor(identity, verified.labels)
+    const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+    const entry = entryResolution.address
     return {
       target,
       identity,
@@ -1462,7 +1454,7 @@ export async function resolveRasterHeatmapTarget(
       videoStandard: context.videoStandard,
       ...(context.model !== undefined ? { model: context.model } : {}),
       ...(entry !== undefined ? { runAddress: entry } : {}),
-      warnings: []
+      warnings: entryResolution.warnings
     }
   }
 
@@ -1529,7 +1521,8 @@ export async function resolveRasterHeatmapTarget(
     throw new Error('Raster heatmap source must be "last_build" or "build_id".')
   }
   const verified = await verifyStoredTarget(context.store, identity)
-  const entry = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+  const entry = entryResolution.address
   return {
     target,
     identity,
@@ -1539,7 +1532,7 @@ export async function resolveRasterHeatmapTarget(
     videoStandard: context.videoStandard,
     ...(context.model !== undefined ? { model: context.model } : {}),
     ...(entry !== undefined ? { runAddress: entry } : {}),
-    warnings: []
+    warnings: entryResolution.warnings
   }
 }
 

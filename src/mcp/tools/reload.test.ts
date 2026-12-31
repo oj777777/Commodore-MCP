@@ -20,10 +20,28 @@ function makePrg(loadAddress: number, payload: Buffer | number[]): Buffer {
 }
 
 function makeBuild(labels?: Record<string, number>, prg = PRG_PATH): BuildResult {
+  const resolvedLabels = labels ?? { main: 0x0801 }
+  const firstName = Object.keys(resolvedLabels)[0]
+  const address =
+    resolvedLabels.main !== undefined
+      ? resolvedLabels.main
+      : firstName !== undefined
+        ? resolvedLabels[firstName]
+        : null
   return {
     ok: true,
     problems: [],
-    artifacts: { prg, ...(labels !== undefined ? { labels } : {}) }
+    artifacts: { prg, ...(labels !== undefined ? { labels } : {}) },
+    resolvedEntry: {
+      address: address ?? null,
+      source:
+        resolvedLabels.main !== undefined
+          ? 'main'
+          : firstName !== undefined
+            ? 'first-label'
+            : 'autostart',
+      warnings: []
+    }
   }
 }
 
@@ -239,6 +257,66 @@ describe('hot_reload tool behaviour', () => {
     }
 
     expect(h.vice.resumeCalls).toEqual([result.pc])
+  })
+
+  test('uses the fresh resolvedEntry address for the default/main restart instead of label lookup', async () => {
+    const buildResult = makeBuild({ main: 0x0801 })
+    buildResult.resolvedEntry = { address: 0x0900, source: 'basic-sys', warnings: [] }
+    const h = makeHarness({ labels: { main: 0x0801 }, buildResult })
+
+    const result = (await h.tool.execute({ entry: 'main', resume: false }, h.context)) as Record<
+      string,
+      unknown
+    >
+
+    expect(result.pc).toBe(0x0900)
+    expect(result.entryResolved).toBe(true)
+    expect(h.vice.setPcCalls).toEqual([0x0900])
+    expect(h.vice.optionUpdates[0]?.runAddress).toBe(0x0900)
+  })
+
+  test('keeps the current PC when entry is current while still consuming resolved metadata', async () => {
+    const buildResult = makeBuild({ main: 0x0801 })
+    buildResult.resolvedEntry = { address: 0x0900, source: 'main', warnings: [] }
+    const h = makeHarness({ labels: { main: 0x0801 }, buildResult })
+
+    const result = (await h.tool.execute({ entry: 'current', resume: false }, h.context)) as Record<
+      string,
+      unknown
+    >
+
+    expect(result.pc).toBe(0x0810)
+    expect(result.entryResolved).toBe(true)
+    expect(h.vice.setPcCalls).toEqual([])
+    expect(h.vice.optionUpdates[0]?.runAddress).toBe(0x0900)
+  })
+
+  test('propagates resolver warnings and keeps legacy fallback warnings actionable', async () => {
+    const fresh = makeBuild({ main: 0x0801 })
+    fresh.resolvedEntry = {
+      address: 0x0801,
+      source: 'first-label',
+      warnings: ['resolver warning for reload']
+    }
+    const h = makeHarness({ labels: { main: 0x0801 }, buildResult: fresh })
+    const withWarning = (await h.tool.execute(
+      { entry: 'main', resume: false },
+      h.context
+    )) as Record<string, unknown>
+    expect(withWarning.warnings).toContain('resolver warning for reload')
+
+    const legacy: BuildResult = {
+      ok: true,
+      problems: [],
+      artifacts: { prg: PRG_PATH, labels: { main: 0x0801 } }
+    }
+    const legacyHarness = makeHarness({ labels: { main: 0x0801 }, buildResult: legacy })
+    const legacyResult = (await legacyHarness.tool.execute(
+      { entry: 'main', resume: false },
+      legacyHarness.context
+    )) as { warnings: string[]; pc: number }
+    expect(legacyResult.pc).toBe(0x0801)
+    expect(legacyResult.warnings.join(' ')).toMatch(/legacy.*main label.*runEntry/is)
   })
 
   test('a failed build leaves memory and metadata unchanged', async () => {

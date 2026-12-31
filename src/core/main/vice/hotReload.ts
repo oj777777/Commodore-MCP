@@ -9,6 +9,7 @@ import type {
   ViceSessionState,
   ViceWatchpoint
 } from '../../shared/types'
+import { entryAddressFromBuildResult } from '../build/entryPoint'
 import type { ArtifactStore } from './artifacts'
 import { verifyBuildArtifact } from './buildStore'
 import type { ViceLoadingMethod, ViceSessionStartOptions } from './session'
@@ -230,14 +231,6 @@ function readPc(registers: Record<string, number>): number {
   return 0
 }
 
-/** `main` is conventional; otherwise the first label emitted by the build. */
-function entryFromLabels(labels?: Record<string, number>): number | undefined {
-  if (!labels) return undefined
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
-
 /**
  * Write the payload and any zero-filled tail in monitor-sized chunks. If a
  * later chunk fails, some memory has already changed; report exactly how much
@@ -398,13 +391,15 @@ export async function hotReload(
       : 0
   await writeProgram(deps.session, decision.loadAddress, decision.payload, zeroFilled)
 
-  const runAddress = entryFromLabels(build.artifacts.labels)
+  const entryResolution = entryAddressFromBuildResult(build)
+  warnings.push(...entryResolution.warnings)
+  const runAddress = entryResolution.address
   let entryResolved = true
   if (entry !== 'current') {
     if (runAddress === undefined) {
       entryResolved = false
       warnings.push(
-        `The new build has no main or first label, so the CPU stayed at ${formatAddress(pc)}.`
+        `The new build has no resolved entry address, so the CPU stayed at ${formatAddress(pc)}.`
       )
     } else {
       try {

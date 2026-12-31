@@ -64,6 +64,7 @@ import { ViceClient } from '../../core/main/vice/client'
 import type { McpSession } from '../session'
 import { SERVER_VERSION } from '../version'
 import type { McpToolDef } from './types'
+import { entryAddressForBuildTarget } from '../../core/main/build/entryPoint'
 
 const MIN_FRAMES = 1
 const MAX_FRAMES = 1800
@@ -376,16 +377,6 @@ function assertDistinctExportTargets(
   }
 }
 
-function entryAddressFor(
-  identity: BuildIdentity,
-  labels: Record<string, number>
-): number | undefined {
-  if (identity.entryFile.toLowerCase().endsWith('.bas')) return identity.entryAddress
-  if (identity.entryAddress !== undefined) return identity.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 async function resolveCandidateSource(
   request: NormalizedSidCompareRequest,
@@ -425,10 +416,11 @@ async function resolveCandidateSource(
   } catch (error) {
     throw new Error(sentence(errorMessage(error)), { cause: error })
   }
-  const runAddress = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, deps.lastBuild)
+  const runAddress = entryResolution.address
   if (runAddress === undefined) {
     throw new Error(
-      `Could not determine a run address for build "${identity.buildId}"; set an entryAddress or main label.`
+      `Could not determine a run address for build "${identity.buildId}"; configure runEntry, or rebuild so the build records an entryAddress or main label.`
     )
   }
   return { identity, prgPath: verified.prgPath, labels: verified.labels, runAddress }

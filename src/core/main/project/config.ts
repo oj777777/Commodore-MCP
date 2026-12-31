@@ -80,7 +80,12 @@ export function loadConfig(dir: string): ProjectConfig {
 
   const result = projectConfigSchema.safeParse(parsed)
   if (!result.success) {
-    throw new ProjectError(`Invalid project config at ${file}`, 'INVALID_CONFIG')
+    const issue = result.error.issues[0]
+    const where = issue?.path.length ? `${issue.path.join('.')}: ` : ''
+    throw new ProjectError(
+      `Invalid project config at ${file}: ${where}${issue?.message ?? 'schema validation failed'}`,
+      'INVALID_CONFIG'
+    )
   }
   return result.data
 }

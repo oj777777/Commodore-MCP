@@ -87,6 +87,25 @@ default; use `--project-write`, `--emulator-control` or `--agent` instead of
 client configuration and first-session walkthrough are in
 [`MANUAL.md`](MANUAL.md).
 
+## Entry points and build metadata
+
+`init`, `doctor`, the server and every build/run/debug/analysis path share one
+entry resolution order: explicit `runEntry` in `commodore-studio.json`
+(`{"kind":"label","label":"gameEntry"}` or
+`{"kind":"address","address":2061}`), then `main`, then a detected C64 BASIC
+`SYS` startup stub in the compiled PRG, then the first emitted label (with an
+actionable warning), then BASIC autostart. Source selection uses `--entry`
+(project-relative or an inside-project absolute path), then persisted
+`entryFile`, then deterministic auto-discovery of `main.asm`/`main.bas` or the
+sole nested source. The resolved address is computed once per build, exposed as
+additive non-hashed `resolvedEntry` metadata, and recorded as
+`BuildIdentity.entryAddress` without changing existing hashes or manifest
+schema. Explicit entry mistakes are build errors; malformed or out-of-payload
+BASIC stubs are warnings that fall through. Legacy manifests without
+`entryAddress` remain readable and warn when the old `main`/first-label fallback
+is used. See [`docs/entry-point-resolution.md`](docs/entry-point-resolution.md)
+for the schema, path contract, BASIC parser limits and rebuild notes.
+
 ## Debug a program
 
 Assemble with `build`, start a session with `run` or `start`, stop at a label
@@ -232,6 +251,7 @@ by the installer (pass `--toolchain` or use `PATH`).
   Scoop controls, commands and artifact notes.
 - [`docs/assets/MANIFEST.json`](docs/assets/MANIFEST.json) — demo media hashes,
   build identity, source project and generating tool calls.
+- [`docs/entry-point-resolution.md`](docs/entry-point-resolution.md) — entry precedence, config schema, BASIC `SYS` limits, warnings versus failures and legacy rebuild notes.
 - [`docs/verification.md`](docs/verification.md) — local results, current
   comparisons, pinned toolchain checksums, measured/projected figures and CI
   notes.
