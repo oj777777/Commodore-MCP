@@ -48,9 +48,9 @@ function readmeSpecs() {
     },
     {
       description: 'README npm package version badge',
-      pattern: new RegExp(`npm%20version-${VERSION_TOKEN}%20%28unpublished%29`),
-      expected: (version) => `npm%20version-${version}%20%28unpublished%29`,
-      templateExpected: 'npm%20version-{{version}}%20%28unpublished%29'
+      pattern: new RegExp(`npm%20version-${VERSION_TOKEN}-blue`),
+      expected: (version) => `npm%20version-${version}-blue`,
+      templateExpected: 'npm%20version-{{version}}-blue'
     }
   ]
 }

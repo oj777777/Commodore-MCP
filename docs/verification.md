@@ -8,32 +8,47 @@ figures, coverage denominators, and the GitHub Actions gates defined for it.
 The normative upgrade guide is [`migration-v4.md`](migration-v4.md); the
 verification/review workflow is in
 [`development-workflow.md`](development-workflow.md). It separates local
-pre-release results, current standalone CI observations, the tags/releases and
-npm availability observed on 2026-12-31, and the historical 3.0.0 published
-verification record. Historical or current-main results are not presented as a
-4.0.0 tag run.
+pre-release results, the tagged 4.0.0 release proof and current standalone CI
+observations, the tags/releases and npm state observed on 2026-12-31, and the
+historical 3.0.0 verification record. Historical or untagged current-main
+results are not presented as a 4.0.0 tag run.
 
 ## Current 4.0.0 verification state
 
 - The MCP product version is `4.0.0` (root `VERSION` and generated
   `src/mcp/version.ts`) with exactly **62 tools** and a **28-tool**
   `batch_execute` allowlist.
-- **Package/release availability (checked 2026-12-31):** the npm package
-  `commodore-mcp` is **still unpublished** — `npm view commodore-mcp version`
-  returned HTTP 404 (`E404 Not found`) — so the README badge remains
-  `npm%20version-4.0.0%20%28unpublished%29` and no `npx` command is claimed.
-  There is **no `v4.0.0` tag and no 4.0.0 GitHub release**; the only published
-  release is `toolchain-v3.9` (tag `toolchain-v3.9`). No npm publish or v4 tag
-  has been performed.
+- **Package/release availability (observed 2026-12-31):** annotated tag
+  `v4.0.0` points to commit
+  `7a8090e3c62493da9c3f9ae073b66df542dc3e1e` (`fix: set package repository
+  metadata for provenance`) on `main`. Release workflow run
+  [53011174215](https://github.com/oj777777/Commodore-MCP/actions/runs/53011174215)
+  succeeded for all five jobs (`verify release package`, `real VICE 3.9
+  release proof (Linux)`, `clean-container smoke`, `publish npm package with
+  provenance`, `create GitHub release`). GitHub Release
+  [`v4.0.0`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.0)
+  was published on 2026-12-31 with the `commodore-mcp-4.0.0.tgz` asset, and
+  the npm package
+  [`commodore-mcp@4.0.0`](https://www.npmjs.com/package/commodore-mcp) is
+  published as `latest` (`npm view commodore-mcp version dist-tags --json`
+  returned version `4.0.0`, dist-tag `latest: 4.0.0`). The README badge shows
+  `npm%20version-4.0.0` and links to the npm package; `npx -y
+  commodore-mcp@4.0.0` is documented and `npx --yes commodore-mcp@4.0.0
+  --version` printed `4.0.0`. The separate `toolchain-v3.9` release remains
+  published with the pinned toolchain archives.
 - **Current standalone CI observation (checked 2026-12-31):** the latest
-  completed standalone `main` push run
+  completed standalone `main` push CI run
+  [53011170821](https://github.com/oj777777/Commodore-MCP/actions/runs/53011170821)
+  (commit `7a8090e`, 2026-12-31) succeeded in both the `verify
+  (ubuntu-latest)` job and the pinned `real VICE 3.9 (Linux)` job; the nightly
+  job was skipped by design. The preceding CI run
   [52973453526](https://github.com/oj777777/Commodore-MCP/actions/runs/52973453526)
   (commit `ba66809`, 2026-12-31) succeeded in both the `verify
   (ubuntu-latest)` job (49 passed / 4 skipped test files, 1220 passed / 23
   skipped tests, with real-VICE files skipped outside the real-VICE job) and
   the pinned `real VICE 3.9 (Linux)` job (**53 test files / 1243 tests passed,
   0 failed, 0 skipped**, sample report `summary: { total: 4, pass: 2, fail: 0,
-  warn: 2 }`); the nightly job was skipped by design. The immediately prior run
+  warn: 2 }`); the nightly job was skipped by design. The earlier run
   [52965116706](https://github.com/oj777777/Commodore-MCP/actions/runs/52965116706)
   (commit `7753fd4`) failed only the `snapshotFork.risk.test.ts` timeout test
   (`expected 'completed' to be 'timeout'`) in the real-VICE job and passed
@@ -278,14 +293,12 @@ audit; it is **not** a 4.0.0 CI run.
   coverage (95/95 leaf steps covering catch, miss, win, loss and restart) and
   records its gameplay warnings (startup barrier and inline image cap) in
   addition to the performance warnings.
-- The npm package remains **unpublished**; the badge remains `unpublished`,
-  and no `npx` command is claimed. The registry query
-  `https://registry.npmjs.org/commodore-mcp` / `npm view commodore-mcp version`
-  returned HTTP 404 (`E404 Not found`) on 2026-12-31, so the unscoped name is
-  still unclaimed; publication still requires the tag-driven release workflow
-  and an `NPM_TOKEN` credential. If the name becomes unavailable at publish
-  time, use a scoped fallback and update the README install command, badge and
-  release workflow together.
+- At the time of the historical 3.0.0 record the unscoped npm name was still
+  unclaimed (`npm view commodore-mcp version` returned HTTP 404 on
+  2026-12-31), so the 3.0.0 docs claimed no `npx` command. That historical
+  status was superseded later by the `v4.0.0` tag, GitHub Release and
+  `commodore-mcp@4.0.0` npm publication documented above; the 3.0.0
+  verification record itself is unchanged.
 - The historical 3.0.0 verification doc noted full local 3.0.0 runs at
   `a070063`/`af03853` with 205 files passed / 1 skipped (206), 4025 tests
   passed / 11 skipped (4036), and standalone 42 files / 961 tests; those counts
@@ -404,8 +417,10 @@ release exists.
 
 ## npm name and publication
 
-`commodore-mcp` is not published from this checkout. Publishing requires
-explicit release tags and npm credentials as guarded in `release.yml`; no `npx`
-command is documented before publication. If the
-unscoped name is unavailable at publish time, use a scoped package name and
-update the README install command and workflow together.
+`commodore-mcp@4.0.0` is published on npm from annotated tag `v4.0.0` at
+commit `7a8090e` by release workflow run `53011174215` (GitHub Release
+`v4.0.0`), and the published CLI reports `4.0.0` through `npx`. Local and
+manual `workflow_dispatch` runs remain verification-only; future releases
+still require explicit release tags and npm credentials as guarded in
+`release.yml`. If a future release needs a different package name, update the
+README install command, badge and release workflow together.

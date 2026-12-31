@@ -278,7 +278,7 @@ export function lintPackage(root = defaultRoot()) {
       if (!readme.includes(sentence)) {
         addError(`README.md: missing "${sentence}"`)
       }
-      const badge = `npm%20version-${version}%20%28unpublished%29`
+      const badge = `npm%20version-${version}-blue`
       if (!readme.includes(badge)) {
         addError(`README.md: missing npm version badge "${badge}"`)
       }

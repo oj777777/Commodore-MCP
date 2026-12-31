@@ -62,12 +62,33 @@ capability errors instead of guessing.
 | Project file | Every project needs `commodore-studio.json` at its root                                                |
 | Client       | Any MCP client that launches stdio servers                                                             |
 
-The server itself is not published to npm. Install it from a checkout or build
-a local tarball with `npm pack`.
+The server is published on npm as `commodore-mcp@4.0.0`. Run it with `npx`,
+install it globally, or install from a source checkout.
 
 ---
 
 ## 3. Install
+
+Run directly from npm without installing:
+
+```bash
+npx -y commodore-mcp@4.0.0 --version
+# 4.0.0
+
+npx -y commodore-mcp@4.0.0 --help
+```
+
+Or install it globally:
+
+```bash
+npm install -g commodore-mcp@4.0.0
+commodore-mcp --version
+# 4.0.0
+
+commodore-mcp --help
+```
+
+To build from a source checkout instead:
 
 ```bash
 git clone https://github.com/oj777777/Commodore-MCP.git
@@ -77,21 +98,11 @@ npm run build
 npm link          # puts `commodore-mcp` on your PATH
 ```
 
-The package is not published to npm. To build and install a local tarball
-instead of linking:
+Or build and install a local tarball instead of linking:
 
 ```bash
 npm pack
 npm install -g ./commodore-mcp-*.tgz
-```
-
-Check the install:
-
-```bash
-commodore-mcp --version
-# 4.0.0
-
-commodore-mcp --help
 ```
 
 `--help` lists every flag, including `--project`, the permission switches

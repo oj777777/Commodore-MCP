@@ -121,7 +121,11 @@ After all tasks, full gates, standalone checks and independent review are green,
 create local release commits (`release: Commodore MCP 4.0.0`) only when
 authorized by the plan. Pushing/merging `main`, creating/pushing tag `v4.0.0`
 and running `npm publish` each require separate explicit user confirmation;
-none is performed implicitly by verification. The local 4.0.0 release commit
-exists, but as of 2026-12-31 there is no `v4.0.0` tag or GitHub release and
-`commodore-mcp` remains unpublished on npm; see `docs/verification.md` for the
-checked CI, tag/release and npm state.
+none is performed implicitly by verification. The 4.0.0 release has been
+completed from annotated tag `v4.0.0` at `7a8090e`: release workflow run
+`53011174215` passed package verification, pinned real-VICE proof,
+clean-container smoke, npm publication and GitHub release creation, and
+`commodore-mcp@4.0.0` is published on npm (`latest`). Future pushes/merges,
+new release tags and npm publishes still require separate explicit
+confirmation; manual `workflow_dispatch` runs remain verification-only. See
+`docs/verification.md` for the recorded CI, tag/release and npm evidence.

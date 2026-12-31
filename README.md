@@ -12,16 +12,24 @@ Try the same workflow on a deliberate bug: [debug walkthrough](docs/debug-walkth
 
 [![CI](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
 [![real-VICE CI](https://img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass-blue)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/badge/npm%20version-4.0.0%20%28unpublished%29-blue)](#try-it)
+[![npm version](https://img.shields.io/badge/npm%20version-4.0.0-blue)](https://www.npmjs.com/package/commodore-mcp)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.22.2-blue)](https://nodejs.org)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or-later-blue)](LICENSE)
 
 ## Try it
 
-The npm package is **not published yet** (checked 2026-12-31), so `npx` is not
-available. Build from a source checkout (Node.js 22.22.2 or newer; `init` can
-download the pinned Linux x64 / macOS arm64 toolchain, or use VICE 3.6+ and
-64tass on `PATH`):
+`commodore-mcp@4.0.0` is published on npm. Run it directly with `npx`
+(Node.js 22.22.2 or newer; `init` can download the pinned Linux x64 / macOS
+arm64 toolchain, or use VICE 3.6+ and 64tass on `PATH`):
+
+```bash
+npx -y commodore-mcp@4.0.0 init ~/projects/hello-c64 --yes --smoke
+npx -y commodore-mcp@4.0.0 doctor --project ~/projects/hello-c64 --smoke
+npx -y commodore-mcp@4.0.0 --project ~/projects/hello-c64 --full
+```
+
+Or install globally (`npm install -g commodore-mcp@4.0.0`) and use
+`commodore-mcp` directly. To build from a source checkout instead:
 
 ```bash
 git clone https://github.com/oj777777/Commodore-MCP.git
@@ -173,15 +181,21 @@ emulator queue.
 
 ## Verification and current status
 
-The package is not published to npm and `v4.0.0` has not been tagged or
-released. The only published repository release is `toolchain-v3.9`, which
-carries VICE 3.9 and 64tass 1.60.3243 archives for Linux x64 and macOS arm64
-(plus matching `.sha256` files).
+Version `4.0.0` is tagged
+[`v4.0.0`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.0) and
+published on npm as
+[`commodore-mcp@4.0.0`](https://www.npmjs.com/package/commodore-mcp). Release
+workflow run
+[`53011174215`](https://github.com/oj777777/Commodore-MCP/actions/runs/53011174215)
+passed package verification, pinned real-VICE proof, clean-container smoke,
+npm publication and GitHub release creation on the tagged commit. The separate
+`toolchain-v3.9` release carries VICE 3.9 and 64tass 1.60.3243 archives for
+Linux x64 and macOS arm64 (plus matching `.sha256` files).
 
 [`docs/verification.md`](docs/verification.md) keeps the evidence separated:
-local pre-release gate results, the latest observed standalone CI runs,
-current tags/releases and npm availability (checked 2026-12-31), and the
-historical published 3.0.0 verification record. A green run or a report with
+local pre-release gate results, the release proof and CI runs, current
+tags/releases and npm availability (observed 2026-12-31), and the historical
+3.0.0 verification record. A green run or a report with
 0 failures is reported alongside its warnings; it is never described as
 warning-free. The generated CI workflow builds pinned VICE 3.9 and 64tass
 1.60.3243 from SHA-256-verified source archives and runs

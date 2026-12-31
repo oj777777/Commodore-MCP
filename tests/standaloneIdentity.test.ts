@@ -208,9 +208,12 @@ describe('standalone commodore-mcp identity', () => {
     expect(readme).toContain('COMMODORE_MCP_TOOLCHAIN')
     expect(readme).toContain(ALLOWED_CONFIG_FILENAME)
     expect(readme).toContain('https://github.com/oj777777/Commodore-MCP')
-    expect(readme.toLowerCase()).toContain('not published to npm')
+    expect(readme.toLowerCase()).toContain('published on npm')
+    expect(readme).toContain('npx -y commodore-mcp@4.0.0')
 
     expect(manual).toContain('# Commodore MCP')
+    expect(manual.toLowerCase()).toContain('published on npm')
+    expect(manual).toContain('npx -y commodore-mcp@4.0.0 --version')
     expect(manual).toContain('commodore-mcp --version')
     expect(manual).toContain('Version 4.0.0 ships **62 tools**')
     expect(manual).toContain('"commodore-mcp"')
