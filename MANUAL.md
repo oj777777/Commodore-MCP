@@ -1,7 +1,7 @@
-# Commodore Studio MCP — user manual
+# Commodore MCP — user manual
 
-This manual explains how to install, configure and use `commodore-studio-mcp`,
-the headless Model Context Protocol server for Commodore Studio. It is written
+This manual explains how to install, configure and use `commodore-mcp`,
+the headless Model Context Protocol server for Commodore. It is written
 to be followed start to finish on a fresh machine.
 
 If you only want the short version, see `README.md`. This document adds the
@@ -12,7 +12,7 @@ recipes and a troubleshooting table.
 
 ## 1. What it is
 
-`commodore-studio-mcp` exposes a Commodore 8-bit project to any MCP client: an
+`commodore-mcp` exposes a Commodore 8-bit project to any MCP client: an
 AI assistant, an editor with MCP support, or your own script. The client can
 
 - list and read files in a project, and (with permission) write them,
@@ -74,7 +74,7 @@ git clone https://github.com/oj777777/Commodore-MCP.git
 cd Commodore-MCP
 npm ci
 npm run build
-npm link          # puts `commodore-studio-mcp` on your PATH
+npm link          # puts `commodore-mcp` on your PATH
 ```
 
 The package is not published to npm. To build and install a local tarball
@@ -82,16 +82,16 @@ instead of linking:
 
 ```bash
 npm pack
-npm install -g ./commodore-studio-mcp-*.tgz
+npm install -g ./commodore-mcp-*.tgz
 ```
 
 Check the install:
 
 ```bash
-commodore-studio-mcp --version
+commodore-mcp --version
 # 4.0.0
 
-commodore-studio-mcp --help
+commodore-mcp --help
 ```
 
 `--help` lists every flag, including `--project`, the permission switches
@@ -104,9 +104,9 @@ published, so do not rely on an npx invocation until it is.
 Quick start from a checkout (or anywhere after `npm link`/local tarball install):
 
 ```bash
-commodore-studio-mcp init ~/projects/hello-c64 --yes --smoke
-commodore-studio-mcp doctor --project ~/projects/hello-c64
-commodore-studio-mcp --project ~/projects/hello-c64 --full
+commodore-mcp init ~/projects/hello-c64 --yes --smoke
+commodore-mcp doctor --project ~/projects/hello-c64
+commodore-mcp --project ~/projects/hello-c64 --full
 ```
 
 `init` checks Node.js, the platform and writable home/cache directories,
@@ -114,9 +114,9 @@ inspects or scaffolds the project, verifies the toolchain and ROM data, and
 prints the exact next steps plus an MCP client configuration. It never writes a
 client config file unless you pass `--write-client-config`.
 
-If the shell still cannot find `commodore-studio-mcp`, the global bin directory
+If the shell still cannot find `commodore-mcp`, the global bin directory
 is not on `PATH`. Add `$(npm prefix -g)/bin` to `PATH`, or put the absolute path
-to `bin/commodore-studio-mcp.cjs` in the client configuration.
+to `bin/commodore-mcp.cjs` in the client configuration.
 
 ---
 
@@ -126,21 +126,21 @@ The server needs VICE (the emulator) and 64tass (the assembler). It looks for
 them in this order and uses the first complete pair it finds:
 
 1. `--toolchain <dir>`
-2. `COMMODORE_STUDIO_TOOLCHAIN=<dir>`
-3. `~/.cache/commodore-studio/toolchain/<version>` (honours `XDG_CACHE_HOME`)
+2. `COMMODORE_MCP_TOOLCHAIN=<dir>`
+3. `~/.cache/commodore-mcp/toolchain/<version>` (honours `XDG_CACHE_HOME`)
 4. a source checkout's `vendor/tools/<platform>`
 5. `PATH`
 
 The easiest route is the built-in installer:
 
 ```bash
-commodore-studio-mcp toolchain status     # what would be used, and from where
-commodore-studio-mcp toolchain install    # download the pinned build
-commodore-studio-mcp toolchain status     # now reports Source: cache
+commodore-mcp toolchain status     # what would be used, and from where
+commodore-mcp toolchain install    # download the pinned build
+commodore-mcp toolchain status     # now reports Source: cache
 ```
 
 `toolchain install` downloads
-`commodore-studio-toolchain-3.9-linux-x64.tar.gz` from the
+`commodore-mcp-toolchain-3.9-linux-x64.tar.gz` from the
 `toolchain-v3.9` GitHub release, verifies its SHA-256 digest, rejects unsafe
 archive paths, and extracts it under the cache directory. Nothing is written
 outside that directory.
@@ -164,7 +164,7 @@ installer entirely. Version 4.0.0 tools are tested against VICE 3.9.
 Run `init` against a new or existing directory:
 
 ```bash
-commodore-studio-mcp init [dir] [options]
+commodore-mcp init [dir] [options]
 ```
 
 | Flag                                     | Meaning                                                                                                                        |
@@ -206,7 +206,7 @@ What `init` does:
    `main.asm`/`main.bas` or single top-level sources are never followed. Config
    writes are atomic.
 3. **Toolchain verification.** Uses the existing precedence
-   (`COMMODORE_STUDIO_TOOLCHAIN`, per-user cache, checkout `vendor/tools`,
+   (`COMMODORE_MCP_TOOLCHAIN`, per-user cache, checkout `vendor/tools`,
    then `PATH`) and verifies `x64sc` version `>=3.6` (3.9 recommended),
    `64tass`, `petcat` for BASIC entries, and VICE ROM data (installing bundled
    ROM data into the standard VICE data directory when needed). When no local
@@ -251,14 +251,14 @@ What `init` does:
    element), basic/literal/multiline strings, numbers, booleans, dates/times,
    arrays and inline tables, including implicit super-tables and immutable
    inline tables. A
-   `commodore-studio` server is detected in any standard representation
-   (`[mcp_servers.commodore-studio]` with bare or quoted keys, inline entries
+   `commodore-mcp` server is detected in any standard representation
+   (`[mcp_servers.commodore-mcp]` with bare or quoted keys, inline entries
    under `[mcp_servers]`, dotted keys, or a root inline
    `mcp_servers = { ... }` table), and replaced with valid TOML while
    preserving unrelated comments, keys and sections. Unrelated keys and
-   unrelated server entries are preserved. Adding the `commodore-studio` entry
+   unrelated server entries are preserved. Adding the `commodore-mcp` entry
    to a valid existing config is merged; replacing a different existing
-   `commodore-studio` entry requires `--force`. Every changed existing file is
+   `commodore-mcp` entry requires `--force`. Every changed existing file is
    backed up to `<path>.bak` first, then written atomically. Without a path the
    defaults are `$XDG_CONFIG_HOME/opencode/opencode.json` or
    `~/.config/opencode/opencode.json` (opencode), `~/.claude.json` (Claude), and
@@ -281,8 +281,8 @@ which is why local unit tests inject fakes and gate the real-VICE smoke test.
 source, project config, client config or global state:
 
 ```bash
-commodore-studio-mcp doctor --project ~/projects/hello-c64
-commodore-studio-mcp doctor --project ~/projects/hello-c64 --smoke --json
+commodore-mcp doctor --project ~/projects/hello-c64
+commodore-mcp doctor --project ~/projects/hello-c64 --smoke --json
 ```
 
 | Flag                   | Meaning                                                                                                                                                                                                         |
@@ -290,8 +290,8 @@ commodore-studio-mcp doctor --project ~/projects/hello-c64 --smoke --json
 | `--project <dir>`      | Project directory to inspect (default: the current working directory).                                                                                                                                          |
 | `--machine <id>`       | Override the project machine for checks: `c64`, `c128`, `vic20`, `pet`, `plus4`.                                                                                                                                |
 | `--entry <file>`       | Override the entry source checked and used by `--smoke` (confined project-relative `.asm`/`.bas`).                                                                                                              |
-| `--toolchain <dir>`    | Toolchain root containing `vice/bin` and `64tass` (same precedence as serve: flag, `COMMODORE_STUDIO_TOOLCHAIN`, cache, checkout vendor, PATH).                                                                 |
-| `--artifact-dir <dir>` | Artifact root to inspect (default: `~/.cache/commodore-studio-mcp/<project-hash>/`, matching the server).                                                                                                       |
+| `--toolchain <dir>`    | Toolchain root containing `vice/bin` and `64tass` (same precedence as serve: flag, `COMMODORE_MCP_TOOLCHAIN`, cache, checkout vendor, PATH).                                                                 |
+| `--artifact-dir <dir>` | Artifact root to inspect (default: `~/.cache/commodore-mcp/<project-hash>/`, matching the server).                                                                                                       |
 | `--smoke`              | Build a temporary copy and run a temporary headless VICE handshake plus `cycle_count`, then stop VICE and clean up.                                                                                             |
 | `--check-download`     | Explicit opt-in network check: fetch the pinned toolchain release's published `.sha256` metadata only and verify it is reachable and contains a digest (the archive itself is not downloaded or hash-verified). |
 | `--json`               | Print only a stable machine-readable diagnostics summary on stdout; diagnostics stay on stderr.                                                                                                                 |
@@ -309,19 +309,17 @@ Fixed check IDs in output order:
   architecture fails with guidance (Windows is supported with a local toolchain
   and windowed VICE).
 - `version`: locates the verified installed MCP package root from the module or
-  executable location (a standalone `package.json` named `commodore-studio-mcp`
-  with `VERSION`/`version.ts`, or a monorepo with `src/mcp/MCP_VERSION` and
-  `src/mcp/version.ts`) and checks consistency across `VERSION`/`MCP_VERSION`,
+  executable location (a standalone `package.json` named `commodore-mcp`
+  with `VERSION`/`version.ts`) and checks consistency across `VERSION`,
   `src/mcp/version.ts`, `package.json`/`package-lock.json` and built
   `dist/mcp/version.js` when present. A user project's own `VERSION` file is
   not treated as MCP metadata. Drift fails with
-  `scripts/sync-version.mjs --write` remediation; the desktop monorepo package
-  version is intentionally not treated as the MCP version.
+  `scripts/sync-version.mjs --write` remediation.
 - `vice`: locates the machine-specific emulator binary (`c64` → `x64sc`,
   `c128` → `x128`, `vic20` → `xvic`, `pet` → `xpet`, `plus4` → `xplus4`) in
-  precedence order: `COMMODORE_STUDIO_VICE_PATH` (an exact emulator path or
+  precedence order: `COMMODORE_MCP_VICE_PATH` (an exact emulator path or
   directory; invalid overrides fail with remediation), then `--toolchain`,
-  `COMMODORE_STUDIO_TOOLCHAIN`, cache, checkout vendor and `PATH`. Missing
+  `COMMODORE_MCP_TOOLCHAIN`, cache, checkout vendor and `PATH`. Missing
   binaries fail with machine-specific install/`--toolchain` remediation and
   never fall back to `x64sc`.
 - `vice-version`: parses the located machine binary's `--version`; `<3.6` fails,
@@ -340,10 +338,10 @@ Fixed check IDs in output order:
 - `display`: validates headless viability. Linux/macOS report `ok` (using the
   detected display, or console/SDL dummy mode when no display is set); Windows
   warns that VICE runs windowed; unsupported platforms fail.
-- `64tass`: locates `64tass` (`COMMODORE_STUDIO_64TASS_PATH` first, then the
+- `64tass`: locates `64tass` (`COMMODORE_MCP_64TASS_PATH` first, then the
   toolchain/PATH precedence) and verifies `--version`; missing, invalid
   overrides or silent tools fail with install/toolchain remediation.
-- `petcat`: locates `petcat` (`COMMODORE_STUDIO_PETCAT_PATH` first, then a
+- `petcat`: locates `petcat` (`COMMODORE_MCP_PETCAT_PATH` first, then a
   VICE sibling, toolchain/PATH); an explicitly set but unusable override fails
   (or warns for optional assembly projects) with the variable and value named
   instead of falling back to sibling/PATH copies. Missing `petcat` fails when
@@ -450,10 +448,8 @@ A project is a directory containing `commodore-studio.json`:
 `machine` is one of `c64`, `c128`, `vic20`, `pet`, `plus4`. `toolchain` must be
 `64tass` for the MCP server.
 
-The desktop application can create a sample project (**Create sample project…**);
-the MCP package ships no sample of its own (use `init` above to scaffold one).
-Otherwise copy any existing Commodore Studio project, or create the two files
-by hand:
+The MCP package ships no sample project of its own (use `init` above to
+scaffold one). Copy an existing project, or create the two files by hand:
 
 ```asm
 * = $0801
@@ -479,7 +475,7 @@ auto-detection.
 ## 6. Start the server
 
 ```bash
-commodore-studio-mcp --project /home/you/projects/hello-c64
+commodore-mcp --project /home/you/projects/hello-c64
 ```
 
 The process reads JSON-RPC from stdin and writes replies to stdout. Nothing
@@ -546,7 +542,7 @@ Tools write snapshots, audio, frame captures and diff images to a server-managed
 artifact store. The default root is
 
 ```text
-~/.cache/commodore-studio-mcp/<project-hash>/
+~/.cache/commodore-mcp/<project-hash>/
   snapshots/
   audio/
   frames/
@@ -621,8 +617,8 @@ Most clients accept a block like this:
 ```json
 {
   "mcpServers": {
-    "commodore-studio": {
-      "command": "commodore-studio-mcp",
+    "commodore-mcp": {
+      "command": "commodore-mcp",
       "args": ["--project", "/home/you/projects/hello-c64", "--full"]
     }
   }
@@ -637,9 +633,9 @@ absolute path to `dist/main.js` first in `args`.
 ```json
 {
   "mcp": {
-    "commodore-studio": {
+    "commodore-mcp": {
       "type": "local",
-      "command": ["commodore-studio-mcp", "--project", "/home/you/projects/hello-c64", "--full"]
+      "command": ["commodore-mcp", "--project", "/home/you/projects/hello-c64", "--full"]
     }
   }
 }
@@ -686,7 +682,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
   '{"jsonrpc":"2.0","id":3,"method":"shutdown"}' \
-  | commodore-studio-mcp --project ~/projects/hello-c64
+  | commodore-mcp --project ~/projects/hello-c64
 ```
 
 Piping is dispatched line by line, so `shutdown` can overtake a tool call that is
@@ -5526,7 +5522,7 @@ sample, or scoped `--project-write`/`--emulator-control`):
    copy.
 6. `test_report { "action": "start", "name": "orbit-scoop-v4-sample", "title": "Orbit Scoop sample workflow" }`
    (the sample harness child server also sets the internal
-   `COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID=orbit-scoop-v4-sample` override so the
+   `COMMODORE_MCP_SAMPLE_REPORT_RUN_ID=orbit-scoop-v4-sample` override so the
    run id is deterministic without changing the public schema), run the four
    checks above, then
    `test_report { "action": "finish", "includeImages": true, "exportPath": "reports/<runId>" }`
@@ -5566,7 +5562,7 @@ every request, expected value and skipped/unconfigured note.
 - `init` never writes client config files by default. `--write-client-config`
   is explicit opt-in, rejects relative/inside-project/directory/symlink targets,
   preserves unrelated keys, refuses to replace a conflicting
-  `commodore-studio` entry without `--force`, backs up the existing file to
+  `commodore-mcp` entry without `--force`, backs up the existing file to
   `<path>.bak`, and writes atomically. Existing project config and source files
   are adopted without rewriting; `--force` is required for explicit overwrite.
 - `doctor` never modifies project source, `commodore-studio.json`, client
@@ -5618,10 +5614,10 @@ every request, expected value and skipped/unconfigured note.
 | `stdin is not a TTY; re-run init with --yes…`                                                                         | `init` needs `--yes` in scripts/CI (or run it interactively) so it never blocks on a prompt.                                                                                                                                                                                                                                                                                                                                     |
 | `Node.js >= 22.22.2 is required…` or `Unsupported platform…`                                                          | Upgrade Node.js or use a supported `linux`/`darwin`/`win32` `x64`/`arm64` host; check `HOME`/`XDG_CACHE_HOME` writability if the home/cache check fails.                                                                                                                                                                                                                                                                         |
 | `Refusing to overwrite existing file…` or `Existing commodore-studio.json…`                                           | `init` adopts valid existing files. Re-run with `--force` only when you explicitly want to replace generated `main.asm`/`commodore-studio.json`, or fix an invalid config first.                                                                                                                                                                                                                                                 |
-| `Client config at … already defines "commodore-studio"`                                                               | The target already has a different MCP entry; pass `--force` to replace it after the automatic `.bak` backup, or merge it by hand.                                                                                                                                                                                                                                                                                               |
+| `Client config at … already defines "commodore-mcp"`                                                               | The target already has a different MCP entry; pass `--force` to replace it after the automatic `.bak` backup, or merge it by hand.                                                                                                                                                                                                                                                                                               |
 | `--write-client-config path must be absolute…` / `inside the project…` / `symlink` / `not valid JSON`                 | Pass an explicit absolute regular config file outside the project; fix invalid JSON or UTF-8 before retrying. Client config is never written unless this flag is used.                                                                                                                                                                                                                                                           |
 | `Build failed: …` or `Smoke test failed: …`                                                                           | Fix the compiler diagnostic or VICE/toolchain/ROM issue; `--smoke` always stops its temporary VICE child and cleans its temp directory before returning. Build artifacts in `build/` remain from a successful build.                                                                                                                                                                                                             |
-| `doctor` reports `vice`/`vice-version`/`roms`/`64tass`/`petcat` failures                                              | Follow the check's remediation: install the pinned toolchain (`toolchain install` or `init`) including the machine-specific VICE binary (`x64sc`, `x128`, `xvic`, `xpet` or `xplus4`), pass `--toolchain <dir>`, or set `COMMODORE_STUDIO_TOOLCHAIN`/`COMMODORE_STUDIO_*_PATH`; `doctor` never downloads tools or ROMs implicitly.                                                                                               |
+| `doctor` reports `vice`/`vice-version`/`roms`/`64tass`/`petcat` failures                                              | Follow the check's remediation: install the pinned toolchain (`toolchain install` or `init`) including the machine-specific VICE binary (`x64sc`, `x128`, `xvic`, `xpet` or `xplus4`), pass `--toolchain <dir>`, or set `COMMODORE_MCP_TOOLCHAIN`/`COMMODORE_MCP_*_PATH`; `doctor` never downloads tools or ROMs implicitly.                                                                                               |
 | `doctor --smoke` fails on `smoke-build` or `smoke-handshake`                                                          | Fix the compiler diagnostic or headless VICE/ROM/binary-monitor issue and re-run `doctor --smoke`; staged compiler process groups, temporary staging, probe files, isolated VICE HOME/XDG trees and timers are cleaned up in `finally`, on timeout and on signals. Staging excludes `.git`/`build`/`node_modules` only at the project root and skips all symlinks at every level, so verify symlinked-include projects manually. |
 | `Version consistency check failed` from `doctor`                                                                      | Run `node scripts/sync-version.mjs --write` (or `npm run version:write`) and rebuild/reinstall so the MCP package's `VERSION`, `version.ts` and package metadata agree. A user project's own `VERSION` file is not MCP metadata.                                                                                                                                                                                                 |
 | `Artifact root … is inside the project directory` / `not writable`                                                    | Pass a writable `--artifact-dir` outside the project (or omit it for the default cache) and fix directory permissions. Doctor uses a temporary probe file that it removes before returning and removes newly created empty directories only.                                                                                                                                                                                     |

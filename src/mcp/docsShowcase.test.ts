@@ -148,7 +148,7 @@ describe('README showcase, docs assets and manual', () => {
     )
     expect(readme).not.toContain('{{version}}')
     expect(readme).not.toContain('45 tools')
-    expect(readme).not.toContain('npx commodore-studio-mcp')
+    expect(readme).not.toContain(`npx ${['commodore', 'studio', 'mcp'].join('-')}`)
     expect(readme.toLowerCase()).toContain('not published to npm')
 
     expect(readme).toContain('actions/workflows/ci.yml/badge.svg')
@@ -309,7 +309,8 @@ describe('README showcase, docs assets and manual', () => {
     expect(doc).toContain('REQUIRE_VICE=1')
     expect(doc).toContain('40202b63455e26b87ecc63eb5a52322c6fa3f57cab12acf0c227cf9f4daec370')
     expect(doc).toContain('9d83be3d23a2c55e085b7c7a7856c2f96080447ea120a6a8c21a217ed76427f0')
-    expect(doc.toLowerCase()).toContain('monorepo')
+    expect(doc.toLowerCase()).not.toContain('monorepo')
+    expect(doc.toLowerCase()).not.toContain('extractor')
     expect(doc.toLowerCase()).toContain('standalone')
     expect(doc).toContain('ci.yml')
     expect(doc).toContain('release.yml')

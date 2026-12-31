@@ -88,7 +88,7 @@ Fixture license: GPL-3.0-or-later (SPDX headers on all new tests/sources).
 ## Real-VICE observations
 
 Recorded via `REQUIRE_VICE=1 npx vitest run ... --no-file-parallelism`; full
-logs live in `.superpowers/sdd/2026-12-29-commodore-mcp-v4/v4b-*`.
+logs were recorded locally in gitignored workspace logs.
 
 ### `sprite_mux_check`
 
@@ -143,7 +143,7 @@ Comparison matrix rows match contract verdicts (see fixture JSON observations).
 
 ## Commands and evidence
 
-Logs are stored under `.superpowers/sdd/2026-12-29-commodore-mcp-v4/`:
+Log files recorded by the addendum:
 
 - `v4b-red-vitest.log` — fixture-absent RED control.
 - `v4b-green-real-vice.log` — targeted `REQUIRE_VICE=1` GREEN with zero skips.

@@ -23,10 +23,9 @@ and records the task-20 lean-loop update used while the v4 plan was running.
 - `REQUIRE_VICE=1 npm run verify` must pass with real VICE 3.9 on Linux. Real
   VICE tests must not silently skip; the CI zero-skip checker verifies required
   real-VICE files through JUnit/JSON reporter output.
-- The monorepo is the upstream source of truth. Never invoke the extractor
-  directly on the live standalone checkout; extract to a temporary directory,
-  sync with the documented rsync exclusions, then run standalone verify,
-  parity, pack dry-run and stdio smoke checks.
+- This standalone repository is the source of truth for Commodore MCP. Keep
+  source, tests, scripts, workflows and documentation self-contained; do not add
+  synchronization or generation steps that depend on another repository.
 - Local commits only until the release gate is explicitly approved. Never
   force-push, tag `v4.0.0`, or publish to npm without separate explicit user
   confirmation.
@@ -63,7 +62,7 @@ static analysis while they run. Do not poll in a tight loop; let completion
 notify the loop. Batch independent read-only checks and independent tool calls
 in parallel, but never run two editors on the same shared surface (session,
 control, conditions, frames, gameplay, replay, profiler, registry, shared
-types, manual, extractor, packaging allowlists, package files or ledger).
+types, manual, packaging allowlists, package files or ledger).
 
 ## Gate evidence checklist
 
@@ -104,16 +103,14 @@ in unrelated non-required files (such as optional network/key tests) are
 reported as allowed baseline skips, never hidden. The same checker has a
 fixture test proving a deliberately skipped required real-VICE test fails.
 
-## Standalone sync rule
+## Standalone change rule
 
-The standalone repository is generated from the monorepo and is never
-hand-edited. Sync by extracting into a temporary directory, then rsyncing with
-explicit exclusions for `.git/`, `node_modules/`, `dist/`,
-`docs/ROADMAP_V4.md` and `docs/ROADMAP_V3.md` so local repository metadata and
-roadmaps are preserved. Clean the temporary extraction afterwards. Run
-standalone `version:check`, typecheck/build/lint, real-VICE tests with the
-zero-skip checker, docs link tests, extraction parity, `npm pack --dry-run` and
-the stdio `initialize`/`tools/list --full` smoke check.
+Edit files directly in this repository; it is not generated from or
+synchronized with another repository. Before committing, run `version:check`,
+typecheck, build and lint, real-VICE tests with the zero-skip checker, docs link
+tests, `npm pack --dry-run` and the stdio `initialize`/`tools/list --full`
+smoke check. Keep `docs/superpowers/**` as archived planning history and do not
+use it as runtime or documentation source material.
 
 ## Final release boundary
 
@@ -121,4 +118,4 @@ After all tasks, full gates, standalone checks and independent review are green,
 create local release commits (`release: Commodore MCP 4.0.0`) only when
 authorized by the plan. Pushing/merging `main`, creating/pushing tag `v4.0.0`
 and running `npm publish` each require separate explicit user confirmation;
-none is performed implicitly by verification or by the extractor.
+none is performed implicitly by verification.

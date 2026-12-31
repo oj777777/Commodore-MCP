@@ -2,10 +2,9 @@
 
 # v4 artifacts, reports, project walker, CLI/client and cancellation spike
 
-Date: 2026-12-29. Host: Linux x64, Node v22.23.4. Monorepo baseline
-`b3dc69e9f780bc1b52392e1f3f8631ef22e77e04`; existing built standalone output
-at `/home/adminnna/Documents/commodore-mcp` HEAD `341caac`, `VERSION` and
-`package.json` `3.0.0`, untouched (`?? docs/ROADMAP_V4.md` only).
+Date: 2026-12-29. Host: Linux x64, Node v22.23.4. Historical standalone
+baseline HEAD `341caac`, `VERSION` and `package.json` `3.0.0`, untouched
+(`?? docs/ROADMAP_V4.md` only).
 
 This spike records probe observations and fixes from `docs/ROADMAP_V4.md` §0.7,
 §0.8, §2.2, §2.3, §2.4, §2.5, §5.2.3, §5.4.1, §5.4.5, §5.4.6, §6.3.2,
@@ -19,9 +18,9 @@ and were deleted in `finally` (`cleaned: true`); workspace logs are gitignored.
 
 ## 1. Filesystem and artifact path probes
 
-Existing built standalone compiled `ArtifactStore` was required from
-`/home/adminnna/Documents/commodore-mcp/dist/core/main/vice/artifacts.js`
-(generated from `src/main/vice/artifacts.ts`) so no source was modified.
+Existing built compiled `ArtifactStore` was required from repository-relative
+`dist/core/main/vice/artifacts.js` (compiled from
+`src/core/main/vice/artifacts.ts`) so no source was modified.
 
 ```text
 node /tmp/opencode/task4-probes/paths.mjs
@@ -82,8 +81,8 @@ node /tmp/opencode/task4-probes/nul-vector-probe.mjs
 # message="Artifact path must not contain NUL bytes."
 ```
 
-Evidence: `.superpowers/sdd/2026-12-29-commodore-mcp-v4/task-4-nul-probe.json`;
-the temp `/tmp/opencode/task4-nul-probe-*` directory was cleaned up
+Evidence was recorded in gitignored local probe logs; the temp
+`/tmp/opencode/task4-nul-probe-*` directory was cleaned up
 (`cleaned: true`). A path validator must reject the actual U+0000 byte by the
 NUL rule, not incidentally as an outside/traversal or literal-name error.
 
@@ -141,7 +140,7 @@ the roadmap.
 ## 3. Project walker and pagination probes (620-file fixture)
 
 Probed the existing bounded walker from standalone compiled
-`dist/core/main/project/files.js` (generated from `src/main/project/files.ts`):
+`dist/core/main/project/files.js` (compiled from `src/core/main/project/files.ts`):
 
 ```text
 node /tmp/opencode/task4-probes/walker.mjs
@@ -364,24 +363,24 @@ tool contract defines one.
 
 ## 6. CLI and MCP client contract probe
 
-Existing built standalone output at `/home/adminnna/Documents/commodore-mcp`
-was probed without modifying it (standalone HEAD `341caac`, only
-`?? docs/ROADMAP_V4.md`; `VERSION`/`package.json` `3.0.0`):
+Existing built standalone output at repository-relative `dist/main.js` was
+probed without modifying it (HEAD `341caac`, only `?? docs/ROADMAP_V4.md`;
+`VERSION`/`package.json` `3.0.0`):
 
 ```text
-node /home/adminnna/Documents/commodore-mcp/dist/main.js --version
+node dist/main.js --version
 # stdout: 3.0.0   exit 0   stderr empty
 # shorthand documented contract: node dist/main.js --version
 
-node /home/adminnna/Documents/commodore-mcp/dist/main.js --help
+node dist/main.js --help
 # exit 0, 89 lines; contains --project, --entry, --toolchain, --machine,
 # --headless, --windowed, --verbose, --read-only, --project-write, --agent,
 # --artifact-dir, --emulator-control, --full, --help, --version
 
-node /home/adminnna/Documents/commodore-mcp/dist/main.js serve
+node dist/main.js serve
 # exit 1, stderr: The serve command requires --project <dir>.
 
-node /home/adminnna/Documents/commodore-mcp/dist/main.js --bogus
+node dist/main.js --bogus
 # exit 1, stderr: Unknown option "--bogus"; run --help for the supported flags.
 ```
 
@@ -399,7 +398,7 @@ MCP probe script:
 
 ```text
 node /tmp/opencode/task4-probes/cli.mjs
-# spawns node /home/adminnna/Documents/commodore-mcp/dist/mcp/main.js
+# spawns node dist/mcp/main.js
 #   --project <temp project> <profile flags> with isolated HOME/XDG under
 #   /tmp/opencode; sends initialize (protocolVersion 2025-06-18),
 #   notifications/initialized, tools/list, exit.
@@ -410,8 +409,8 @@ Observed `initialize`:
 ```text
 protocolVersion = "2025-06-18"
 capabilities = {"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false}}
-serverInfo = {"name":"commodore-studio","version":"3.0.0"}
-instructions = "Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore Studio."
+serverInfo = {"name":"commodore-mcp","version":"3.0.0"}
+instructions = "Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore MCP."
 ```
 
 Observed `tools/list`: each tool projects exactly `name`, `description`,

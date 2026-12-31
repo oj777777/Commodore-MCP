@@ -239,7 +239,7 @@ describe('initialize lifecycle', () => {
       'Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore MCP.'
     )
     expect(result.instructions).toContain('Commodore MCP')
-    expect(result.instructions).not.toContain('Commodore Studio')
+    expect(result.instructions).not.toContain(['Commodore', 'Studio'].join(' '))
     expect(server.initialized).toBe(true)
   })
 
@@ -1561,7 +1561,7 @@ describe('documentation', () => {
     ]) {
       expect(manual, flag).toContain(flag)
     }
-    expect(manual).toContain('~/.cache/commodore-studio-mcp')
+    expect(manual).toContain('~/.cache/commodore-mcp')
     expect(manual).toContain('19,656')
     expect(manual).toContain('17,095')
     expect(manual).toContain('127.0.0.1')
@@ -1571,7 +1571,7 @@ describe('documentation', () => {
     expect(manual).not.toContain('45-tool')
     expect(manual).not.toContain('unregistered until')
     expect(manual).not.toContain('registry wiring for the new v3')
-    expect(manual).toContain('commodore-studio-mcp --version\n# 4.0.0')
+    expect(manual).toContain('commodore-mcp --version\n# 4.0.0')
     expect(manual).toContain('Version 4.0.0 tools are tested against VICE 3.9')
     expect(manual).not.toContain('Version 2.0')
     expect(manual).toContain('equal_time')
@@ -1605,7 +1605,7 @@ describe('documentation', () => {
     expect(readme).toContain('batch_execute')
     expect(readme).toContain('--agent')
     expect(readme).toContain('--artifact-dir')
-    expect(readme).toContain('~/.cache/commodore-studio-mcp')
+    expect(readme).toContain('~/.cache/commodore-mcp')
     expect(readme).toMatch(/docs\/mcp-manual\.md|MANUAL\.md/)
     expect(readme).toContain('r pc=<addr>')
     expect(readme).toContain('entryResolved: false')

@@ -6,7 +6,7 @@ This guide is the normative migration reference for upgrading from Commodore MCP
 3.0.0 to 4.0.0. It mirrors every row of the v4 roadmap compatibility matrix
 (`docs/ROADMAP_V4.md` §10.2) and names each new default, compatibility opt-in
 or migration action, and item with **no opt-out**. The same matrix is repeated in
-`docs/mcp-manual.md` §10.2 and release notes.
+`MANUAL.md` §10.2 and release notes.
 
 ## Who should read this
 

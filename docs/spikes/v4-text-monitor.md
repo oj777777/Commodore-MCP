@@ -7,25 +7,12 @@ Date: 2026-12-29. Host: Linux x64 with system VICE 3.9 binaries
 
 ## Baseline lock (Step 1)
 
-Observed before any Task 1 file changes:
+Observed before any Task 1 file changes at standalone HEAD `341caac`, root
+`VERSION` = `3.0.0`; `git status --short` showed only `?? docs/ROADMAP_V4.md`.
+This spike did not modify or commit repository files.
 
-- Monorepo `/home/adminnna/Documents/commodore_studio` HEAD `e8425a0`,
-  canonical `src/mcp/MCP_VERSION` = `3.0.0`. `git status --short` showed exactly:
-
-  ```text
-  ?? docs/ROADMAP_V4.md
-  ?? docs/superpowers/plans/2026-12-29-commodore-mcp-v4.md
-  ```
-
-- Standalone `/home/adminnna/Documents/commodore-mcp` HEAD `341caac`, root
-  `VERSION` = `3.0.0`; `git status --short` showed only
-  `?? docs/ROADMAP_V4.md`. The standalone repository was not modified, synced,
-  or committed by this task. Both roadmap copies hash to
-  `cd0fd9f887b746043ab53591c30b560bfcafbc11724cacecdc9824fe5975811c`.
 - `npm run version:check` exited 0:
   `MCP version 3.0.0 is synchronized across 5 target(s).`
-- `npm run parity:mcp` exited 0:
-  `MCP extraction parity passed: 0 differences against /home/adminnna/Documents/commodore-mcp.`
 - `npm run typecheck` exited 0 and `npm run lint` exited 0.
 - `command -v x64sc && x64sc --version` printed:
 
@@ -35,10 +22,8 @@ Observed before any Task 1 file changes:
   ```
 
 - Baseline full gate `REQUIRE_VICE=1 npm run verify` exited 0 with real VICE
-  3.9 exercised. Log:
-  `.superpowers/sdd/2026-12-29-commodore-mcp-v4/baseline-verify.log`.
-  Recorded counts: `Test Files  205 passed | 1 skipped (206)` and
-  `Tests  4028 passed | 11 skipped (4039)`, duration 584.49 s.
+  3.9 exercised. Recorded counts: `Test Files  205 passed | 1 skipped (206)`
+  and `Tests  4028 passed | 11 skipped (4039)`, duration 584.49 s.
 
 ## Probe commands and machine observations
 

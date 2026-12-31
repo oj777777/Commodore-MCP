@@ -15,9 +15,8 @@ below are labeled **Measured** (direct probe result) or **Projected**
 
 **Scope note (coverage):** Task 3 did not probe joyport/input release before restore, VICE version mismatch policy, port-collision retry, or frame/stopwatch epoch reset; those remain fixed implementation contracts for later tasks and
 are explicit non-goals for this spike rather than claimed coverage. Saved
-workspace probe evidence is preserved in
-`.superpowers/sdd/2026-12-29-commodore-mcp-v4/task-3-probes.log` and
-`task-3-evidence-rerun.json` (gitignored logs).
+workspace probe evidence was recorded in gitignored local logs
+(`task-3-probes.log` and `task-3-evidence-rerun.json`).
 
 ## Exact probe commands
 

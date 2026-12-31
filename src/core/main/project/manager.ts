@@ -25,7 +25,7 @@ const RECENTS_MAX = 10
  */
 const STARTER_SOURCE = `* = $0801
 ;
-; main.asm — starter program created by Commodore Studio.
+; main.asm — starter program created by Commodore MCP.
 ;
 ; Build & Run assembles this file with 64tass and calls the \`main\` label via
 ; SYS, so the program must return to BASIC rather than spin forever.
@@ -78,7 +78,7 @@ function resolveUserDataDir(): string {
   const fromEnv = process.env.COMMODORE_MCP_USERDATA
   if (fromEnv) return fromEnv
   if (userDataDirOverride) return userDataDirOverride
-  return join(homedir(), 'Commodore Studio')
+  return join(homedir(), 'Commodore MCP')
 }
 
 export function createProject(dir: string, partial: Partial<ProjectConfig>): ProjectConfig {

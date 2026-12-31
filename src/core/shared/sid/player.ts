@@ -479,7 +479,7 @@ export function playerSourceFor(song: SidSong, options: PlayerSourceOptions = {}
   const title = sanitizeTitle(song.title)
 
   const lines: string[] = [
-    '; Commodore Studio SID player',
+    '; Commodore MCP SID player',
     `; Song: ${title}`,
     `; tempo: ${song.tempo} frames per row`,
     '; Song position bytes (read the running emulator):',

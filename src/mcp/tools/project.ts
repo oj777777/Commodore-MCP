@@ -88,7 +88,7 @@ export function projectTools(): McpToolDef[] {
   const openTool: McpToolDef<OpenArgs> = {
     name: 'project_open',
     description:
-      'Open a Commodore Studio project directory containing commodore-studio.json. An emulator running the previous project is stopped first.',
+      'Open a Commodore MCP project directory containing commodore-studio.json. An emulator running the previous project is stopped first.',
     parameters: {
       type: 'object',
       properties: {

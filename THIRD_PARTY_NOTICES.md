@@ -2,9 +2,9 @@
 
 # Third-Party Notices
 
-This package is the standalone subset of Commodore Studio 1.0.0. It ships no
-desktop framework and no bundled binaries; it locates the Commodore toolchain at
-run time.
+This package is the standalone Commodore MCP server. It ships no desktop
+framework and no bundled binaries; it locates the Commodore toolchain at run
+time.
 
 ## VICE
 
@@ -16,7 +16,7 @@ VICE 3.9 is licensed under GPL-2.0-or-later. Source:
 VICE's own README states that the ROM files in the C128/C64/CBM-II/DRIVES/PET/PLUS4/PRINTER/VIC20
 directories are "Copyright © by Commodore Business Machines". The ROM images are
 redistributed only as part of VICE. No separate licence is granted by Commodore
-Studio, and users are responsible for having the right to use them where they
+MCP, and users are responsible for having the right to use them where they
 live.
 
 ## 64tass

@@ -3,8 +3,8 @@
 /**
  * Dependency-free standalone lint for the commodore-mcp package.
  *
- * Upstream monorepo lint uses ESLint; the standalone package intentionally keeps
- * only TypeScript/Vitest dev dependencies, so `npm run lint` runs these checks:
+ * The standalone package intentionally keeps only TypeScript/Vitest dev
+ * dependencies, so `npm run lint` runs these checks:
  *
  *   - package.json metadata, scripts and declared dependency allowlist;
  *   - VERSION / package.json / README / MANUAL / architecture / registry test agreement;
@@ -77,7 +77,7 @@ const REQUIRED_VERIFY_COMMANDS = [
 ]
 
 // Constructed from fragments so this checker does not match its own source or
-// trip the extractor's forbidden-reference scan. The tokens name desktop
+// trip this repository's forbidden-reference scan. The tokens name desktop
 // framework packages, a host path property and a UI bundle term that cannot
 // appear in the stock-Node standalone package.
 const FORBIDDEN_REFERENCE = new RegExp(
@@ -428,7 +428,7 @@ function runCli(argv) {
   const lines = [
     `Standalone MCP lint failed with ${result.errors.length} violation(s):`,
     ...result.errors.map((error) => `  - ${error}`),
-    'Remediation: fix the listed source/generated files in the upstream monorepo, re-extract the standalone package, and run "npm run lint" again.'
+    'Remediation: fix the listed files and run "npm run lint" again.'
   ]
   process.stderr.write(`${lines.join('\n')}\n`)
   process.exitCode = 1

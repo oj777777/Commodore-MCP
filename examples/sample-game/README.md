@@ -3,7 +3,7 @@
 # Orbit Scoop — original sample game
 
 Orbit Scoop is a small, original C64 game written for this repository to
-exercise the Commodore Studio MCP 4.0.0 deterministic workflow. It is licensed
+exercise the Commodore MCP 4.0.0 deterministic workflow. It is licensed
 under **GPL-3.0-or-later**. All code, design, text and screen art in this
 directory are original to this repository; no third-party code or assets are
 included. The game is intentionally tiny so every mechanism fits in a single
@@ -65,7 +65,7 @@ Build and open the sample server (this checkout, `--full` for the sample
 workflow):
 
 ```bash
-commodore-studio-mcp --project /absolute/path/to/examples/sample-game --full --headless
+commodore-mcp --project /absolute/path/to/examples/sample-game --full --headless
 ```
 
 Expected results per MCP tool call:
@@ -121,7 +121,7 @@ Expected results per MCP tool call:
    and `performance_regression compare` while the run is active, then
    `test_report { "action": "finish", "includeImages": true, "exportPath": "reports/<runId>" }`.
    `run-sample.mjs` sets the internal child-server env
-   `COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID=orbit-scoop-v4-sample` so the run id
+   `COMMODORE_MCP_SAMPLE_REPORT_RUN_ID=orbit-scoop-v4-sample` so the run id
    is deterministic (`test_report`'s public request schema is unchanged and
    still has no user-supplied runId). Expected
    `summary: { total: 4, pass: 2, fail: 0, warn: 2 }`: the gameplay result
@@ -143,10 +143,9 @@ node examples/sample-game/scripts/run-sample.mjs \
   --out /tmp/orbit-scoop-report
 ```
 
-(`--server` accepts the built standalone `dist/main.js`, the monorepo
-`out/main/mcp.js`, or an installed `commodore-studio-mcp` executable. When
-run from the standalone package in this workspace, pass
-`--toolchain /path/to/commodore_studio/vendor/tools/linux`.)
+(`--server` accepts the built `dist/main.js` or an installed `commodore-mcp`
+executable. Pass `--toolchain /path/to/toolchain` for a local VICE/64tass
+tree.)
 
 Regenerate the README demo media and manifest from real VICE frames with:
 

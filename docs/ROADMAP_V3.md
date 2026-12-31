@@ -2,8 +2,7 @@
 
 > **Status:** revised design draft after auditing the v2 implementation and the first roadmap draft  
 > **Baseline:** standalone `commodore-mcp` main at `aae8d4e` (Commodore MCP v2 surface, 45 tools, 22 test files / 466 tests)  
-> **Upstream source:** Commodore Studio monorepo `src/mcp` + Node-safe core, extracted with `scripts/extract-mcp.mjs`  
-> **Scope:** standalone `commodore-studio-mcp` package and its upstream source. Paths below use the standalone layout (`src/core/main/...`); in the monorepo these are `src/main/...` and `src/shared/...`.
+> **Scope:** standalone `commodore-mcp` package (`src/core/main/...` and `src/core/shared/...`). Historical reconciliation notes below are retained as project history.
 
 ---
 
@@ -11,8 +10,8 @@
 
 The first draft had the right product direction, but it missed several v2 facts and internally contradicted itself. This revision corrects the following before implementation starts:
 
-1. **Source reconciliation is a prerequisite.** The standalone repo already has patches not present in the monorepo: the README heading/intro and the `run()` fix (`useMonitorLoad` for C64 `runAddress`, `withResume` around `resetEpoch`, plus `run.integration.test.ts`). Extraction currently would overwrite them. Add an extraction-parity gate and back-port them first.
-2. **Version repair needs one upstream source.** The standalone `VERSION` cannot be authored only in the generated repo. Canonical MCP version belongs in the monorepo, and extraction emits the standalone `VERSION`, generated `version.ts`, package version and docs placeholders.
+1. **Historical source reconciliation (completed).** The repository retains the README heading/intro and the `run()` fix (`useMonitorLoad` for C64 `runAddress`, `withResume` around `resetEpoch`, plus `run.integration.test.ts`) as standalone project history.
+2. **Version repair uses one local authority.** The canonical MCP version is root `VERSION`; `scripts/sync-version.mjs` updates `src/mcp/version.ts`, package metadata and README/MANUAL version markers locally.
 3. **`pal_ntsc_test` currently prefers the running PRG over the last build.** The first draft changed the default to `last_build` and claimed backward compatibility. That is false. Default must be `auto`: verified running build if present, otherwise last build; never mix execution PRG with `lastBuild` ranges.
 4. **All free-standing tests must not clobber the primary session.** Test tools (`gameplay_test`, `performance_regression`, `input_replay` replay/verify) default to an isolated temporary headless VICE session. Only explicit `target: "primary"` changes the live session.
 5. **Not every tool can share one static permission.** `input_replay` needs `read` for `list` and dynamic `emulator-control` for recording/playback; `visual_regression` needs `read` with dynamic control/write; `test_report` is `read` plus optional project export `write`. The matrix is explicit below.
@@ -32,11 +31,11 @@ The current server exposes **45 tools**: 19 v1 tools plus 26 v2 tools covering t
 
 Before new features, do these in order:
 
-1. **Reconcile upstream and standalone repositories**, back-port the existing standalone patches, and add an extraction-parity check.
+1. **Confirm the standalone baseline patches and local version authority** before new features.
 2. **Make one authoritative product version** (`3.0.0` repair for the already-shipped 45-tool v2 surface), generated across package, lockfile, MCP `serverInfo`, CLI `--version`, README and MANUAL.
 3. **Add PAL/NTSC modes** (`equal_frames`, `equal_time`, `equal_game_ticks`) with exact timing/tick contracts and caps.
 4. **Add build identity**, immutable build artifacts, and wrong-build prevention across execution, snapshots, tests and reports.
-5. **Add one-command onboarding**: `npx commodore-studio-mcp init` and `doctor`, with no-clobber config handling and honest platform checks.
+5. **Add one-command onboarding**: `npx commodore-mcp init` and `doctor`, with no-clobber config handling and honest platform checks.
 
 Then v3.0 adds ten testing/analysis tools—`gameplay_test`, `frame_budget`, `input_replay`, `raster_heatmap`, `sprite_conflicts`, `sid_analyzer`, `visual_regression`, `performance_regression`, `keyboard_matrix`, and `test_report`—plus a deterministic automated game-quality workflow, a sample project, strong real-VICE CI, and a GitHub showcase.
 
@@ -59,12 +58,12 @@ Then v3.0 adds ten testing/analysis tools—`gameplay_test`, `frame_budget`, `in
 | Area | Current state (audited) | Gap addressed by this roadmap |
 |---|---|---|
 | Version | `package.json` / `src/mcp/version.ts` / `--version` report `1.0.0`; README/MANUAL say Version 2.0 | Canonical version source, `3.0.0` repair, generated docs/lockfile, CI drift check |
-| Repo source | Standalone `commodore-mcp` has README + `run()` patches that monorepo extraction does not yet contain | Back-port patches and add extraction-parity gate |
+| Repo source | Standalone `commodore-mcp` has README + `run()` patches to preserve | Keep regression tests and local version authority; no external reconciliation gate |
 | PAL/NTSC | Equal frame count only; execution PRG = `lastOptions.prgPath ?? lastBuildPrg`; ranges = `lastBuildPrg` | `equal_time`, `equal_game_ticks`, `auto` target resolution, one verified build for PRG + ranges + identity |
 | Builds | `BuildResult` has `{ok, problems, artifacts:{prg?, labels?}}`; `build/main.prg` is mutable; no hash | `BuildIdentity`, immutable `builds/` store, hash verification, running/hot-reload identity, snapshot guard |
 | Onboarding | Checkout/build/server flags required; `toolchain install` exists but is not a guided installer; no `init`/`doctor` | `npx ... init`, `doctor`, detection, client-config print, optional smoke test |
 | Testing primitives | `screenshot`, `screen_diff`, `capture_region`, `cpu_profile`, `assert_memory`, `batch_execute`, `joystick_input`, text-buffer `type_text` | Scenarios/replay, frame budgets, heatmap, sprite/SID analysis, visual/perf regression, matrix keyboard, HTML/JSON reports |
-| CI | Push runs unit verify on Ubuntu; no real-VICE CI job; standalone CI workflow is generated by extractor | Add pinned real-VICE job, artifacts, parity/version/docs checks, release/publish workflow |
+| CI | Push runs unit verify on Ubuntu; no real-VICE CI job | Add pinned real-VICE job, artifacts, version/docs checks, release/publish workflow |
 | Docs/demo | Text-only README; no architecture diagram, sample project, demo assets | Honest demo media, screenshots, Mermaid diagram, original sample game, published real-VICE results |
 
 ### Known baseline bugs/patches to preserve
@@ -73,7 +72,7 @@ Then v3.0 adds ten testing/analysis tools—`gameplay_test`, `frame_budget`, `in
   - `ViceSession.start` uses monitor-load + READY/SYS for C64 PRGs with `breakpointAddr` **or** `runAddress`, avoiding a race with VICE `-autostart`.
   - `McpSession.buildDeps().startVice` wraps `control.resetEpoch()` in `withResume`, because the text-monitor stopwatch reset halts the CPU; otherwise `run()` leaves the CPU stopped even though it reports progress.
   - `run.integration.test.ts` proves the `runAddress` path writes a marker in real VICE.
-- **README heading patch (standalone commit `4990c4b`):** heading `# commodore-mcp`, intro “A headless Model Context Protocol server for Commodore.” The extractor README template still has the old heading and must be updated when back-porting.
+- **README heading patch (standalone commit `4990c4b`):** heading `# commodore-mcp`, intro “A headless Model Context Protocol server for Commodore.” Documentation tests pin this standalone identity.
 - **Trailing comma/tool descriptions:** the v2 registry was shortened to 45 descriptions ≤200 chars; new tools must obey the same limit and docs tests parse the §9 tables rather than substring-match prose.
 
 ---
@@ -82,30 +81,28 @@ Then v3.0 adds ten testing/analysis tools—`gameplay_test`, `frame_budget`, `in
 
 | Phase | Version | Contents | Exit criteria |
 |---|---|---|---|
-| 0 | `3.0.0` | Back-port standalone patches, canonical version, generated files, extraction parity, CI drift checks | Extracted repo equals generated output; version agrees in package/lockfile/version.ts/README/MANUAL/`--version`/`initialize`; existing v2 tests green |
+| 0 | `3.0.0` | Keep standalone patches, add canonical version authority, generated files, version/docs checks | Version agrees in package/lockfile/version.ts/README/MANUAL/`--version`/`initialize`; existing v2 tests green |
 | 1 | `3.0.0` | PAL/NTSC modes, build identity + wrong-build guard, `init`/`doctor` | New unit + real-VICE tests; install-to-first-program under 5 minutes on clean Linux; no primary-session clobber by temp tests |
 | 2 | `3.0.0` | Foundation tools: `input_replay`, `frame_budget`, `raster_heatmap`, `sprite_conflicts`, `sid_analyzer`, `keyboard_matrix` (after spike), visual baseline groundwork | Each tool has unit + real-VICE-gated tests, documented limits and permission tests |
-| 3 | `3.0.0` | `gameplay_test`, `visual_regression`, `performance_regression`, `test_report`, automated quality workflow, original sample game, GitHub presentation | Full `REQUIRE_VICE=1 npm run verify`, real-VICE CI artifacts, sample game + report, parity/version/docs gates green |
+| 3 | `3.0.0` | `gameplay_test`, `visual_regression`, `performance_regression`, `test_report`, automated quality workflow, original sample game, GitHub presentation | Full `REQUIRE_VICE=1 npm run verify`, real-VICE CI artifacts, sample game + report, version/docs gates green |
 
 Dependencies: build identity precedes all evidence-bearing tools; version repair precedes npm publishing; `keyboard_matrix` spike precedes replay keyboard support and any claim of matrix input.
 
 ---
 
-## 4. Phase 0 — source reconciliation and version authority
+## 4. Phase 0 — repository reconciliation history and version authority
 
-### 4.1 Back-port and extraction parity
+### 4.1 Repository reconciliation (historical)
 
-**Problem:** the standalone repo is a generated artifact (`scripts/extract-mcp.mjs`) but has diverged from the monorepo. The next extraction would revert the README heading and the `run()` fix (and potentially other local edits).
+**Historical note:** this standalone repository is the canonical source of truth for Commodore MCP. Earlier project history included importing files from an external desktop codebase; that relationship has been retired and no external synchronization or parity job runs against this repository.
 
-**Work:**
+**Retained local fixes:**
 
-- Back-port to monorepo source/template:
-  - README title/intro template in `scripts/extract-mcp.mjs` (and standalone README sync test expectation).
-  - C64 `runAddress` monitor-load condition in `src/main/vice/session.ts` → standalone `src/core/main/vice/session.ts`.
-  - `withResume(() => control.resetEpoch())` in `src/mcp/session.ts`.
-  - `run.integration.test.ts` and any related test expectations.
-- Add a monorepo script/CI job that runs `node scripts/extract-mcp.mjs <tmp>`, checks out/resolves the standalone repo at the expected commit, and diffs generated tracked files (excluding `dist`, `node_modules`, lockfile differences governed by npm version). Fail on drift.
-- Document the workflow: monorepo is upstream; standalone hotfixes must be back-ported or the parity job fails. Do not edit generated standalone files manually except through an explicit back-port PR.
+- README heading `# commodore-mcp` and intro “A headless Model Context Protocol server for Commodore.”
+- C64 `runAddress` monitor-load condition in `src/core/main/vice/session.ts`.
+- `withResume(() => control.resetEpoch())` in `src/mcp/session.ts`.
+- `run.integration.test.ts` and related test expectations.
+- Standalone verify, tests and packaging checks are authoritative.
 
 ### 4.2 Version consistency
 
@@ -113,8 +110,8 @@ Dependencies: build identity precedes all evidence-bearing tools; version repair
 
 **Canonical source:**
 
-- Monorepo: `src/mcp/MCP_VERSION` (strict SemVer text, e.g. `3.0.0`; renamed from `src/mcp/VERSION` so it cannot collide with `version.ts` on case-insensitive Windows filesystems) is the sole MCP product version.
-- Extractor emits standalone root `VERSION`, generated `src/mcp/version.ts` with SPDX header + “generated — do not edit”, `package.json` version, and replaces `{{version}}` placeholders in generated README/MANUAL.
+- Standalone root `VERSION` (strict SemVer text, e.g. `3.0.0`) is the sole MCP product version; avoiding `src/mcp/VERSION` prevents a case-only collision with `src/mcp/version.ts` on case-insensitive Windows filesystems.
+- `scripts/sync-version.mjs` writes `src/mcp/version.ts` with SPDX and generated headers, updates `package.json` and `package-lock.json` versions, and keeps README/MANUAL version markers synchronized.
 - Lockfile root versions are synchronized by `sync-version.mjs` / `npm install --package-lock-only`.
 - Format/schema versions (`schemaVersion: 1` for project config, build/replay/report manifests) are independent and additive.
 
@@ -125,14 +122,14 @@ Dependencies: build identity precedes all evidence-bearing tools; version repair
   - `--check`: fails on any drift; runs in `npm run verify` and release/publish.
 - `tools/list`/`initialize` `serverInfo.version`, CLI `--version`, package metadata, README/MANUAL version lines, and npm pack metadata must all match.
 - Release tags `vX.Y.Z` must match `VERSION`. `prepack`/`prepublishOnly` run build + version check; publishing uses npm provenance where available.
-- Add tests that fail for each drifted location (package, lockfile, version.ts, README, MANUAL, extractor template) and an MCP protocol test for `initialize`.
+- Add tests that fail for each drifted location (package, lockfile, version.ts, README, MANUAL) and an MCP protocol test for `initialize`.
 
 **Publishing prerequisite:**
 
-- Verify availability of npm package name `commodore-studio-mcp` (or document a scoped fallback). Add `prepack` build so `npm pack`/`npx` includes `dist`; ensure `files` includes `dist`, notices and manual; test `npm pack --dry-run`.
-- `npx commodore-studio-mcp ...` is documented only after publication; until then docs may mention `npx github:oj777777/Commodore-MCP` only if `prepare`/build from git is supported and tested.
+- Verify availability of npm package name `commodore-mcp` (or document a scoped fallback). Add `prepack` build so `npm pack`/`npx` includes `dist`; ensure `files` includes `dist`, notices and manual; test `npm pack --dry-run`.
+- `npx commodore-mcp ...` is documented only after publication; until then docs may mention `npx github:oj777777/Commodore-MCP` only if `prepare`/build from git is supported and tested.
 
-**Acceptance tests:** all version drift cases; parity extraction test; `npm pack` includes executable `bin` and built dist; protocol/CLI version checks.
+**Acceptance tests:** all version drift cases; `npm pack` includes executable `bin` and built dist; protocol/CLI version checks.
 
 ---
 
@@ -265,16 +262,16 @@ interface BuildIdentity {
 
 ### 5.3 One-command installation (`init`) and diagnostics (`doctor`)
 
-**Prerequisite:** publish `commodore-studio-mcp` with `dist/` and bin shim (see §4.2/§7.3). Until published, document local/source invocation; do not claim `npx` works from an unpublished repo.
+**Prerequisite:** publish `commodore-mcp` with `dist/` and bin shim (see §4.2/§7.3). Until published, document local/source invocation; do not claim `npx` works from an unpublished repo.
 
 **Commands:**
 
 ```text
-commodore-studio-mcp init [dir] [options]
-commodore-studio-mcp doctor [options]
-commodore-studio-mcp serve --project <dir> [options]
-commodore-studio-mcp toolchain install
-commodore-studio-mcp toolchain status
+commodore-mcp init [dir] [options]
+commodore-mcp doctor [options]
+commodore-mcp serve --project <dir> [options]
+commodore-mcp toolchain install
+commodore-mcp toolchain status
 ```
 
 **`init` options:**
@@ -734,7 +731,7 @@ Example quality JSON (use real fields; do not put a fake server version):
 6. Architecture diagram: Mermaid (with checked-in SVG fallback) `client ↔ stdio JSON-RPC ↔ registry/session ↔ control/artifacts ↔ VICE/64tass/core`.
 7. Sample project/tests: `examples/`, deterministic scenario/replay/baselines, generated `test_report` artifact.
 8. Published verification: real-VICE matrix (OS/Node/VICE versions, test counts, duration, run URL/artifacts); no hardcoded test counts unless generated/checked.
-9. Docs links: MANUAL.md, tool reference, limitations/trust model; development/extraction note.
+9. Docs links: MANUAL.md, tool reference, limitations/trust model; development workflow note.
 
 ### 8.2 Assets and honesty rules
 
@@ -749,7 +746,7 @@ Example quality JSON (use real fields; do not put a fake server version):
 
 ### 8.3 CI and release
 
-- Update CI template in `scripts/extract-mcp.mjs` and standalone generated workflow; parity gate keeps them in sync.
+- Update the standalone CI workflow and release checks.
 - Existing unit `verify` job stays fast on Ubuntu; optionally unit matrix on macOS/Windows.
 - Add **real-VICE Linux job**: install pinned VICE 3.9 and 64tass (toolchain release/cache with checksum; verify license notices), run `REQUIRE_VICE=1 npm run verify`, run sample scenarios/report, upload test output/JUnit/JSON/HTML/screenshots; Linux only until real-VICE archives exist elsewhere. Serialize real-VICE tests via `withViceLock`; configure timeouts for VICE lock budget; no network in unit tests.
 - Release workflow: `version:check`, typecheck/lint/tests, `npm pack --dry-run`, build, provenance publish, tag `vX.Y.Z` matching `VERSION`, GitHub release; clean-container smoke (`init --yes`, `doctor --smoke`, build/run sample) where feasible.
@@ -759,17 +756,17 @@ Example quality JSON (use real fields; do not put a fake server version):
 
 ## 9. Architecture, artifacts and cross-cutting changes
 
-### 9.1 Modules (standalone paths; monorepo equivalents)
+### 9.1 Modules (standalone paths)
 
 | Area | Files (proposed) |
 |---|---|
-| Version/parity | `VERSION`, `scripts/sync-version.mjs`, generated `src/mcp/version.ts`; monorepo `src/mcp/MCP_VERSION`, extractor template + parity script |
+| Version sync | `VERSION`, `scripts/sync-version.mjs`, generated `src/mcp/version.ts` |
 | Build identity | `src/core/shared/types.ts` (`BuildIdentity`), `src/core/main/build/identity.ts`, `orchestrator.ts`, `src/core/main/vice/artifacts.ts` (`builds` kind), `session.ts`, `control.ts`, `src/mcp/tools/build.ts`, `emulator.ts`, `reload.ts`, snapshot/audio/capture manifest writers |
 | PAL/NTSC | `src/core/main/vice/palNtsc.ts`, `src/mcp/tools/palNtsc.ts`, project config `testing` schema |
 | CLI/onboarding | `src/mcp/cli.ts`, `main.ts`, new `init.ts`/`doctor.ts` or core onboarding modules |
 | v3 tools | New core modules `{gameplay,frameBudget,replay,rasterHeatmap,spriteConflicts,sidAnalyzer,visualRegression,performanceRegression,keyboardMatrix,testReport}.ts` + `src/mcp/tools/*.ts` + tests; registry 55 |
 | Keyboard spike | Probe/adapter isolated behind capability check; no unverified backend claims |
-| Packaging | `scripts/extract-mcp.mjs` allowlist/templates/version injection; docs/manual updates; GitHub templates |
+| Packaging | package/files manifests, docs/manual updates, GitHub templates |
 
 ### 9.2 Artifact layout and retention
 
@@ -793,7 +790,7 @@ Example quality JSON (use real fields; do not put a fake server version):
 
 ### 9.3 Registry/docs/batch
 
-- Registry tests update 45→55; descriptions ≤200 chars; JSON object schemas; exact permissions from §6.0; docs tests parse manual tables and compare against registry; extractor/README/MANUAL version placeholders sync-checked.
+- Registry tests update 45→55; descriptions ≤200 chars; JSON object schemas; exact permissions from §6.0; docs tests parse manual tables and compare against registry; README/MANUAL version markers sync-checked.
 - `batch_execute`: keep exact allowlist; new tools initially rejected; add only stateless measurement/read tools after explicit review; never `gameplay_test`, `test_report`, or recursive tools; per-step permission checks remain.
 - `project_analyze` and all manifests/docs include build identity where relevant; legacy manifests without identity handled with explicit warnings.
 
@@ -805,8 +802,8 @@ Example quality JSON (use real fields; do not put a fake server version):
 2. **Fake-host orchestration tests** for tool lifecycle, cleanup, errors, limits, primary-session isolation, checkpoint deletion, image caps, batch rules.
 3. **Real-VICE integration tests** with existing `requireViceWhenDemanded()`/`hasWorkingVice()` and `withViceLock`; `REQUIRE_VICE=1` makes unavailable VICE a hard failure. Avoid parallel heavy VICE runs; use documented lock/timeout budget.
 4. **Sample test suite** under `examples/` with deterministic scenario, replay, visual baselines, benchmark, and generated report; run in real-VICE CI.
-5. **Protocol/packaging/parity** tests: 55 tools, version sync, extractor parity against standalone, standalone build/test, README/MANUAL sync, `npm pack`.
-6. **CI gates:** unit verify, real-VICE verify, parity/version/docs checks, standalone extraction compile/test, artifacts. No network in unit tests; real-VICE uses local pinned VICE.
+5. **Protocol/packaging** tests: 55 tools, version sync, standalone build/test, README/MANUAL sync, `npm pack`.
+6. **CI gates:** unit verify, real-VICE verify, version/docs checks, standalone build/test, artifacts. No network in unit tests; real-VICE uses local pinned VICE.
 7. **Platforms/machines:** C64 first-class; C128 where shared VIC-II/SID features exist; VIC-20/PET/Plus4 capability responses for unsupported tools; document untested platforms (macOS/Windows real VICE) honestly.
 8. **Definition of done per task:** failing test first, implementation, targeted tests + typecheck + lint, real-VICE proof where claimed, full verify green, docs/manual updated, no new deps, no hidden deviations.
 
@@ -816,12 +813,12 @@ Example quality JSON (use real fields; do not put a fake server version):
 
 | Risk / decision | Impact | Handling |
 |---|---|---|
-| Standalone/monorepo drift | Next extraction reverts hotfixes | Back-port now; extraction-parity gate; document source of truth |
-| Version source drift | Clients see wrong version; npm/tag mismatch | Canonical `src/mcp/MCP_VERSION`, generated outputs, `sync-version --check` in verify/release |
+| Source drift / local edit regression | Stale generated files or docs could revert fixes | Keep standalone repo canonical; regression tests pin patches |
+| Version source drift | Clients see wrong version; npm/tag mismatch | Canonical root `VERSION`, generated outputs, `sync-version --check` in verify/release |
 | `equal_time` rounding/caps | Different frame counts; long runs | Nearest rounding + residue; explicit max frame/seconds; per-standard budget and docs note total time |
 | `equal_game_ticks` checkpoint cost/accuracy | Slow or missed ticks | Real-VICE spike first; checkpoint counting with exact contract; no silent sampling; maxFrames/error |
 | Build store pruning/references | Missing baseline/replay evidence | Pins/copies for performance baselines; informational build for visual; explicit missing-artifact errors |
-| `run()`/reset start behavior | Existing standalone fix could regress | Back-port + regression tests in monorepo/extracted repo |
+| `run()`/reset start behavior | Existing standalone fix could regress | Regression tests in the standalone repository |
 | Test tools disturbing primary | Nondeterminism/user disruption | Isolated temp target default for gameplay/performance/replay; explicit primary only |
 | `keyboard_matrix` VICE 3.9 feasibility | Feature may be impossible via public API | Spike first; capability error if unsupported; adapter if verified; never fake success |
 | `raster_heatmap` `chis` depth/overhead | Misleading accuracy/performance | Method/resolution/coverage reported; spike bounds; PC sampled mode honest; cap frames/lines |
@@ -840,8 +837,8 @@ Example quality JSON (use real fields; do not put a fake server version):
 ## 12. Suggested issue breakdown
 
 **Phase 0 — reconciliation/version repair**
-- [ ] Back-port standalone README heading and `run()` fixes to monorepo; add extraction-parity job to match standalone tracked files.
-- [ ] Add canonical `src/mcp/MCP_VERSION` + extractor emission + `sync-version.mjs --write/--check`; repair package/lock/version.ts/README/MANUAL/serverInfo/CLI to `3.0.0`; tests for drift.
+- [ ] Keep standalone README heading and `run()` regression tests green; rely on standalone verification as authoritative.
+- [ ] Add local `VERSION` + `sync-version.mjs --write/--check`; repair package/lock/version.ts/README/MANUAL/serverInfo/CLI to `3.0.0`; tests for drift.
 - [ ] npm publish readiness: `prepack`, `npm pack --dry-run`, name check/fallback, version/tag release checks.
 
 **Phase 1 — v2.1**
@@ -849,7 +846,7 @@ Example quality JSON (use real fields; do not put a fake server version):
 - [ ] `pal_ntsc_test` `auto`/`running`/`last_build`/`build_id` resolution + hash verification + `primaryBuild` warning/refusal.
 - [ ] `pal_ntsc_test` `equal_frames`/`equal_time`/`equal_game_ticks` contracts, caps, math, real-VICE proof; project `testing.gameTick` schema.
 - [ ] `init` and `doctor` commands, config print/no-clobber/force, smoke, JSON, docs/tests.
-- [ ] Phase 1 real-VICE regression suite + full verify + standalone extraction parity.
+- [ ] Phase 1 real-VICE regression suite + full standalone verify.
 
 **Phase 2 — v3 foundation tools**
 - [ ] `input_replay` format/record/play/verify/delete + keyboard capability gating + artifacts/tests.
@@ -868,7 +865,7 @@ Example quality JSON (use real fields; do not put a fake server version):
 - [ ] Registry 55 tools, MANUAL/README/docs/tests/permissions/batch policy final; version `3.0.0`.
 - [ ] `examples/` original sample game + deterministic scenario/replay/visual baselines/benchmark/report.
 - [ ] README hero/demo/screenshots/Mermaid/published real-VICE results; CI real-VICE job + npm release workflow.
-- [ ] Full `REQUIRE_VICE=1 npm run verify`, extraction parity/build/test, tag `v3.0.0`.
+- [ ] Full `REQUIRE_VICE=1 npm run verify`, build/test, tag `v3.0.0`.
 
 ---
 

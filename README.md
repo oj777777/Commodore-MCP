@@ -3,10 +3,9 @@
 # commodore-mcp
 
 A headless [Model Context Protocol](https://modelcontextprotocol.io) server for Commodore. Version 4.0.0 exposes 62 tools that let an MCP client write 6502
-or BASIC, build a project, run it in VICE, and debug or test it deterministically
-— without opening the desktop application. It speaks newline-delimited JSON-RPC
-over stdio and is generated from the Commodore Studio repository; do not edit
-this package by hand.
+or BASIC, build a project, run it in VICE, and debug or test it deterministically.
+It speaks newline-delimited JSON-RPC over stdio and is maintained directly in
+this standalone repository.
 
 [![CI](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
 [![real-VICE CI](https://img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass-blue)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
@@ -89,10 +88,10 @@ checkout, a local `npm pack` tarball or `npm link`.
 ```bash
 npm ci
 npm run build
-npm link            # puts commodore-studio-mcp on PATH
+npm link            # puts commodore-mcp on PATH
 # or build and install a local tarball:
 npm pack
-npm install -g ./commodore-studio-mcp-4.0.0.tgz
+npm install -g ./commodore-mcp-4.0.0.tgz
 ```
 
 Run `init` and `doctor` before connecting a client. `init` checks the host,
@@ -101,9 +100,9 @@ VICE, and prints the client configuration without writing client files unless
 `--write-client-config` is passed:
 
 ```bash
-commodore-studio-mcp init ~/projects/hello-c64 --yes --smoke
-commodore-studio-mcp doctor --project ~/projects/hello-c64 --smoke
-commodore-studio-mcp --project ~/projects/hello-c64 --full
+commodore-mcp init ~/projects/hello-c64 --yes --smoke
+commodore-mcp doctor --project ~/projects/hello-c64 --smoke
+commodore-mcp --project ~/projects/hello-c64 --full
 ```
 
 `init --yes` scaffolds `commodore-studio.json` and a minimal `main.asm` (or
@@ -113,8 +112,8 @@ to build. Point the client at the absolute project path:
 ```json
 {
   "mcpServers": {
-    "commodore-studio": {
-      "command": "commodore-studio-mcp",
+    "commodore-mcp": {
+      "command": "commodore-mcp",
       "args": ["--project", "/home/you/projects/hello-c64", "--full"]
     }
   }
@@ -126,10 +125,10 @@ opencode uses the same server under its `mcp` key:
 ```json
 {
   "mcp": {
-    "commodore-studio": {
+    "commodore-mcp": {
       "type": "local",
       "command": [
-        "commodore-studio-mcp",
+        "commodore-mcp",
         "--project",
         "/home/you/projects/hello-c64",
         "--project-write",
@@ -165,7 +164,7 @@ errors name the enabling flag (`--emulator-control` or `--agent`, `--full` or
 `--agent`, and `--project-write`).
 
 Other useful flags: `--artifact-dir <dir>` replaces the default artifact root
-`~/.cache/commodore-studio-mcp/<project-hash>/`; `--entry <file>` picks the
+`~/.cache/commodore-mcp/<project-hash>/`; `--entry <file>` picks the
 source to build; `--machine` overrides the project machine (`c64`, `c128`,
 `vic20`, `pet`, `plus4`); `--headless` hides the emulator window on Linux and
 macOS; `--verbose` writes diagnostics to stderr. Artifacts stay under
@@ -258,12 +257,11 @@ for commit `bbf5d7b` passed both 3.0.0 jobs (not a 4.0.0 CI claim):
 Current 4.0.0 local pre-release evidence (Ubuntu Linux x64, Node.js 22.23.4,
 VICE 3.9, 64tass 1.60.3243), pinned VICE/64tass checksums, measured versus
 projected fork/timing figures and coverage denominators are recorded in
-[`docs/verification.md`](docs/verification.md). The monorepo and generated
-standalone package run the pinned real-VICE zero-skip gates, extraction parity,
-pack dry-run and stdio smoke checks; no future 4.0.0 CI run URL is claimed
-before push.
+[`docs/verification.md`](docs/verification.md). This standalone repository runs
+the pinned real-VICE zero-skip gates, pack dry-run and stdio smoke checks; no
+future 4.0.0 CI run URL is claimed before push.
 
-The generated CI workflow (`ci.yml`) keeps the fast unit matrix and adds a
+The CI workflow (`ci.yml`) keeps the fast unit matrix and adds a
 Linux-only real-VICE job that builds VICE 3.9 and 64tass 1.60.3243 from pinned
 SHA-256 source archives, records the VICE/64tass versions, runs
 `REQUIRE_VICE=1 npm run verify` with JUnit XML and JSON reporter output, runs
@@ -271,8 +269,7 @@ SHA-256 source archives, records the VICE/64tass versions, runs
 tests, runs the sample scenario/report workflow, and uploads JUnit XML, JSON,
 HTML reports and screenshots; a nightly/manual job runs the long
 30k/180k/1e6-frame, 500-trial snapshot_fork, long SID compare and 50-cold wait
-workloads behind `RUN_LONG_VICE_TESTS=1`. The generated release workflow
-(`release.yml`) checks clean-tree `VERSION`/tag agreement (v4.0.0),
+workloads behind `RUN_LONG_VICE_TESTS=1`. The release workflow (`release.yml`) checks clean-tree `VERSION`/tag agreement (v4.0.0),
 typecheck/lint/build/tests, pinned real-VICE zero-skip evidence,
 `npm pack --dry-run` required files (including `docs/migration-v4.md` and
 v4 spikes), a gated `--provenance` npm publish, a GitHub release and a
@@ -281,21 +278,21 @@ clean-container smoke. The package remains **not published to npm**.
 ## Toolchain
 
 The server resolves VICE and 64tass in this order: `--toolchain <dir>`, the
-`COMMODORE_STUDIO_TOOLCHAIN` environment variable, the per-user cache, a
+`COMMODORE_MCP_TOOLCHAIN` environment variable, the per-user cache, a
 checkout's `vendor/tools` directory, then `PATH`; explicit
-`COMMODORE_STUDIO_VICE_PATH`, `COMMODORE_STUDIO_64TASS_PATH` and
-`COMMODORE_STUDIO_PETCAT_PATH` overrides take precedence for lookups. VICE ROM
+`COMMODORE_MCP_VICE_PATH`, `COMMODORE_MCP_64TASS_PATH` and
+`COMMODORE_MCP_PETCAT_PATH` overrides take precedence for lookups. VICE ROM
 data is read from the standard VICE data directory.
 
 ```bash
-commodore-studio-mcp toolchain status
-commodore-studio-mcp toolchain install
+commodore-mcp toolchain status
+commodore-mcp toolchain install
 ```
 
 `toolchain install` downloads the pinned VICE 3.9 and 64tass builds from the
 repository's `toolchain-v3.9` release after verifying the published SHA-256
 checksums. The published archive is Linux x64 today; on other platforms pass
-`--toolchain` or set `COMMODORE_STUDIO_TOOLCHAIN`.
+`--toolchain` or set `COMMODORE_MCP_TOOLCHAIN`.
 
 ## Limits and trust
 
@@ -370,13 +367,12 @@ npm test
 npm run verify
 ```
 
-This repository is generated from the Commodore Studio monorepo by
-`scripts/extract-mcp.mjs`; do not hand-edit generated files. Back-port changes
-to the upstream source, re-extract, and verify extraction parity and
-`REQUIRE_VICE=1 npm run verify` (the unit suite requires no network). The
-standalone package intentionally keeps only TypeScript/Vitest dev dependencies:
-`npm run lint` runs `scripts/lint-mcp.mjs`, a dependency-free static checker for
-JavaScript syntax, SPDX headers, forbidden desktop/host references and
-package/VERSION/tool-count consistency; ESLint still runs in the upstream
-monorepo CI. `prepack` runs build and version checks; nothing is published to
-npm until credentials and the release workflow are explicitly used.
+This standalone repository is the canonical source of truth for Commodore MCP;
+edit source, tests, scripts, workflows and documentation directly here. Run
+`REQUIRE_VICE=1 npm run verify` for the full real-VICE gate (the unit suite
+requires no network). The package intentionally keeps only TypeScript/Vitest dev
+dependencies: `npm run lint` runs `scripts/lint-mcp.mjs`, a dependency-free
+static checker for JavaScript syntax, SPDX headers, forbidden desktop/host
+references and package/VERSION/tool-count consistency. `prepack` runs build and
+version checks; nothing is published to npm until credentials and the release
+workflow are explicitly used.

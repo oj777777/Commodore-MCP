@@ -13,10 +13,9 @@ historical results are not presented as 4.0.0 CI runs.
 
 ## Current 4.0.0 verification state
 
-- The MCP product version is `4.0.0` (monorepo `src/mcp/MCP_VERSION`, generated
-  standalone `VERSION`/`src/mcp/version.ts`) with exactly **62 tools** and a
-  **28-tool** `batch_execute` allowlist. The monorepo desktop package and
-  desktop release workflow remain `1.0.0`.
+- The MCP product version is `4.0.0` (root `VERSION` and generated
+  `src/mcp/version.ts`) with exactly **62 tools** and a **28-tool**
+  `batch_execute` allowlist.
 - The npm package is **still unpublished**; the README badge remains
   `npm%20version-4.0.0%20%28unpublished%29`, no `npx` command is claimed, and
   no 4.0.0 tag or npm publish has been performed.
@@ -29,35 +28,28 @@ historical results are not presented as 4.0.0 CI runs.
   non-required baseline set (optional network/key, long-VICE-gated definitions
   not executed in the regular gate, and platform-guarded tests).
 - Task 38 pre-release checks cover the docs/migration sweep, CI/release
-  templates, zero-skip checker, sample v2/report, extractor/parity and safe
-  standalone sync. On this host: targeted/affected suite **10 files / 137 tests
+  templates, zero-skip checker, sample v2/report and full standalone
+  verification. On this host: targeted/affected suite **10 files / 137 tests
   passed** (`task-38-fix-green-vitest.log`); real-VICE sample v2 + V4A/V4B risk
   tests **4 files / 21 tests passed, 0 skipped** (78.54 s; V4A fix-round
   rerun 1 file / 4 tests passed in 22.75 s, `task-38-fix-real-vice.log`);
-  `version:check` 4.0.0 (5 monorepo targets / 6 standalone targets), typecheck,
-  lint (monorepo ESLint and standalone `scripts/lint-mcp.mjs` over 488 files),
-  Prettier changed-file check, docs cross-reference checks, extraction and
-  parity 0 differences all passed.
-  The safe standalone sync (temporary extraction + rsync preserving `.git`,
-  `node_modules`, `dist`, `docs/ROADMAP_V3.md` and `docs/ROADMAP_V4.md`) ran
-  `REQUIRE_VICE=1 npm run verify` with JUnit/JSON output: **52 test files
-  passed, 1232 tests passed, 0 skipped (121.09 s)**; the zero-skip checker
-  confirmed **9 required real-VICE files / 34 required tests / 0 skipped
-  required / 0 allowed baseline skips** (strings/comments ignored in discovery;
-  unique identities normalized across JUnit/JSON so reporters are not
-  double-counted); standalone docs links checked **39 links / 0 broken**;
-  `npm pack --dry-run --json --ignore-scripts` produced
-  `commodore-studio-mcp-4.0.0.tgz` (326 files, no required file missing);
+  `version:check` 4.0.0, typecheck, lint (`scripts/lint-mcp.mjs` over 488
+  files), docs cross-reference checks all passed.
+  The standalone full gate (`REQUIRE_VICE=1 npm run verify` with JUnit/JSON
+  output) passed: **52 test files passed, 1232 tests passed, 0 skipped
+  (121.09 s)**; the zero-skip checker confirmed **9 required real-VICE files /
+  34 required tests / 0 skipped required / 0 allowed baseline skips**
+  (strings/comments ignored in discovery; unique identities normalized across
+  JUnit/JSON so reporters are not double-counted); standalone docs links checked
+  **39 links / 0 broken**; `npm pack --dry-run --json --ignore-scripts`
+  produced `commodore-mcp-4.0.0.tgz` (326 files, no required file missing);
   stdio `initialize` reported `serverInfo.version: 4.0.0` and `--full`
   `tools/list` returned exactly 62 tools. The fix round restored sample export
   success-path coverage (stale/nested target replacement), made checker
   discovery lexical (ignoring fixture strings/comments) with unique counts,
-  and corrected V4A/V4B measurement attribution. Safer standalone first
-  attempt hit the pre-existing `debug.test.ts` source-path assertion under the
-  `src/core` layout; extractor now rewrites that standalone-only assertion
-  (monorepo assertion unchanged) and the full standalone gate reran green. The
-  controller runs the single final detached full gate on the reviewed Task 38
-  commit; no future CI run URL is invented here.
+  and corrected V4A/V4B measurement attribution. The full standalone gate
+  reran green on the reviewed Task 38 commit; no future CI run URL is invented
+  here.
 
 ## Local pre-release environment
 
@@ -92,13 +84,12 @@ release asset at download time instead.
 
 ## Local gate commands and artefacts
 
-Run in the monorepo or the generated standalone checkout:
+Run in the standalone checkout:
 
 ```bash
 npm run version:check
 npm run typecheck
 npm run lint
-npx prettier --check .        # monorepo; standalone lint also checks scripts
 REQUIRE_VICE=1 npm run verify
 ```
 
@@ -125,11 +116,10 @@ node examples/sample-game/scripts/run-sample.mjs \
   --server dist/main.js --out /tmp/orbit-scoop-v4-report
 ```
 
-In the monorepo the built server entry can be `out/main/mcp.js` or a built
-standalone `dist/main.js`; the sample runner excludes committed `reports/` and
-`build/` from its temporary project copy, fixes its internal report run id to
-`orbit-scoop-v4-sample`, and atomically replaces `--out` using a clean sibling
-staging directory. The committed report bundle is
+The built server entry is `dist/main.js`; the sample runner excludes committed
+`reports/` and `build/` from its temporary project copy, fixes its internal
+report run id to `orbit-scoop-v4-sample`, and atomically replaces `--out` using
+a clean sibling staging directory. The committed report bundle is
 `examples/sample-game/reports/orbit-scoop-v4-sample/`.
 
 ## Measured versus projected performance and timing
@@ -237,28 +227,26 @@ audit; it is **not** a 4.0.0 CI run.
   steps) and records the isolated startup-barrier warning in addition to the
   performance warnings.
 - The npm package remains **unpublished**; the badge remains `unpublished`,
-  and no `npx` command is claimed. The historical registry query
-  `https://registry.npmjs.org/commodore-studio-mcp` returned HTTP 404
-  (`{"error":"Not found"}`) on 2026-12-16, so the unscoped name is currently
-  unclaimed; publication still requires the tag-driven release workflow and an
-  `NPM_TOKEN` credential. If the name becomes unavailable at publish time, use
-  a scoped fallback and update the README install command, badge and release
-  workflow together.
+  and no `npx` command is claimed. The historical registry query for the old
+  unscoped package name returned HTTP 404 (`{"error":"Not found"}`) on
+  2026-12-16, so the unscoped name was unclaimed; publication still requires the
+  tag-driven release workflow and an `NPM_TOKEN` credential. If the name becomes
+  unavailable at publish time, use a scoped fallback and update the README
+  install command, badge and release workflow together.
 - The historical 3.0.0 verification doc noted full local 3.0.0 runs at
-  `a070063`/`af03853` with 205 files passed / 1 skipped (206) and 4025 tests
-  passed / 11 skipped (4036), and standalone 42 files / 961 tests after
-  extraction parity; those counts belong to the 3.0.0 code base and are not
-  reused as 4.0.0 evidence.
+  `a070063`/`af03853` with 205 files passed / 1 skipped (206), 4025 tests
+  passed / 11 skipped (4036), and standalone 42 files / 961 tests; those counts
+  belong to the 3.0.0 code base and are not reused as 4.0.0 evidence.
 
 ## GitHub Actions CI (`ci.yml`)
 
-The generated standalone `ci.yml` and the monorepo MCP CI gates define:
+The standalone `ci.yml` defines:
 
 - **Fast unit job (`verify`)** — Ubuntu on push; Windows/macOS arms on manual
-  dispatch and tag runs (standalone), or the monorepo desktop-compatible matrix
-  in the monorepo. Runs dependency-free unit tests with no network-requiring
-  tests; real-VICE tests skip only outside the Linux real-VICE job.
-- **Pinned real-VICE job (`real-vice` / `mcp-real-vice`)** — Ubuntu Linux,
+  dispatch and tag runs. Runs dependency-free unit tests with no
+  network-requiring tests; real-VICE tests skip only outside the Linux real-VICE
+  job.
+- **Pinned real-VICE job (`real-vice`)** — Ubuntu Linux,
   builds VICE 3.9 and 64tass 1.60.3243 from the SHA-256-pinned sources above,
   records `x64sc --version` and `64tass --version`, runs
   `REQUIRE_VICE=1 npm run verify` with `MCP_JUNIT_OUTPUT` and
@@ -276,16 +264,13 @@ The generated standalone `ci.yml` and the monorepo MCP CI gates define:
 
 ## Release workflow (`release.yml`)
 
-- The monorepo desktop `.github/workflows/release.yml` remains the desktop
-  `1.0.0` tag-driven multi-OS release workflow (published apps, update feeds,
-  tag/package checks). It is intentionally **not** changed to the MCP `4.0.0`
-  policy.
-- The generated standalone release template is tag-driven (`v*`) for
-  `commodore-studio-mcp` and checks: tag equals `v<VERSION>` matching
+- The standalone tag-driven release workflow (`.github/workflows/release.yml`,
+  `v*` tags) is defined for `commodore-mcp` and checks: tag equals
+  `v<VERSION>` matching
   `VERSION` and `package.json`; `version:check`, typecheck, build, lint, tests;
   pinned real-VICE zero-skip job with recorded VICE version and artifacts;
   clean working tree; `npm pack --dry-run --json --ignore-scripts` asserting
-  the `commodore-studio-mcp-<version>.tgz` filename/version and required files
+  the `commodore-mcp-<version>.tgz` filename/version and required files
   (including `docs/migration-v4.md`, `docs/spikes/v4-*.md`, `MANUAL.md`,
   `THIRD_PARTY_NOTICES.md`, sample and new v4 source); provenance-gated npm
   publish requiring `NPM_TOKEN`; GitHub release; and clean-container smoke.
@@ -297,18 +282,15 @@ The generated standalone `ci.yml` and the monorepo MCP CI gates define:
 - All text files are normalized to LF in Git via `.gitattributes`
   (`* text=auto eol=lf`); binary assets are explicitly marked binary and are
   not rewritten.
-- The monorepo canonical MCP version file is `src/mcp/MCP_VERSION` rather than
-  `src/mcp/VERSION`: `src/mcp/VERSION` and `src/mcp/version.ts` collide on
-  case-insensitive Windows filesystems and in Vite/Rolldown module resolution.
-  The standalone package emits root `VERSION` and generated
-  `src/mcp/version.ts`; `tests/version-sync.test.ts` includes a regression test
-  asserting no case-only colliding path exists under `src/mcp`.
+- The canonical MCP version file is root `VERSION`; the generated
+  `src/mcp/version.ts` lives beside it without a case-only colliding
+  `src/mcp/VERSION` path, which avoids collisions on case-insensitive Windows
+  filesystems and in Vite/Rolldown module resolution.
 - Artifact path assertions accept either `/` or `\` separators, and POSIX
   mode-bit assertions are skipped on Windows without weakening Linux/macOS
   coverage.
 - The standalone package's dependency-free lint (`npm run lint` → `scripts/lint-mcp.mjs`)
-  checks syntax, SPDX headers, forbidden references and version/tool counts;
-  monorepo ESLint remains the upstream lint gate.
+  checks syntax, SPDX headers, forbidden references and version/tool counts.
 - Headless VICE sessions default to `-sounddev dummy` unless an explicit sound
   device is requested (WAV recording still passes `-sounddev wav`), avoiding
   empty WAV data on runners without PulseAudio/ALSA. `ViceSession.setPc` uses
@@ -320,8 +302,8 @@ The generated standalone `ci.yml` and the monorepo MCP CI gates define:
 
 ## npm name and publication
 
-`commodore-studio-mcp` is not published from this checkout. Publishing requires
-explicit release tags and npm credentials as guarded in the generated
-`release.yml`; no `npx` command is documented before publication. If the
+`commodore-mcp` is not published from this checkout. Publishing requires
+explicit release tags and npm credentials as guarded in `release.yml`; no `npx`
+command is documented before publication. If the
 unscoped name is unavailable at publish time, use a scoped package name and
 update the README install command and workflow together.

@@ -171,9 +171,8 @@ The Task 23 integration test
 `src/main/vice/snapshotFork.integration.test.ts` already contains the 500-trial
 8-worker smoke gated by `RUN_LONG_VICE_TESTS=1` (8 workers x 500 trials x 5
 frames). It is **not** part of the V4A bounded risk fixture and was not run in
-the regular gate. Its recorded log
-(`.superpowers/sdd/2026-12-29-commodore-mcp-v4/task-23-long-vice.log`, **5
-passed** including the long test) labels the measurements explicitly:
+the regular gate. Its recorded log (**5 passed** including the long test) labels the
+measurements explicitly:
 
 ```text
 [snapshot-fork-long] {
