@@ -95,6 +95,7 @@ import { decodeLiveScreenText } from './screenDecoder'
 import { TEXT_MONITOR_UNAVAILABLE_MESSAGE, ViceSession, type StopInfo } from './session'
 import { SymbolIndex } from './symbols'
 import type { ExecutionTraceResult } from './trace'
+import { entryAddressForBuildTarget } from '../build/entryPoint'
 
 export const GAMEPLAY_SCHEMA_VERSION = 1
 export const MIN_MAX_FRAMES = 1
@@ -1424,13 +1425,6 @@ function checkSnapshotContext(
   return warnings
 }
 
-function entryAddressFor(build: BuildIdentity, labels: Record<string, number>): number | undefined {
-  if (build.entryFile.toLowerCase().endsWith('.bas')) return undefined
-  if (build.entryAddress !== undefined) return build.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 async function verifyGameplayBuild(
   store: ArtifactStore,
@@ -2208,7 +2202,13 @@ async function createRealGameplayBackend(
         session.setRunningBuildState(context.build, 'prg')
       }
     } else {
-      const runAddress = entryAddressFor(context.build, context.labels)
+      const entryResolution = entryAddressForBuildTarget(
+        context.build,
+        context.labels,
+        deps.lastBuild
+      )
+      warnings.push(...entryResolution.warnings)
+      const runAddress = entryResolution.address
       await session.start({
         machine: context.machine,
         prgPath: context.prgPath,

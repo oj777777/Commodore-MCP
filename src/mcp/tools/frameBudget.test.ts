@@ -349,6 +349,7 @@ interface HarnessOptions extends ToolSessionOptions {
   buildPresent?: boolean
   corruptBuild?: boolean
   runningBuild?: BuildIdentity
+  omitEntryAddress?: boolean
   secondBuild?: { identity: BuildIdentity; labels?: Record<string, number>; prg?: Buffer }
 }
 
@@ -378,9 +379,9 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     toolchain: '64tass',
     prg,
     labels,
-    entryAddress: 0x0810,
+    ...(options.omitEntryAddress ? {} : { entryAddress: 0x0810 }),
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.0'
+    serverVersion: '4.0.1'
   })
   const store = new ArtifactStore({
     projectDir,
@@ -629,7 +630,7 @@ describe('frame_budget isolated target', () => {
       marker: { kind: 'pc', symbol: 'marker' }
     })
     expect(result.build).toMatchObject({ buildId: h.identity.buildId })
-    expect(result.serverVersion).toBe('4.0.0')
+    expect(result.serverVersion).toBe('4.0.1')
     expect(result.target).toBe('isolated')
     expect(result.framesRequested).toBe(2)
     expect(result.framesMeasured).toBe(2)
@@ -652,6 +653,36 @@ describe('frame_budget isolated target', () => {
     expect(created.stopCalls).toEqual([])
     expect(created.removedCheckpoints).toEqual([])
     expect(created.state).toBe('idle')
+  })
+
+  test('preserves the synthetic $0000 breakpoint path when no resolved entry address exists', async () => {
+    const sessions: ToolSession[] = []
+    const h = await makeHarness({
+      windows: 4,
+      labels: {},
+      omitEntryAddress: true
+    })
+    const tool = frameBudgetTool({
+      createSession: () => {
+        const created = new ToolSession({ windows: 4 })
+        sessions.push(created)
+        return created as unknown as never
+      }
+    })
+    const result = (await tool.execute(
+      tool.parse({
+        target: 'isolated',
+        frames: 2,
+        warmupFrames: 1,
+        marker: { kind: 'pc', address: 0x081f }
+      }),
+      h.context
+    )) as Record<string, unknown>
+    expect(result.framesMeasured).toBe(2)
+    expect(sessions).toHaveLength(1)
+    const start = sessions[0]!.startOptions[0]
+    expect(start.runAddress).toBeUndefined()
+    expect(start.breakpointAddr).toBe(0x0000)
   })
 
   test('starts the temp session from the immutable store copy with build/text options', async () => {
@@ -830,7 +861,7 @@ describe('frame_budget primary target', () => {
     })
     expect(result.target).toBe('primary')
     expect(result.build).toMatchObject({ buildId: h.identity.buildId })
-    expect(result.serverVersion).toBe('4.0.0')
+    expect(result.serverVersion).toBe('4.0.1')
     expect(result.framesMeasured).toBe(2)
     expect(h.vice.startOptions).toEqual([])
     expect(h.vice.stopCalls).toEqual([])

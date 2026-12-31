@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import { buildProject } from '../../core/main/build/orchestrator'
 import { toProjectRelative } from '../../core/main/project/files'
-import type { BuildIdentity, Problem } from '../../core/shared/types'
+import type { BuildIdentity, Problem, ResolvedEntry } from '../../core/shared/types'
 import type { McpToolDef } from './types'
 
 const noArgs = z.object({}).optional()
@@ -17,6 +17,8 @@ export interface BuildToolResult {
   prg?: string
   /** Immutable build identity written to the `builds/` artifact store. */
   build?: BuildIdentity
+  /** Additive non-hashed entry resolution metadata for the build. */
+  resolvedEntry?: ResolvedEntry
 }
 
 /**
@@ -43,7 +45,8 @@ export function buildTools(): McpToolDef[] {
           projectDir,
           entryFile,
           machine: config.machine,
-          toolchain: config.toolchain
+          toolchain: config.toolchain,
+          ...(config.runEntry !== undefined ? { runEntry: config.runEntry } : {})
         },
         ctx.session.buildDeps()
       )
@@ -57,6 +60,7 @@ export function buildTools(): McpToolDef[] {
         output.prg = toProjectRelative(projectDir, result.artifacts.prg)
       }
       if (result.artifacts.build) output.build = result.artifacts.build
+      if (result.resolvedEntry) output.resolvedEntry = result.resolvedEntry
       return output
     }
   }

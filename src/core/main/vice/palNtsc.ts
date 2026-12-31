@@ -39,6 +39,7 @@ import {
   type ResolvedPalNtscGameTicks
 } from './palNtscModes'
 import type { StopInfo, ViceSessionStartOptions } from './session'
+import { entryAddressForBuildTarget } from '../build/entryPoint'
 
 export {
   DEFAULT_MAX_GAME_FRAMES,
@@ -355,16 +356,6 @@ function rangeInRam(standard: VideoStandard, range: Range): string | undefined {
   return undefined
 }
 
-function entryAddressFor(
-  identity: BuildIdentity,
-  labels: Record<string, number>
-): number | undefined {
-  if (identity.entryFile.toLowerCase().endsWith('.bas')) return undefined
-  if (identity.entryAddress !== undefined) return identity.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 async function verifyStoredTarget(
   store: ArtifactStore,
@@ -410,7 +401,8 @@ async function resolveRunningTarget(
     )
   }
   const verified = await verifyStoredTarget(context.store, identity)
-  const entry = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+  const entry = entryResolution.address
   return {
     identity,
     prgPath: verified.prgPath,
@@ -418,7 +410,7 @@ async function resolveRunningTarget(
     machine: identity.machine,
     ...(entry !== undefined ? { runAddress: entry, breakpointAddr: entry } : {}),
     sourceResolved: 'running',
-    warnings: []
+    warnings: entryResolution.warnings
   }
 }
 
@@ -440,7 +432,8 @@ async function resolveLastBuildTarget(
   const verified = await verifyStoredTarget(context.store, identity)
   const conveniencePath = lastBuild.artifacts.prg
   if (conveniencePath !== undefined) verifyConveniencePrg(conveniencePath, identity)
-  const entry = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+  const entry = entryResolution.address
   return {
     identity,
     prgPath: verified.prgPath,
@@ -448,7 +441,7 @@ async function resolveLastBuildTarget(
     machine: identity.machine,
     ...(entry !== undefined ? { runAddress: entry, breakpointAddr: entry } : {}),
     sourceResolved: 'last_build',
-    warnings: []
+    warnings: entryResolution.warnings
   }
 }
 
@@ -468,7 +461,8 @@ async function resolveBuildIdTarget(
     throw new Error(sentence(errorMessage(error)), { cause: error })
   }
   const verified = await verifyStoredTarget(context.store, identity)
-  const entry = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+  const entry = entryResolution.address
   return {
     identity,
     prgPath: verified.prgPath,
@@ -476,7 +470,7 @@ async function resolveBuildIdTarget(
     machine: identity.machine,
     ...(entry !== undefined ? { runAddress: entry, breakpointAddr: entry } : {}),
     sourceResolved: 'build_id',
-    warnings: []
+    warnings: entryResolution.warnings
   }
 }
 

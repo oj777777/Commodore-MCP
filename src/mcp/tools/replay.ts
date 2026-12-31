@@ -909,6 +909,11 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       let handle: Awaited<ReturnType<typeof createIsolatedReplayRuntime>> | undefined
       let operationFailure: unknown
       try {
+        const freshResolvedEntry =
+          ctx.session.lastBuild?.ok === true &&
+          ctx.session.lastBuild.artifacts.build?.buildId === candidate.buildId
+            ? ctx.session.lastBuild.resolvedEntry
+            : undefined
         handle = await createIsolatedReplayRuntime({
           session,
           store,
@@ -916,6 +921,7 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
           candidateBuild: candidate,
           prgPath: resolvedCandidate.prgPath as string,
           labels: resolvedCandidate.labels as Record<string, number>,
+          ...(freshResolvedEntry !== undefined ? { resolvedEntry: freshResolvedEntry } : {}),
           ...(snapshotResolution !== undefined
             ? {
                 snapshotPath: snapshotResolution.path,
@@ -925,6 +931,11 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
               }
             : {})
         })
+        if (handle.warnings !== undefined) {
+          for (const warning of handle.warnings) {
+            if (!warnings.includes(warning)) warnings.push(warning)
+          }
+        }
         summary = await executeReplay({
           replay,
           runtime: handle.runtime,

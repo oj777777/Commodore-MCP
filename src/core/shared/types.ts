@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { z } from 'zod'
+import { validateLexicalEntryPath } from './entryPath'
 
 export type MachineId = 'c64' | 'c128' | 'vic20' | 'pet' | 'plus4'
 export type ToolchainId = '64tass' | 'kickass' | 'acme'
@@ -52,11 +53,47 @@ export interface TestingConfig {
   frameBudget?: FrameBudgetConfig
 }
 
+export type RunEntry =
+  | { kind: 'label'; label: string }
+  | { kind: 'address'; address: number }
+
+export type EntrySource =
+  | 'explicit-address'
+  | 'explicit-label'
+  | 'main'
+  | 'basic-sys'
+  | 'first-label'
+  | 'autostart'
+
+export type BasicSysReason = 'not-applicable' | 'malformed' | 'unsupported' | 'out-of-payload'
+
+export interface ResolvedEntry {
+  address: number | null
+  source: EntrySource
+  basicSysReason?: BasicSysReason
+  warnings: string[]
+}
+
+export type EntryResolutionErrorCode =
+  | 'explicit-label-missing'
+  | 'explicit-address-invalid'
+  | 'explicit-address-outside-payload'
+  | 'bas-run-entry-incompatible'
+  | 'prg-unreadable'
+
+export interface EntryResolutionError {
+  code: EntryResolutionErrorCode
+  message: string
+  file: string
+}
+
 export interface ProjectConfig {
   schemaVersion: 1
   name: string
   machine: MachineId
   toolchain: ToolchainId
+  entryFile?: string
+  runEntry?: RunEntry
   aiModel?: 'flash' | 'pro' | 'auto'
   testing?: TestingConfig
 }
@@ -74,6 +111,7 @@ export interface BuildRequest {
   entryFile: string // absolute path; .asm/.s => asm, .bas => basic
   machine: MachineId
   toolchain: ToolchainId
+  runEntry?: RunEntry
 }
 
 export interface BuildIdentity {
@@ -97,6 +135,8 @@ export interface BuildResult {
   ok: boolean
   problems: Problem[]
   artifacts: { prg?: string; labels?: Record<string, number>; build?: BuildIdentity }
+  /** Additive, non-hashed entry metadata; never persisted into BuildIdentity. */
+  resolvedEntry?: ResolvedEntry
 }
 
 /** Payload of the build:status event emitted by the main process. */
@@ -961,14 +1001,105 @@ const testingConfigSchema = z
   })
   .strict()
 
-export const projectConfigSchema = z.object({
-  schemaVersion: z.literal(1),
-  name: z.string(),
-  machine: machineIdSchema,
-  toolchain: toolchainIdSchema,
-  aiModel: z.enum(['flash', 'pro', 'auto']).optional(),
-  testing: testingConfigSchema.optional()
+export function isValidRunEntryLabel(value: string): boolean {
+  if (value.length === 0) return false
+  if (value.trim().length === 0) return false
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return false
+  }
+  return true
+}
+
+export const runEntrySchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('label'),
+      label: z
+        .string()
+        .refine(
+          (value) => isValidRunEntryLabel(value),
+          'runEntry.label must be a non-empty label without control characters or whitespace-only text.'
+        )
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('address'),
+      address: z.number().int().min(0).max(0xffff)
+    })
+    .strict()
+])
+
+export const entrySourceSchema = z.enum([
+  'explicit-address',
+  'explicit-label',
+  'main',
+  'basic-sys',
+  'first-label',
+  'autostart'
+])
+
+export const basicSysReasonSchema = z.enum([
+  'not-applicable',
+  'malformed',
+  'unsupported',
+  'out-of-payload'
+])
+
+export const resolvedEntrySchema = z.object({
+  address: z.number().int().min(0).max(0xffff).nullable(),
+  source: entrySourceSchema,
+  basicSysReason: basicSysReasonSchema.optional(),
+  warnings: z.array(z.string())
 })
+
+export const entryResolutionErrorSchema = z.object({
+  code: z.enum([
+    'explicit-label-missing',
+    'explicit-address-invalid',
+    'explicit-address-outside-payload',
+    'bas-run-entry-incompatible',
+    'prg-unreadable'
+  ]),
+  message: z.string(),
+  file: z.string()
+})
+
+const entryFileConfigSchema = z
+  .string()
+  .superRefine((value, ctx) => {
+    const result = validateLexicalEntryPath(value)
+    if (!result.ok) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: result.message })
+    }
+  })
+
+export const projectConfigSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    name: z.string(),
+    machine: machineIdSchema,
+    toolchain: toolchainIdSchema,
+    entryFile: entryFileConfigSchema.optional(),
+    runEntry: runEntrySchema.optional(),
+    aiModel: z.enum(['flash', 'pro', 'auto']).optional(),
+    testing: testingConfigSchema.optional()
+  })
+  .superRefine((value, ctx) => {
+    if (
+      value.entryFile !== undefined &&
+      value.entryFile.toLowerCase().endsWith('.bas') &&
+      value.runEntry !== undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['runEntry'],
+        message:
+          'runEntry cannot be used with a BASIC (.bas) entryFile; remove runEntry and let BASIC RUN/autostart start the program.'
+      })
+    }
+  })
 
 export const problemSchema = z.object({
   severity: problemSeveritySchema,
@@ -988,7 +1119,8 @@ export const buildRequestSchema = z.object({
   projectDir: z.string(),
   entryFile: z.string(),
   machine: machineIdSchema,
-  toolchain: toolchainIdSchema
+  toolchain: toolchainIdSchema,
+  runEntry: runEntrySchema.optional()
 })
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/)
@@ -1017,7 +1149,8 @@ export const buildResultSchema = z.object({
     prg: z.string().optional(),
     labels: z.record(z.string(), z.number()).optional(),
     build: buildIdentitySchema.optional()
-  })
+  }),
+  resolvedEntry: resolvedEntrySchema.optional()
 })
 
 export const viceStartOptionsSchema = z.object({

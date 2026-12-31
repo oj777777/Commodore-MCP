@@ -25,6 +25,7 @@ import { prepareSnapshot, restorePreparedSnapshotDetailed, type PreparedSnapshot
 import { TEXT_MONITOR_UNAVAILABLE_MESSAGE } from './sessionErrors'
 import { SymbolIndex } from './symbols'
 import type { TextMonitorClient } from './textMonitor'
+import { entryAddressForBuild } from '../build/entryPoint'
 
 /** The verified build PRG payload range used for symbol attribution. */
 export interface ProfilePayloadRange {
@@ -1249,11 +1250,21 @@ export async function runCpuProfile(
         machine = resolvedSourceBuild.machine
         videoStandard = deps.videoStandard
         if (!resolvedSourceBuild.entryFile.toLowerCase().endsWith('.bas')) {
-          const firstLabel = Object.keys(labels)[0]
-          entryAddress =
-            resolvedSourceBuild.entryAddress ??
-            labels.main ??
-            (firstLabel !== undefined ? labels[firstLabel] : undefined)
+          const lastBuild = deps.primaryLastBuild
+          const freshResolvedEntry =
+            request.target === 'isolated' &&
+            (request.source ?? 'last_build') === 'last_build' &&
+            lastBuild?.ok === true &&
+            lastBuild.artifacts.build?.buildId === resolvedSourceBuild.buildId
+              ? lastBuild.resolvedEntry
+              : undefined
+          const entryResolution = entryAddressForBuild({
+            identity: resolvedSourceBuild,
+            labels,
+            ...(freshResolvedEntry !== undefined ? { resolvedEntry: freshResolvedEntry } : {})
+          })
+          snapshotWarnings.push(...entryResolution.warnings)
+          entryAddress = entryResolution.address
           armEntry = entryAddress !== undefined
         }
       }

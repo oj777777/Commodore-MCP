@@ -45,9 +45,12 @@ import {
 import type { BasicTokenizer } from '../core/main/build/adapters/petcat'
 import { findPetcat as findPetcatImpl, PetcatAdapter } from '../core/main/build/adapters/petcat'
 import { tass64Adapter } from '../core/main/build/adapters/64tass'
+import { canonicalJson } from '../core/main/build/identity'
 import { buildProject as buildProjectImpl } from '../core/main/build/orchestrator'
 import type { ToolchainAdapter } from '../core/main/build/toolchain'
 import { probeVersion } from '../core/main/toolchain/status'
+import { discoverProjectSource } from '../core/main/project/discovery'
+import { resolveProjectSource } from '../core/main/project/sourcePath'
 import type { ViceClientOptions } from '../core/main/vice/client'
 import { ViceClient } from '../core/main/vice/client'
 import {
@@ -288,8 +291,8 @@ export interface InitResult {
   configPath: string
   actions: {
     directory: 'created' | 'existing'
-    config: 'created' | 'adopted' | 'overwritten'
-    entry: 'created' | 'adopted' | 'overwritten'
+    config: 'created' | 'adopted' | 'updated' | 'unchanged' | 'overwritten'
+    entry: 'created' | 'adopted' | 'updated' | 'unchanged' | 'overwritten'
   }
   toolchain: InitToolchainReport
   build: InitBuildReport
@@ -643,107 +646,44 @@ function entryKindFor(path: string): 'asm' | 'basic' {
   return extname(path).toLowerCase() === '.bas' ? 'basic' : 'asm'
 }
 
-function normalizeEntryPath(
-  projectDir: string,
-  raw: string
-): { absolute: string; relative: string; kind: 'asm' | 'basic' } {
-  if (raw.trim() === '' || raw.includes('\0')) {
-    throw new InitError('--entry must be a non-empty project-relative file path.', 'ENTRY')
-  }
-  if (isAbsolute(raw)) {
-    throw new InitError(
-      '--entry must be a project-relative path; pass a confined path such as main.asm.',
-      'ENTRY'
-    )
-  }
-  const absolute = resolve(projectDir, raw)
-  if (!isWithin(projectDir, absolute)) {
-    throw new InitError(
-      `Entry "${raw}" is outside the project directory; pass a confined project-relative path.`,
-      'ENTRY'
-    )
-  }
-  const extension = extname(absolute).toLowerCase()
-  if (extension !== '.asm' && extension !== '.bas') {
-    throw new InitError(`Entry "${raw}" must be an .asm or .bas source file.`, 'ENTRY')
-  }
-  return {
-    absolute,
-    relative: relative(projectDir, absolute).split(sep).join('/'),
-    kind: entryKindFor(absolute)
-  }
+const KNOWN_CONFIG_KEYS = new Set([
+  'schemaVersion',
+  'name',
+  'machine',
+  'toolchain',
+  'entryFile',
+  'runEntry',
+  'aiModel',
+  'testing'
+])
+
+interface ResolvedInitEntry {
+  absolute: string
+  relative: string
+  kind: 'asm' | 'basic'
 }
 
-function assertConfinedEntryFile(projectDir: string, absolute: string, relativePath: string): void {
-  const lexicalProject = resolve(projectDir)
-  let realProject: string
-  try {
-    realProject = canonicalizePath(lexicalProject)
-  } catch (error) {
-    throw new InitError(
-      `Could not resolve the project directory "${projectDir}" (${errorMessage(error)}); retry with a valid project path.`,
-      'ENTRY'
-    )
-  }
-  let symlink: string | null
-  try {
-    symlink = findSymlinkComponent(absolute, lexicalProject)
-  } catch (error) {
-    throw new InitError(
-      `Could not inspect entry "${relativePath}" (${errorMessage(error)}); use a confined regular source file.`,
-      'ENTRY'
-    )
-  }
-  if (symlink !== null) {
-    if (resolve(symlink) === resolve(absolute)) {
-      throw new InitError(
-        `Entry file "${relativePath}" is a symlink; use a confined regular source file.`,
-        'ENTRY'
-      )
+function resolvedInitEntry(
+  projectDir: string,
+  input: string,
+  mustExist: boolean
+): { ok: true; entry: ResolvedInitEntry } | { ok: false; message: string } {
+  const resolved = resolveProjectSource(projectDir, input, { mustExist })
+  if (!resolved.ok) return { ok: false, message: resolved.error.message }
+  return {
+    ok: true,
+    entry: {
+      absolute: resolved.source.absolutePath,
+      relative: resolved.source.relativePosixPath,
+      kind: entryKindFor(resolved.source.relativePosixPath)
     }
-    throw new InitError(
-      `Entry path "${relativePath}" traverses a symlinked directory component; use a confined regular source file.`,
-      'ENTRY'
-    )
-  }
-  let info
-  try {
-    info = lstatSync(absolute)
-  } catch {
-    throw new InitError(
-      `Entry file "${relativePath}" does not exist; create it or omit --entry to use main.asm/main.bas.`,
-      'ENTRY'
-    )
-  }
-  if (info.isSymbolicLink()) {
-    throw new InitError(
-      `Entry file "${relativePath}" is a symlink; use a confined regular source file.`,
-      'ENTRY'
-    )
-  }
-  if (!info.isFile()) {
-    throw new InitError(`Entry "${relativePath}" is not a regular file.`, 'ENTRY')
-  }
-  let realEntry: string
-  try {
-    realEntry = realpathSync(absolute)
-  } catch (error) {
-    throw new InitError(
-      `Could not resolve entry "${relativePath}" (${errorMessage(error)}); use a confined regular source file.`,
-      'ENTRY'
-    )
-  }
-  if (!isWithin(realProject, realEntry)) {
-    throw new InitError(
-      `Entry "${relativePath}" resolves outside the project directory; pass a confined project-relative path.`,
-      'ENTRY'
-    )
   }
 }
 
 interface ExistingConfigRead {
   exists: boolean
   config?: ProjectConfig
+  rawObject?: Record<string, unknown>
   error?: string
 }
 
@@ -778,73 +718,32 @@ function readExistingConfig(projectDir: string, exists: boolean): ExistingConfig
       error: `Existing ${CONFIG_FILE_NAME} is invalid (${where}${issue?.message ?? 'schema error'}); fix it or re-run init with --force to replace it.`
     }
   }
-  return { exists: true, config: validated.data }
+  return {
+    exists: true,
+    config: validated.data,
+    rawObject: isPlainObject(parsed) ? parsed : {}
+  }
 }
 
 interface InspectedTarget {
   projectDir: string
   dirExists: boolean
   finalConfig: ProjectConfig
-  configAction: 'created' | 'adopted' | 'overwritten'
+  configDocument: Record<string, unknown>
+  configAction: 'created' | 'adopted' | 'updated' | 'unchanged' | 'overwritten'
   finalEntryRelative: string
   finalEntryAbsolute: string
   entryKind: 'asm' | 'basic'
-  entryAction: 'created' | 'adopted' | 'overwritten'
+  entryAction: 'created' | 'adopted' | 'updated' | 'unchanged' | 'overwritten'
   scaffoldContent?: string
   warnings: string[]
 }
 
-function listTopLevelSources(
+async function inspectTarget(
   projectDir: string,
-  dirExists: boolean
-): { sources: string[]; symlinks: string[] } {
-  if (!dirExists) return { sources: [], symlinks: [] }
-  const sources: string[] = []
-  const symlinks: string[] = []
-  try {
-    for (const name of readdirSync(projectDir)) {
-      const extension = extname(name).toLowerCase()
-      if (extension !== '.asm' && extension !== '.bas') continue
-      let info
-      try {
-        info = lstatSync(join(projectDir, name))
-      } catch {
-        continue
-      }
-      if (info.isSymbolicLink()) symlinks.push(name)
-      else if (info.isFile()) sources.push(name)
-    }
-  } catch {
-    return { sources: [], symlinks: [] }
-  }
-  sources.sort()
-  symlinks.sort()
-  return { sources, symlinks }
-}
-
-function detectAutoEntry(
-  projectDir: string,
-  candidate: string
-): { absolute: string; relative: string; kind: 'asm' | 'basic' } | undefined {
-  const absolute = join(projectDir, candidate)
-  let info
-  try {
-    info = lstatSync(absolute)
-  } catch {
-    return undefined
-  }
-  if (info.isSymbolicLink()) {
-    throw new InitError(
-      `Entry file "${candidate}" is a symlink; use a confined regular source file.`,
-      'ENTRY'
-    )
-  }
-  if (!info.isFile()) return undefined
-  assertConfinedEntryFile(projectDir, absolute, candidate)
-  return { absolute, relative: candidate, kind: entryKindFor(absolute) }
-}
-
-function inspectTarget(projectDir: string, options: InitOptions, deps: InitDeps): InspectedTarget {
+  options: InitOptions,
+  deps: InitDeps
+): Promise<InspectedTarget> {
   let dirExists = false
   try {
     const info = statSync(projectDir)
@@ -870,40 +769,36 @@ function inspectTarget(projectDir: string, options: InitOptions, deps: InitDeps)
   if (existingConfig.exists && existingConfig.error && !options.force) {
     throw new InitError(existingConfig.error, 'CONFIG')
   }
+  const existingValid = existingConfig.exists && existingConfig.config !== undefined
+  const preservingExisting = existingValid && !options.force
 
-  // Resolve the chosen entry before deciding the config machine: with no valid
-  // config, the source's load address is a useful machine hint.
-  let chosenEntry: { absolute: string; relative: string; kind: 'asm' | 'basic' } | undefined
+  let chosenEntry: ResolvedInitEntry | undefined
   if (options.entry !== undefined) {
-    const normalized = normalizeEntryPath(projectDir, options.entry)
-    assertConfinedEntryFile(projectDir, normalized.absolute, normalized.relative)
-    chosenEntry = normalized
-  } else if (dirExists) {
-    for (const candidate of ['main.asm', 'main.bas']) {
-      const detected = detectAutoEntry(projectDir, candidate)
-      if (detected) {
-        chosenEntry = detected
-        break
-      }
+    const resolved = resolvedInitEntry(projectDir, options.entry, true)
+    if (!resolved.ok) throw new InitError(resolved.message, 'ENTRY')
+    chosenEntry = resolved.entry
+  } else if (preservingExisting && existingConfig.config?.entryFile !== undefined) {
+    const configured = existingConfig.config.entryFile
+    const resolved = resolvedInitEntry(projectDir, configured, true)
+    if (!resolved.ok) {
+      throw new InitError(
+        `Configured entryFile "${configured}" in ${join(projectDir, CONFIG_FILE_NAME)} cannot be used: ${resolved.message}`,
+        'ENTRY'
+      )
     }
-    if (!chosenEntry) {
-      const { sources, symlinks } = listTopLevelSources(projectDir, dirExists)
-      if (symlinks.length > 0 && sources.length <= 1) {
-        throw new InitError(
-          `Entry file "${symlinks[0]}" is a symlink; use a confined regular source file.`,
-          'ENTRY'
-        )
+    chosenEntry = resolved.entry
+  } else if (dirExists) {
+    const discovered = await discoverProjectSource(projectDir)
+    if (discovered.ok) {
+      chosenEntry = {
+        absolute: discovered.source.absolutePath,
+        relative: discovered.source.relativePosixPath,
+        kind: discovered.source.kind
       }
-      if (sources.length > 1) {
-        throw new InitError(
-          `Multiple source files found (${sources.join(', ')}); pass --entry <file> to choose one.`,
-          'ENTRY'
-        )
-      }
-      if (sources.length === 1 && sources[0] !== undefined) {
-        const candidate = detectAutoEntry(projectDir, sources[0])
-        if (candidate) chosenEntry = candidate
-      }
+    } else if (discovered.reason === 'multiple' || discovered.reason === 'invalid') {
+      throw new InitError(discovered.message, 'ENTRY')
+    } else if (discovered.reason === 'missing-project') {
+      throw new InitError(discovered.message, 'TARGET')
     }
   }
 
@@ -916,27 +811,23 @@ function inspectTarget(projectDir: string, options: InitOptions, deps: InitDeps)
 
   let finalConfig: ProjectConfig
   let configAction: InspectedTarget['configAction']
-  const existingValid = existingConfig.exists && existingConfig.config !== undefined
-  if (existingValid && existingConfig.config) {
-    if (options.force) {
-      const machine = explicitMachine ?? existingConfig.config.machine
-      finalConfig = createProjectConfig(existingConfig.config.name, machine)
-      configAction = 'overwritten'
-      warnings.push(`Replaced existing ${CONFIG_FILE_NAME} because --force was set.`)
-    } else {
-      if (explicitMachine && explicitMachine !== existingConfig.config.machine) {
-        throw new InitError(
-          `Existing ${CONFIG_FILE_NAME} uses machine "${existingConfig.config.machine}"; re-run init with --force to regenerate it as "${explicitMachine}".`,
-          'CONFIG'
-        )
-      }
-      finalConfig = existingConfig.config
-      configAction = 'adopted'
+  if (preservingExisting && existingConfig.config) {
+    if (explicitMachine && explicitMachine !== existingConfig.config.machine) {
+      throw new InitError(
+        `Existing ${CONFIG_FILE_NAME} uses machine "${existingConfig.config.machine}"; re-run init with --force to regenerate it as "${explicitMachine}".`,
+        'CONFIG'
+      )
     }
+    finalConfig = { ...existingConfig.config }
+    configAction = 'unchanged'
   } else if (existingConfig.exists) {
-    // Invalid config with --force replaces it; without --force was thrown above.
-    const machine = explicitMachine ?? detectedMachine ?? requestedMachine
-    finalConfig = createProjectConfig(fallbackName, machine)
+    // Invalid config with --force replaces it; valid config with --force resets it.
+    const machine =
+      existingValid && existingConfig.config
+        ? (explicitMachine ?? existingConfig.config.machine)
+        : (explicitMachine ?? detectedMachine ?? requestedMachine)
+    const name = existingValid && existingConfig.config ? existingConfig.config.name : fallbackName
+    finalConfig = createProjectConfig(name, machine)
     configAction = 'overwritten'
     warnings.push(`Replaced existing ${CONFIG_FILE_NAME} because --force was set.`)
   } else {
@@ -959,15 +850,52 @@ function inspectTarget(projectDir: string, options: InitOptions, deps: InitDeps)
       entryAction = 'overwritten'
       scaffoldContent = minimalAsmFor(finalConfig.machine)
       warnings.push(`Replaced existing ${SCAFFOLD_ENTRY} because --force was set.`)
+    } else if (preservingExisting && existingConfig.config?.entryFile === chosenEntry.relative) {
+      entryAction = 'unchanged'
     } else {
       entryAction = 'adopted'
     }
   } else {
     finalEntryRelative = SCAFFOLD_ENTRY
-    finalEntryAbsolute = join(projectDir, SCAFFOLD_ENTRY)
+    const planned = resolvedInitEntry(projectDir, SCAFFOLD_ENTRY, false)
+    if (!planned.ok) throw new InitError(planned.message, 'ENTRY')
+    finalEntryAbsolute = planned.entry.absolute
     entryKind = 'asm'
     entryAction = 'created'
     scaffoldContent = minimalAsmFor(finalConfig.machine)
+  }
+
+  finalConfig = { ...finalConfig, entryFile: finalEntryRelative }
+  if (entryKind === 'basic' && finalConfig.runEntry !== undefined) {
+    throw new InitError(
+      `Entry "${finalEntryRelative}" is a BASIC source, which cannot be combined with runEntry; remove runEntry from ${CONFIG_FILE_NAME} or choose an .asm source.`,
+      'ENTRY'
+    )
+  }
+
+  const validated = projectConfigSchema.safeParse(finalConfig)
+  if (!validated.success) {
+    const issue = validated.error.issues[0]
+    const where = issue?.path.length ? `${issue.path.join('.')}: ` : ''
+    throw new InitError(
+      `Cannot write ${CONFIG_FILE_NAME}: ${where}${issue?.message ?? 'schema validation failed'}`,
+      'CONFIG'
+    )
+  }
+  finalConfig = validated.data
+
+  const unknownFields: Record<string, unknown> = {}
+  if (preservingExisting && existingConfig.rawObject) {
+    for (const [key, value] of Object.entries(existingConfig.rawObject)) {
+      if (!KNOWN_CONFIG_KEYS.has(key)) unknownFields[key] = value
+    }
+  }
+  const configDocument: Record<string, unknown> = { ...unknownFields, ...finalConfig }
+  if (preservingExisting && existingConfig.rawObject) {
+    configAction =
+      canonicalJson(configDocument) === canonicalJson(existingConfig.rawObject)
+        ? 'unchanged'
+        : 'updated'
   }
 
   // Touch deps here only to keep the injection seam discoverable for callers;
@@ -978,6 +906,7 @@ function inspectTarget(projectDir: string, options: InitOptions, deps: InitDeps)
     projectDir,
     dirExists,
     finalConfig,
+    configDocument,
     configAction,
     finalEntryRelative,
     finalEntryAbsolute,
@@ -2033,11 +1962,18 @@ async function runInitInternal(
 
   checkPrerequisites(options, { ...deps, isTTY }, env, platform, arch)
 
-  const inspected = inspectTarget(projectDir, options, deps)
+  const inspected = await inspectTarget(projectDir, options, deps)
   const warnings = [...inspected.warnings]
   const configPath = join(projectDir, CONFIG_FILE_NAME)
-  const needsProjectWrite =
-    inspected.configAction !== 'adopted' || inspected.entryAction !== 'adopted'
+  const configWrite =
+    inspected.configAction === 'created' ||
+    inspected.configAction === 'updated' ||
+    inspected.configAction === 'overwritten'
+  const entryWrite =
+    inspected.entryAction === 'created' ||
+    inspected.entryAction === 'updated' ||
+    inspected.entryAction === 'overwritten'
+  const needsProjectWrite = configWrite || entryWrite
 
   if (!options.yes && isTTY && needsProjectWrite) {
     const confirm = deps.confirm ?? defaultConfirm
@@ -2069,26 +2005,30 @@ async function runInitInternal(
     }
   }
 
-  if (inspected.configAction !== 'adopted') {
+  if (configWrite) {
     try {
       writeAtomic(
         configPath,
-        renderProjectConfig(inspected.finalConfig),
-        inspected.configAction === 'overwritten'
+        `${JSON.stringify(inspected.configDocument, null, 2)}\n`,
+        inspected.configAction === 'overwritten' || inspected.configAction === 'updated'
       )
     } catch (error) {
       if (error instanceof InitError) throw error
       throw new InitError(`Could not write ${configPath}: ${errorMessage(error)}`, 'CONFIG')
     }
   }
-  if (inspected.entryAction !== 'adopted') {
+  if (entryWrite) {
     const content = inspected.scaffoldContent ?? minimalAsmFor(inspected.finalConfig.machine)
     if (!inspected.finalEntryAbsolute) {
       throw new InitError('Could not resolve the scaffold entry path.', 'ENTRY')
     }
     try {
       mkdirSync(dirname(inspected.finalEntryAbsolute), { recursive: true })
-      writeAtomic(inspected.finalEntryAbsolute, content, inspected.entryAction === 'overwritten')
+      writeAtomic(
+        inspected.finalEntryAbsolute,
+        content,
+        inspected.entryAction === 'overwritten' || inspected.entryAction === 'updated'
+      )
     } catch (error) {
       if (error instanceof InitError) throw error
       throw new InitError(
@@ -2116,7 +2056,10 @@ async function runInitInternal(
         projectDir,
         entryFile: inspected.finalEntryAbsolute,
         machine: inspected.finalConfig.machine,
-        toolchain: inspected.finalConfig.toolchain
+        toolchain: inspected.finalConfig.toolchain,
+        ...(inspected.finalConfig.runEntry !== undefined
+          ? { runEntry: inspected.finalConfig.runEntry }
+          : {})
       },
       makeBuildDeps()
     )

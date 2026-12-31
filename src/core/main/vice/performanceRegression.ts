@@ -14,9 +14,11 @@ import {
   unlink
 } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { BuildIdentity, BuildResult, FrameBudgetMarker, MachineId } from '../../shared/types'
+import type { BuildIdentity, BuildResult, FrameBudgetMarker, MachineId, ResolvedEntry } from '../../shared/types'
 import { parseFrameBudgetMarker } from '../../shared/types'
 import { canonicalJson, computeLabelsSha256, validateLabels } from '../build/identity'
+import { entryAddressForBuild, entryAddressForBuildTarget } from '../build/entryPoint'
+
 import type { ArtifactStore } from './artifacts'
 import { validateBuildIdentityObject, verifyBuildArtifact, readBuildManifest } from './buildStore'
 import { artifactTempName, preflightProjectPath, writeProjectExport } from './projectExport'
@@ -345,6 +347,7 @@ export interface PerformanceSession {
 export interface PerformanceMeasureRequest {
   build: BuildIdentity
   labels: Record<string, number>
+  resolvedEntry?: ResolvedEntry
   prgPath: string
   buildStore?: ArtifactStore
   machine: MachineId
@@ -490,6 +493,7 @@ export interface ResolvedPerformanceBuild {
   identity: BuildIdentity
   prgPath: string
   labels: Record<string, number>
+  resolvedEntry?: ResolvedEntry
 }
 
 export interface PerformanceWorkloadInput {
@@ -2441,7 +2445,19 @@ export async function resolvePerformanceBuildCandidate(
   }
   try {
     const verified = await verifyBuildArtifact(context.store, identity)
-    return { identity, prgPath: verified.prgPath, labels: verified.labels }
+    const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+    const resolvedEntry =
+      context.lastBuild?.ok === true &&
+      context.lastBuild.artifacts.build?.buildId === identity.buildId
+        ? context.lastBuild.resolvedEntry
+        : undefined
+    void entryResolution
+    return {
+      identity,
+      prgPath: verified.prgPath,
+      labels: verified.labels,
+      ...(resolvedEntry !== undefined ? { resolvedEntry } : {})
+    }
   } catch (error) {
     throw wrappedError(error)
   }
@@ -3204,13 +3220,13 @@ export async function runPerformanceMeasurement(
   let cleanupFailure: Error | undefined
 
   try {
-    const runAddress = (() => {
-      if (request.build.entryFile.toLowerCase().endsWith('.bas')) return undefined
-      if (request.build.entryAddress !== undefined) return request.build.entryAddress
-      if (request.labels.main !== undefined) return request.labels.main
-      const first = Object.keys(request.labels)[0]
-      return first === undefined ? undefined : request.labels[first]
-    })()
+    const entryResolution = entryAddressForBuild({
+      identity: request.build,
+      labels: request.labels,
+      ...(request.resolvedEntry !== undefined ? { resolvedEntry: request.resolvedEntry } : {})
+    })
+    warnings.push(...entryResolution.warnings)
+    const runAddress = entryResolution.address
 
     await awaitWithinDeadline(
       () =>
@@ -4352,6 +4368,7 @@ export async function savePerformanceRegressionBaseline(
   const measurement = await measure({
     build: resolved.identity,
     labels: resolved.labels,
+    ...(resolved.resolvedEntry !== undefined ? { resolvedEntry: resolved.resolvedEntry } : {}),
     prgPath: resolved.prgPath,
     buildStore: options.store,
     machine: resolved.identity.machine,
@@ -4473,6 +4490,7 @@ export async function comparePerformanceRegression(
   const candidateMeasurement = await measure({
     build: resolved.identity,
     labels: resolved.labels,
+    ...(resolved.resolvedEntry !== undefined ? { resolvedEntry: resolved.resolvedEntry } : {}),
     prgPath: resolved.prgPath,
     buildStore: options.store,
     machine: resolved.identity.machine,

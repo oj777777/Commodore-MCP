@@ -564,7 +564,7 @@ const CPU_PROFILE_BUILD = {
   machine: 'c64' as const,
   toolchain: '64tass' as const,
   createdAt: '2026-01-01T00:00:00.000Z',
-  serverVersion: '4.0.0'
+  serverVersion: '4.0.1'
 }
 const CPU_PROFILE_LABELS = { main: 0x0810, irq: 0x0820 }
 
@@ -884,7 +884,7 @@ describe('cpu_profile tool execution', () => {
       status: 'completed',
       ok: true,
       build: CPU_PROFILE_BUILD,
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       machine: 'c64',
       videoStandard: 'PAL',
       target: 'primary',

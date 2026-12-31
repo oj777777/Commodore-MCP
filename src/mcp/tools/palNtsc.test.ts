@@ -323,6 +323,7 @@ async function makeHarness(
     prg?: Buffer
     labels?: Record<string, number>
     testing?: unknown
+    omitEntryAddress?: boolean
   } = {}
 ): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), 'cs-palntsc-tool-'))
@@ -341,7 +342,7 @@ async function makeHarness(
     toolchain: '64tass',
     prg,
     labels,
-    entryAddress: RUN_ADDRESS
+    ...(options.omitEntryAddress ? {} : { entryAddress: RUN_ADDRESS })
   })
   const store = new ArtifactStore({
     projectDir,
@@ -1065,6 +1066,33 @@ describe('pal_ntsc_test equal_game_ticks tool behaviour', () => {
           !(entry.options.start === 0x0000 && entry.options.end === 0xffff)
       )
       expect(tick?.options).toMatchObject({ start: 0x0820, end: 0x0820 })
+    }
+  })
+
+  test('preserves the synthetic $0000 breakpoint path when no resolved entry address exists', async () => {
+    const sessions = [new SimpleTickSession(1), new SimpleTickSession(1)]
+    const h = await makeHarness({
+      sessions,
+      labels: {},
+      omitEntryAddress: true
+    })
+    const parsed = h.tool.parse({
+      mode: 'equal_game_ticks',
+      gameTicks: 1,
+      includeImages: 'none',
+      source: 'last_build',
+      tick: { kind: 'pc', address: RUN_ADDRESS }
+    })
+    const result = (await h.tool.execute(parsed, h.context)) as {
+      pal: { ok: boolean }
+      ntsc: { ok: boolean }
+    }
+    expect(result.pal.ok).toBe(true)
+    expect(result.ntsc.ok).toBe(true)
+    for (const session of sessions) {
+      const start = session.startOptions[0]
+      expect(start?.runAddress).toBeUndefined()
+      expect(start?.breakpointAddr).toBe(0x0000)
     }
   })
 

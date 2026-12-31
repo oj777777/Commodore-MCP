@@ -44,7 +44,7 @@ const FIXED_BUILD: BuildIdentity = {
   machine: 'c64',
   toolchain: '64tass',
   createdAt: '2026-01-01T00:00:00.000Z',
-  serverVersion: '4.0.0'
+  serverVersion: '4.0.1'
 }
 
 function makePng(): Buffer {
@@ -291,7 +291,7 @@ describe('test_report tool contract', () => {
       active: true,
       runId: 'run-test-1',
       title: 'Smoke Run',
-      serverVersion: '4.0.0'
+      serverVersion: '4.0.1'
     })
     expect(existsSync(reportsDir)).toBe(false)
     await expect(harness.invoke({ action: 'start' })).rejects.toThrow(/already active/i)
@@ -339,7 +339,7 @@ describe('test_report tool contract', () => {
       schemaVersion: 1,
       runId: 'run-test-2',
       title: 'Second Run',
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       machine: 'c64',
       videoStandard: 'PAL',
       summary: { total: 1, pass: 1, fail: 0, warn: 0 }

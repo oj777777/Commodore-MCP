@@ -19,10 +19,11 @@ import type { BuildIdentity, BuildResult, MachineId } from '../../core/shared/ty
 import { computeBuildIdentity } from '../../core/main/build/identity'
 import { ArtifactStore } from '../../core/main/vice/artifacts'
 import { storeBuild } from '../../core/main/vice/buildStore'
-import type {
-  PerformanceMeasurement,
-  PerformanceMeasureRequest,
-  PerformanceMetricsSnapshot
+import {
+  resolvePerformanceBuildCandidate,
+  type PerformanceMeasurement,
+  type PerformanceMeasureRequest,
+  type PerformanceMetricsSnapshot
 } from '../../core/main/vice/performanceRegression'
 import type { McpSession } from '../session'
 import { performanceRegressionTool } from './performanceRegression'
@@ -180,7 +181,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels: LABELS,
     entryAddress: MAIN,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.0'
+    serverVersion: '4.0.1'
   })
   if (options.withStoreBuild !== false) {
     await storeBuild(store, identity, PRG_A, LABELS)
@@ -196,7 +197,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       labels: LABELS,
       entryAddress: MAIN,
       createdAt: '2026-01-02T00:00:00.000Z',
-      serverVersion: '4.0.0'
+      serverVersion: '4.0.1'
     })
     await storeBuild(store, identityB, PRG_B, LABELS)
   }
@@ -280,6 +281,44 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     readBaseline
   }
 }
+
+describe('performance build candidate entry metadata', () => {
+  test('carries fresh resolvedEntry metadata from last_build while keeping identity authoritative', async () => {
+    const root = tempDir()
+    const projectDir = join(root, 'project')
+    mkdirSync(projectDir, { recursive: true })
+    const store = new ArtifactStore({ projectDir, root: join(root, 'artifacts'), projectWrite: false })
+    const identity = computeBuildIdentity({
+      projectDir,
+      entryFile: 'main.asm',
+      machine: 'c64',
+      toolchain: '64tass',
+      prg: PRG_A,
+      labels: { main: 0x0801 },
+      entryAddress: 0x0801,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      serverVersion: '4.0.1'
+    })
+    await storeBuild(store, identity, PRG_A, { main: 0x0801 })
+    const fresh = {
+      ok: true,
+      problems: [],
+      artifacts: { build: identity, labels: { main: 0x0801 } },
+      resolvedEntry: {
+        address: 0x0801,
+        source: 'main' as const,
+        warnings: ['performance fresh warning']
+      }
+    }
+    const resolved = await resolvePerformanceBuildCandidate('last_build', undefined, {
+      store,
+      primary: { live: false },
+      lastBuild: fresh
+    })
+    expect(resolved.identity.buildId).toBe(identity.buildId)
+    expect(resolved.resolvedEntry).toEqual(fresh.resolvedEntry)
+  })
+})
 
 describe('performance_regression tool metadata and validation', () => {
   test('exports the registered tool with roadmap metadata and schema', () => {
@@ -647,7 +686,7 @@ describe('performance_regression actions', () => {
       action: 'save_baseline',
       ok: true,
       build: { buildId: h.identity.buildId },
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       baseline: {
         identity: { buildId: h.identity.buildId },
         viceVersion: '3.9.0',
@@ -685,7 +724,7 @@ describe('performance_regression actions', () => {
     })
 
     const listed = await h.invoke({ action: 'list' })
-    expect(listed).toMatchObject({ action: 'list', ok: true, serverVersion: '4.0.0' })
+    expect(listed).toMatchObject({ action: 'list', ok: true, serverVersion: '4.0.1' })
     expect(listed.baselines).toHaveLength(1)
     expect((listed.baselines as Array<Record<string, unknown>>)[0]).toMatchObject({
       name: 'demo',

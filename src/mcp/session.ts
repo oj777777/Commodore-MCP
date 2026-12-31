@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { extname, isAbsolute, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { ToolPermission } from '../core/shared/ai'
 import type { BuildResult, MachineId, ProjectConfig, ToolchainId } from '../core/shared/types'
 import type { ToolContext } from '../core/main/ai/tools/registry'
@@ -9,9 +8,10 @@ import { tass64Adapter } from '../core/main/build/adapters/64tass'
 import { PetcatAdapter } from '../core/main/build/adapters/petcat'
 import type { BuildAndRunDeps, BuildAndRunStartOptions } from '../core/main/build/orchestrator'
 import type { ToolchainAdapter } from '../core/main/build/toolchain'
-import { resolveInsideProject } from '../core/main/fs'
-import { collectProjectFiles } from '../core/main/project/files'
+import { CONFIG_FILE_NAME } from '../core/main/project/config'
+import { discoverProjectSource } from '../core/main/project/discovery'
 import { loadConfig, setActiveProjectDir } from '../core/main/project/manager'
+import { resolveProjectSource } from '../core/main/project/sourcePath'
 import { ArtifactStore } from '../core/main/vice/artifacts'
 import { ViceControl } from '../core/main/vice/control'
 import { sweepSessionOrphans } from '../core/main/vice/projectExport'
@@ -21,7 +21,8 @@ import { createTestReportRun, type TestReportRun } from '../core/main/vice/testR
 import { SERVER_VERSION } from './version'
 
 export const NO_PROJECT_MESSAGE = 'No project is open. Call project_open first.'
-export const NO_SOURCE_MESSAGE = 'No source file to build. Pass --entry or create main.asm.'
+export const NO_SOURCE_MESSAGE =
+  'No source file found; expected main.asm, main.bas or a single .asm/.bas file.'
 
 const PROCESS_START_MS = Math.floor(Date.now() - process.uptime() * 1000)
 
@@ -248,29 +249,36 @@ export class McpSession {
   }
 
   /**
-   * Resolve the file to build: an explicit request (the `--entry` default)
-   * wins, then `main.asm`, then `main.bas`, then the only `.asm`/`.bas` file in
-   * the project. An empty or ambiguous project is actionable, not a crash.
+   * Resolve the file to build with one shared precedence everywhere:
+   * request-level path, CLI `--entry`, persisted config `entryFile`, then the
+   * deterministic shared auto-discovery. All paths use the synchronous
+   * confinement helper.
    */
   async resolveEntry(requested?: string): Promise<string> {
     const projectDir = this.requireProjectDir()
-    const wanted = requested || this.entryFile
-    if (wanted) {
-      const target = isAbsolute(wanted) ? wanted : join(projectDir, wanted)
-      return resolveInsideProject(target, projectDir)
+    const explicit = requested ?? this.entryFile
+    if (explicit !== undefined) {
+      const resolved = resolveProjectSource(projectDir, explicit, { mustExist: true })
+      if (!resolved.ok) throw new Error(resolved.error.message)
+      return resolved.source.absolutePath
     }
 
-    const mainAsm = await this.existingFile(projectDir, 'main.asm')
-    if (mainAsm) return mainAsm
-    const mainBas = await this.existingFile(projectDir, 'main.bas')
-    if (mainBas) return mainBas
+    const configured = this.configValue?.entryFile
+    if (configured !== undefined) {
+      const resolved = resolveProjectSource(projectDir, configured, { mustExist: true })
+      if (!resolved.ok) {
+        throw new Error(
+          `Configured entryFile "${configured}" in ${join(projectDir, CONFIG_FILE_NAME)} cannot be used: ${resolved.error.message}`
+        )
+      }
+      return resolved.source.absolutePath
+    }
 
-    const sources = (await collectProjectFiles(projectDir)).filter((file) => {
-      const extension = extname(file).toLowerCase()
-      return extension === '.asm' || extension === '.bas'
-    })
-    if (sources.length !== 1) throw new Error(NO_SOURCE_MESSAGE)
-    return join(projectDir, sources[0])
+    const discovered = await discoverProjectSource(projectDir)
+    if (!discovered.ok) {
+      throw new Error(discovered.reason === 'none' ? NO_SOURCE_MESSAGE : discovered.message)
+    }
+    return discovered.source.absolutePath
   }
 
   /**
@@ -365,13 +373,4 @@ export class McpSession {
     return this.projectDirValue
   }
 
-  /** A default entry file must exist and stay confined (no symlink escape). */
-  private async existingFile(projectDir: string, name: string): Promise<string | null> {
-    try {
-      const target = await resolveInsideProject(join(projectDir, name), projectDir)
-      return (await stat(target)).isFile() ? target : null
-    } catch {
-      return null
-    }
-  }
 }

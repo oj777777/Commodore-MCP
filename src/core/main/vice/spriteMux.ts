@@ -58,6 +58,7 @@ import {
   type SpriteRegisterWrite
 } from './spriteMuxModel'
 import type { StopInfo, ViceSessionStartOptions } from './session'
+import { entryAddressForBuildTarget } from '../build/entryPoint'
 
 export const MIN_SPRITE_MUX_FRAMES = 1
 export const MAX_SPRITE_MUX_FRAMES = 600
@@ -784,16 +785,6 @@ export function inlineSpriteMuxImages(
   return { images, imagesOmitted, warnings }
 }
 
-function entryAddressFor(
-  identity: BuildIdentity,
-  labels: Record<string, number>
-): number | undefined {
-  if (identity.entryFile.toLowerCase().endsWith('.bas')) return undefined
-  if (identity.entryAddress !== undefined) return identity.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 function probeViceVersion(machine: MachineId): string {
   const binary = findViceBinary(machine)
@@ -991,7 +982,9 @@ async function resolveTarget(
     throw new Error(sentence(errorMessage(error)), { cause: error })
   }
   const { linesPerFrame } = profileFor(identity.machine, deps.defaultVideoStandard)
-  const runAddress = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, deps.lastBuild)
+  warnings.push(...entryResolution.warnings)
+  const runAddress = entryResolution.address
   return {
     build: identity,
     labels: verified.labels,

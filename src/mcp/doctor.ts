@@ -42,7 +42,9 @@ import { PetcatAdapter } from '../core/main/build/adapters/petcat'
 import { buildProject as buildProjectImpl } from '../core/main/build/orchestrator'
 import type { RunProcessOptions } from '../core/main/build/run'
 import type { ToolchainAdapter } from '../core/main/build/toolchain'
+import { discoverProjectSource } from '../core/main/project/discovery'
 import { loadConfig as loadConfigImpl, ProjectError } from '../core/main/project/manager'
+import { resolveProjectSource } from '../core/main/project/sourcePath'
 import { probeVersion as probeVersionImpl } from '../core/main/toolchain/status'
 import { ArtifactStore, defaultArtifactRoot } from '../core/main/vice/artifacts'
 import { ViceClient, type ViceClientOptions, type ViceInfo } from '../core/main/vice/client'
@@ -307,7 +309,7 @@ type EntryResolution =
       absolute: string
       relative: string
       kind: 'asm' | 'basic'
-      source: 'flag' | 'default' | 'detected'
+      source: 'flag' | 'config' | 'default' | 'detected'
     }
   | {
       ok: false
@@ -667,92 +669,33 @@ function entryFailure(
   return { ok: false, message, remediation, ...(kind ? { kind } : {}) }
 }
 
-function resolveEntryCandidate(
-  projectDir: string,
-  raw: string,
-  source: 'flag' | 'default' | 'detected'
-): EntryResolution {
-  if (raw.trim() === '' || raw.includes('\0')) {
-    return entryFailure(
-      'Entry path must be a non-empty project-relative file path.',
-      'Pass a confined project-relative .asm/.bas file via --entry.'
-    )
-  }
-  if (isAbsolute(raw)) {
-    return entryFailure(
-      `Entry "${raw}" must be a project-relative path.`,
-      'Pass a confined project-relative .asm/.bas file via --entry.'
-    )
-  }
-  const absolute = resolve(projectDir, raw)
-  if (!isWithinPath(projectDir, absolute)) {
-    return entryFailure(
-      `Entry "${raw}" is outside the project directory.`,
-      'Pass a confined project-relative .asm/.bas file via --entry.'
-    )
-  }
-  const relativePath = relative(projectDir, absolute).split(sep).join('/')
-  const extension = extname(absolute).toLowerCase()
-  if (extension !== '.asm' && extension !== '.bas') {
-    return entryFailure(
-      `Entry "${relativePath}" must be an .asm or .bas source file.`,
-      'Use a confined .asm or .bas entry file.'
-    )
-  }
-  try {
-    const symlink = findSymlinkComponent(absolute, projectDir)
-    if (symlink !== null) {
-      return entryFailure(
-        `Entry "${relativePath}" is a symlink or traverses a symlinked component.`,
-        'Replace the symlink with a confined regular .asm/.bas file inside the project.'
-      )
-    }
-    const info = lstatSync(absolute)
-    if (info.isSymbolicLink()) {
-      return entryFailure(
-        `Entry "${relativePath}" is a symlink.`,
-        'Replace the symlink with a confined regular .asm/.bas file inside the project.'
-      )
-    }
-    if (!info.isFile()) {
-      return entryFailure(
-        `Entry "${relativePath}" is not a regular file.`,
-        'Use a confined regular .asm/.bas source file.'
-      )
-    }
-    const realProject = realpathSync(projectDir)
-    const realEntry = realpathSync(absolute)
-    if (!isWithinPath(realProject, realEntry)) {
-      return entryFailure(
-        `Entry "${relativePath}" resolves outside the project directory.`,
-        'Pass a confined project-relative .asm/.bas file via --entry.'
-      )
-    }
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === 'ENOENT' || code === 'ENOTDIR') {
-      return entryFailure(
-        `Entry file "${relativePath}" does not exist.`,
-        `Create ${relativePath} or choose another source with --entry <file>.`,
-        entryKindFor(absolute)
-      )
-    }
-    return entryFailure(
-      `Could not inspect entry "${relativePath}" (${errorMessage(error)}).`,
-      'Use a confined regular .asm/.bas source file inside the project.',
-      entryKindFor(absolute)
-    )
-  }
-  return {
-    ok: true,
-    absolute,
-    relative: relativePath,
-    kind: entryKindFor(absolute),
-    source
-  }
+function entrySourceFromDiscovery(relative: string): 'default' | 'detected' {
+  return relative === 'main.asm' || relative === 'main.bas' ? 'default' : 'detected'
 }
 
-function resolveProjectEntry(projectDir: string, override?: string): EntryResolution {
+const ENTRY_REMEDIATION =
+  'Pass a confined .asm/.bas file via --entry (project-relative or an absolute path inside the project), or persist entryFile in commodore-studio.json.'
+
+function describeSourceFailure(relative: string, message: string, source: 'flag' | 'config'): EntryResolution {
+  if (source === 'flag') {
+    return entryFailure(
+      message,
+      ENTRY_REMEDIATION,
+      entryKindFor(relative)
+    )
+  }
+  return entryFailure(
+    message,
+    `Fix entryFile in commodore-studio.json or pass --entry with a confined .asm/.bas source (${ENTRY_REMEDIATION})`,
+    entryKindFor(relative)
+  )
+}
+
+async function resolveProjectEntry(
+  projectDir: string,
+  override: string | undefined,
+  config?: { path: string; entryFile?: string }
+): Promise<EntryResolution> {
   try {
     if (!statSync(projectDir).isDirectory()) {
       return entryFailure(
@@ -766,40 +709,59 @@ function resolveProjectEntry(projectDir: string, override?: string): EntryResolu
       'Run "commodore-mcp init <dir> --yes" to create it or pass --project <dir>.'
     )
   }
-  if (override !== undefined) return resolveEntryCandidate(projectDir, override, 'flag')
-  for (const candidate of ['main.asm', 'main.bas']) {
-    try {
-      lstatSync(join(projectDir, candidate))
-      return resolveEntryCandidate(projectDir, candidate, 'default')
-    } catch {
-      // Try the next conventional name.
+
+  if (override !== undefined) {
+    const resolved = resolveProjectSource(projectDir, override, { mustExist: true })
+    if (!resolved.ok) {
+      return describeSourceFailure(override, resolved.error.message, 'flag')
+    }
+    return {
+      ok: true,
+      absolute: resolved.source.absolutePath,
+      relative: resolved.source.relativePosixPath,
+      kind: entryKindFor(resolved.source.relativePosixPath),
+      source: 'flag'
     }
   }
-  let names: string[]
-  try {
-    names = readdirSync(projectDir, { withFileTypes: true })
-      .filter((entry) => {
-        const extension = extname(entry.name).toLowerCase()
-        return (extension === '.asm' || extension === '.bas') && !entry.isDirectory()
-      })
-      .map((entry) => entry.name)
-      .sort()
-  } catch {
-    names = []
+
+  if (config?.entryFile !== undefined) {
+    const resolved = resolveProjectSource(projectDir, config.entryFile, { mustExist: true })
+    if (!resolved.ok) {
+      return describeSourceFailure(
+        config.entryFile,
+        `Configured entryFile "${config.entryFile}" in ${config.path} cannot be used: ${resolved.error.message}`,
+        'config'
+      )
+    }
+    return {
+      ok: true,
+      absolute: resolved.source.absolutePath,
+      relative: resolved.source.relativePosixPath,
+      kind: entryKindFor(resolved.source.relativePosixPath),
+      source: 'config'
+    }
   }
-  if (names.length > 1) {
-    return entryFailure(
-      `Multiple source files found (${names.join(', ')}); pass --entry <file> to choose one.`,
-      'Pass --entry <file> to select the entry source.'
-    )
+
+  const discovered = await discoverProjectSource(projectDir)
+  if (!discovered.ok) {
+    if (discovered.reason === 'multiple') {
+      return entryFailure(discovered.message, 'Pass --entry <file> to select the entry source.')
+    }
+    if (discovered.reason === 'none') {
+      return entryFailure(
+        discovered.message,
+        'Create main.asm/main.bas or pass --entry <file>.'
+      )
+    }
+    return entryFailure(discovered.message, ENTRY_REMEDIATION)
   }
-  if (names.length === 1 && names[0] !== undefined) {
-    return resolveEntryCandidate(projectDir, names[0], 'detected')
+  return {
+    ok: true,
+    absolute: discovered.source.absolutePath,
+    relative: discovered.source.relativePosixPath,
+    kind: discovered.source.kind,
+    source: entrySourceFromDiscovery(discovered.source.relativePosixPath)
   }
-  return entryFailure(
-    'No source file found; expected main.asm, main.bas or a single .asm/.bas file.',
-    'Create main.asm/main.bas or pass --entry <file>.'
-  )
 }
 
 function safeLookup(
@@ -1706,7 +1668,8 @@ async function checkSmokeBuild(
         projectDir: stagingDir,
         entryFile,
         machine: context.machine,
-        toolchain: '64tass'
+        toolchain: '64tass',
+        ...(context.config.runEntry !== undefined ? { runEntry: context.config.runEntry } : {})
       },
       buildDeps
     )
@@ -2101,6 +2064,10 @@ async function probeDownloadConnectivity(
   }
 }
 
+function contextlessEntryPath(entry: EntryResolution): string | undefined {
+  return entry.ok ? entry.relative : undefined
+}
+
 function runSafeCheck(
   id: string,
   fn: () => DoctorCheck | Promise<DoctorCheck>
@@ -2129,7 +2096,12 @@ async function runDoctorInternal(
   const configRead = readProjectConfig(projectDir, deps)
   let entry: EntryResolution
   try {
-    entry = resolveProjectEntry(projectDir, options.entryFile)
+    entry = await resolveProjectEntry(projectDir, options.entryFile, {
+      path: configRead.path,
+      ...(configRead.config?.entryFile !== undefined
+        ? { entryFile: configRead.config.entryFile }
+        : {})
+    })
   } catch (error) {
     entry = entryFailure(
       `Could not resolve the project entry (${errorMessage(error)}).`,
@@ -2137,9 +2109,12 @@ async function runDoctorInternal(
     )
   }
   const machine: MachineId = options.machine ?? configRead.config?.machine ?? 'c64'
+  const effectiveEntryPath =
+    options.entryFile ?? configRead.config?.entryFile ?? contextlessEntryPath(entry)
   const entryIsBasic =
     (entry.ok && entry.kind === 'basic') ||
-    (options.entryFile !== undefined && extname(options.entryFile).toLowerCase() === '.bas')
+    (effectiveEntryPath !== undefined &&
+      extname(effectiveEntryPath).toLowerCase() === '.bas')
   const context: DoctorContext = {
     options,
     deps,

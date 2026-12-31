@@ -86,7 +86,7 @@ function makeBuild(
       ? { entryAddress: options.entryAddress }
       : { entryAddress: 0x0801 }),
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.0'
+    serverVersion: '4.0.1'
   })
 }
 
@@ -108,7 +108,7 @@ function makeReplay(build: BuildIdentity, overrides: Partial<InputReplay> = {}):
     id: 'demo',
     name: 'Demo',
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.0',
+    serverVersion: '4.0.1',
     build,
     machine: 'c64',
     videoStandard: 'PAL',
@@ -767,7 +767,7 @@ describe('input_replay recording', () => {
       id: 'rec',
       name: 'Rec',
       build: { buildId: build.buildId },
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       machine: 'c64',
       videoStandard: 'PAL',
       boundaryLine: 250
@@ -923,7 +923,7 @@ describe('input_replay recording', () => {
       frames: 4,
       eventCount: 2,
       build: { buildId: build.buildId },
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       autoStopped: false,
       reason: 'user'
     })
@@ -1169,7 +1169,7 @@ describe('input_replay list and delete', () => {
       serverVersion: string
     }
     expect(listed.action).toBe('list')
-    expect(listed.serverVersion).toBe('4.0.0')
+    expect(listed.serverVersion).toBe('4.0.1')
     expect(listed.count).toBe(2)
     expect(listed.replays.map((entry) => entry.id)).toEqual(['a', 'b'])
     expect(listed.warnings.join(' ')).toMatch(/broken|invalid/i)
@@ -1241,7 +1241,7 @@ describe('input_replay isolated play and verify', () => {
       replayBuild: { buildId: build.buildId },
       candidateBuild: { buildId: build.buildId },
       buildMismatch: false,
-      serverVersion: '4.0.0'
+      serverVersion: '4.0.1'
     })
     expect(h.sessions).toHaveLength(1)
     const temp = h.sessions[0] as FakeTempSession
@@ -1260,6 +1260,42 @@ describe('input_replay isolated play and verify', () => {
     expect(h.control.frameAdvance).not.toHaveBeenCalled()
     expect(h.control.joystick).not.toHaveBeenCalled()
     expect(h.control.loadSnapshot).not.toHaveBeenCalled()
+  })
+
+  test('propagates fresh resolvedEntry metadata into isolated runtime startup and warnings', async () => {
+    const h = makeHarness()
+    const build = makeBuild(h.projectDir)
+    const { prgPath } = await seedBuild(h, build)
+    const replay = makeReplay(build, {
+      frames: 2,
+      events: [],
+      checkpoints: [memoryCheckpoint()]
+    })
+    await writeReplayArtifact(h.store, replay)
+    ;(h.session as unknown as { lastBuild?: BuildResult }).lastBuild = {
+      ok: true,
+      problems: [],
+      artifacts: { build, prg: prgPath },
+      resolvedEntry: {
+        address: 0x0801,
+        source: 'main',
+        warnings: ['fresh replay entry warning']
+      }
+    }
+
+    const played = (await runTool(h, {
+      action: 'play',
+      id: 'demo',
+      source: 'last_build',
+      target: 'isolated'
+    })) as { warnings: string[] }
+    expect(h.sessions).toHaveLength(1)
+    const temp = h.sessions[0] as FakeTempSession
+    expect(temp.startOptions[0]).toMatchObject({
+      runAddress: 0x0801,
+      breakpointAddr: 0x0801
+    })
+    expect(played.warnings).toContain('fresh replay entry warning')
   })
 
   test('plays and verifies compact v2 loop replays with expanded event accounting', async () => {

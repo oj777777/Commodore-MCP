@@ -260,7 +260,7 @@ describe('initialize lifecycle', () => {
     expect(readFileSync(user, 'utf8')).toBe('keep')
   })
 
-  test('advertises the canonical 4.0.0 serverInfo version on initialize', async () => {
+  test('advertises the canonical 4.0.1 serverInfo version on initialize', async () => {
     const { server } = makeServer({ version: CANONICAL_SERVER_VERSION })
     const response = await request(server, 'init-version', 'initialize', {
       protocolVersion: '2025-06-18'
@@ -268,7 +268,7 @@ describe('initialize lifecycle', () => {
 
     expect(response.error).toBeUndefined()
     expect(response.result).toMatchObject({
-      serverInfo: { name: 'commodore-mcp', version: '4.0.0' }
+      serverInfo: { name: 'commodore-mcp', version: '4.0.1' }
     })
   })
 
@@ -1566,13 +1566,13 @@ describe('documentation', () => {
     expect(manual).toContain('17,095')
     expect(manual).toContain('127.0.0.1')
     expect(manual).toContain('r pc=<addr>')
-    expect(manual).toContain('Version 4.0.0 ships **62 tools**')
+    expect(manual).toContain('Version 4.0.1 ships **62 tools**')
     expect(manual).not.toContain('45 tools')
     expect(manual).not.toContain('45-tool')
     expect(manual).not.toContain('unregistered until')
     expect(manual).not.toContain('registry wiring for the new v3')
-    expect(manual).toContain('commodore-mcp --version\n# 4.0.0')
-    expect(manual).toContain('Version 4.0.0 tools are tested against VICE 3.9')
+    expect(manual).toContain('commodore-mcp --version\n# 4.0.1')
+    expect(manual).toContain('Version 4.0.1 tools are tested against VICE 3.9')
     expect(manual).not.toContain('Version 2.0')
     expect(manual).toContain('equal_time')
     expect(manual).toContain('durationMs')
@@ -1595,7 +1595,7 @@ describe('documentation', () => {
     const manual = readFileSync(manualPath, 'utf8')
 
     expect(readme).toContain('Commodore MCP')
-    expect(readme).toContain('Version 4.0.0 exposes 62 tools')
+    expect(readme).toContain('Version 4.0.1 exposes 62 tools')
     expect(readme).not.toContain('Version 2.0')
     expect(readme).not.toContain('45 tools')
     expect(readme).not.toContain('45-tool')
@@ -1606,7 +1606,7 @@ describe('documentation', () => {
     expect(readme).toContain('docs/assets/hero/orbit-scoop-demo.gif')
     expect(readme).toContain('Orbit Scoop')
 
-    expect(manual).toContain('Version 4.0.0 ships **62 tools**')
+    expect(manual).toContain('Version 4.0.1 ships **62 tools**')
     for (const name of [...V3_TOOL_NAMES, ...V4_TOOL_NAMES]) {
       expect(manual, name).toContain(name)
     }

@@ -12,23 +12,23 @@ Try the same workflow on a deliberate bug: [debug walkthrough](docs/debug-walkth
 
 [![CI](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
 [![real-VICE CI](https://img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass-blue)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/badge/npm%20version-4.0.0-blue)](https://www.npmjs.com/package/commodore-mcp)
+[![npm version](https://img.shields.io/badge/npm%20version-4.0.1-blue)](https://www.npmjs.com/package/commodore-mcp)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.22.2-blue)](https://nodejs.org)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or-later-blue)](LICENSE)
 
 ## Try it
 
-`commodore-mcp@4.0.0` is published on npm. Run it directly with `npx`
+`commodore-mcp@4.0.1` is published on npm. Run it directly with `npx`
 (Node.js 22.22.2 or newer; `init` can download the pinned Linux x64 / macOS
 arm64 toolchain, or use VICE 3.6+ and 64tass on `PATH`):
 
 ```bash
-npx -y commodore-mcp@4.0.0 init ~/projects/hello-c64 --yes --smoke
-npx -y commodore-mcp@4.0.0 doctor --project ~/projects/hello-c64 --smoke
-npx -y commodore-mcp@4.0.0 --project ~/projects/hello-c64 --full
+npx -y commodore-mcp@4.0.1 init ~/projects/hello-c64 --yes --smoke
+npx -y commodore-mcp@4.0.1 doctor --project ~/projects/hello-c64 --smoke
+npx -y commodore-mcp@4.0.1 --project ~/projects/hello-c64 --full
 ```
 
-Or install globally (`npm install -g commodore-mcp@4.0.0`) and use
+Or install globally (`npm install -g commodore-mcp@4.0.1`) and use
 `commodore-mcp` directly. To build from a source checkout instead:
 
 ```bash
@@ -43,7 +43,7 @@ commodore-mcp --project ~/projects/hello-c64 --full
 ```
 
 Or build and install a local tarball instead of linking: `npm pack` writes
-`commodore-mcp-4.0.0.tgz` and `npm install -g ./commodore-mcp-4.0.0.tgz`
+`commodore-mcp-4.0.1.tgz` and `npm install -g ./commodore-mcp-4.0.1.tgz`
 installs it globally.
 
 To run the full Orbit Scoop sample workflow with one command, without configuring
@@ -87,6 +87,25 @@ default; use `--project-write`, `--emulator-control` or `--agent` instead of
 client configuration and first-session walkthrough are in
 [`MANUAL.md`](MANUAL.md).
 
+## Entry points and build metadata
+
+`init`, `doctor`, the server and every build/run/debug/analysis path share one
+entry resolution order: explicit `runEntry` in `commodore-studio.json`
+(`{"kind":"label","label":"gameEntry"}` or
+`{"kind":"address","address":2061}`), then `main`, then a detected C64 BASIC
+`SYS` startup stub in the compiled PRG, then the first emitted label (with an
+actionable warning), then BASIC autostart. Source selection uses `--entry`
+(project-relative or an inside-project absolute path), then persisted
+`entryFile`, then deterministic auto-discovery of `main.asm`/`main.bas` or the
+sole nested source. The resolved address is computed once per build, exposed as
+additive non-hashed `resolvedEntry` metadata, and recorded as
+`BuildIdentity.entryAddress` without changing existing hashes or manifest
+schema. Explicit entry mistakes are build errors; malformed or out-of-payload
+BASIC stubs are warnings that fall through. Legacy manifests without
+`entryAddress` remain readable and warn when the old `main`/first-label fallback
+is used. See [`docs/entry-point-resolution.md`](docs/entry-point-resolution.md)
+for the schema, path contract, BASIC parser limits and rebuild notes.
+
 ## Debug a program
 
 Assemble with `build`, start a session with `run` or `start`, stop at a label
@@ -117,7 +136,7 @@ behavior, and `test_report` collects results into a self-contained HTML/JSON
 report. Evidence carries a build identity (`BuildIdentity`), so results belong
 to the exact verified PRG rather than an ambiguous rebuild.
 
-Version 4.0.0 exposes 62 tools across these workflows. The complete tool
+Version 4.0.1 exposes 62 tools across these workflows. The complete tool
 inventory, permission details, supported machines and limitations are in
 [`MANUAL.md`](MANUAL.md).
 
@@ -181,16 +200,20 @@ emulator queue.
 
 ## Verification and current status
 
-Version `4.0.0` is tagged
-[`v4.0.0`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.0) and
+Version `4.0.1` is tagged
+[`v4.0.1`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.1) and
 published on npm as
-[`commodore-mcp@4.0.0`](https://www.npmjs.com/package/commodore-mcp). Release
+[`commodore-mcp@4.0.1`](https://www.npmjs.com/package/commodore-mcp). This
+entry-point resolution patch passed local mandatory verification with **63
+test files / 1,353 tests** and **10 required real-VICE files / 36 tests** (0
+failed, 0 skipped), plus independent QA and the On the Run trial (resolved
+entry `2061`, PRG unchanged, 21/21 gameplay steps). The preceding 4.0.0 release
 workflow run
 [`53011174215`](https://github.com/oj777777/Commodore-MCP/actions/runs/53011174215)
 passed package verification, pinned real-VICE proof, clean-container smoke,
-npm publication and GitHub release creation on the tagged commit. The separate
-`toolchain-v3.9` release carries VICE 3.9 and 64tass 1.60.3243 archives for
-Linux x64 and macOS arm64 (plus matching `.sha256` files).
+npm publication and GitHub release creation on the tagged 4.0.0 commit. The
+separate `toolchain-v3.9` release carries VICE 3.9 and 64tass 1.60.3243
+archives for Linux x64 and macOS arm64 (plus matching `.sha256` files).
 
 [`docs/verification.md`](docs/verification.md) keeps the evidence separated:
 local pre-release gate results, the release proof and CI runs, current
@@ -232,6 +255,7 @@ by the installer (pass `--toolchain` or use `PATH`).
   Scoop controls, commands and artifact notes.
 - [`docs/assets/MANIFEST.json`](docs/assets/MANIFEST.json) — demo media hashes,
   build identity, source project and generating tool calls.
+- [`docs/entry-point-resolution.md`](docs/entry-point-resolution.md) — entry precedence, config schema, BASIC `SYS` limits, warnings versus failures and legacy rebuild notes.
 - [`docs/verification.md`](docs/verification.md) — local results, current
   comparisons, pinned toolchain checksums, measured/projected figures and CI
   notes.

@@ -5,7 +5,7 @@
 Orbit Scoop is a one-screen C64 star catcher and a working example of automated game testing. Play a round, replay the same inputs, and check what the game stored in memory and drew on screen.
 
 Orbit Scoop is a small, original C64 game written for this repository to
-exercise the Commodore MCP 4.0.0 deterministic workflow. It is licensed
+exercise the Commodore MCP 4.0.1 deterministic workflow. It is licensed
 under **GPL-3.0-or-later**. All code, design, text and screen art in this
 directory are original to this repository; no third-party code or assets are
 included. The game is intentionally tiny so every mechanism fits in a single
@@ -67,7 +67,7 @@ intentionally not scrubbed; tests assert the run id, result summary and asset
 hashes rather than byte-identical JSON across host runs.
 
 Sample fixture build metadata is normalized to the v4 sample build timestamp
-`2026-12-31T11:39:42.132Z` and serverVersion `4.0.0` (including the replay
+`2026-12-31T11:39:42.132Z` and serverVersion `4.0.1` (including the replay
 top-level `createdAt`/`serverVersion`/build metadata, benchmark build and
 top-level `createdAt`, and report nested input_replay/baseline/candidate build
 metadata); the visual baseline `approvedAt` retains its real approve capture

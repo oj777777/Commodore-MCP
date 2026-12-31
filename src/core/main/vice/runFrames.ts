@@ -64,6 +64,7 @@ import {
 import type { CheckpointOptions } from './client'
 import type { ViceSessionStartOptions } from './session'
 import { prepareSnapshot, restorePreparedSnapshot, type PreparedSnapshot } from './snapshot'
+import { entryAddressForBuildTarget } from '../build/entryPoint'
 
 export const MAX_RUN_FRAMES = 1_000_000
 export const MAX_RUN_FRAMES_MEMORY_WRITES = 16
@@ -764,16 +765,6 @@ function checkPermissions(
   }
 }
 
-function entryAddressFor(
-  identity: BuildIdentity,
-  labels: Record<string, number>
-): number | undefined {
-  if (identity.entryFile.toLowerCase().endsWith('.bas')) return undefined
-  if (identity.entryAddress !== undefined) return identity.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 function profileFor(
   machine: MachineId,
@@ -1015,7 +1006,9 @@ async function resolveTarget(
   }
   const { profile, frameCycles } = profileFor(identity.machine, deps.defaultVideoStandard)
   validateBoundaryLine(request.boundaryLine, profile)
-  const runAddress = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, deps.lastBuild)
+  warnings.push(...entryResolution.warnings)
+  const runAddress = entryResolution.address
   return {
     build: identity,
     labels: verified.labels,

@@ -211,6 +211,39 @@ describe('snapshot_load execution', () => {
     expect(withResume).not.toHaveBeenCalled()
   })
 
+  test('keeps snapshot PC semantics and never resolves or reports a build entry', async () => {
+    const loadSnapshot = vi.fn(async () => LOAD_RESULT)
+    const resolveEntry = vi.fn(async () => {
+      throw new Error('snapshot load must not resolve a build entry')
+    })
+    const session = {
+      control: { loadSnapshot } as unknown as ViceControl,
+      withResume: async <T>(fn: () => Promise<T>) => fn(),
+      resolveEntry,
+      lastBuild: {
+        ok: true,
+        problems: [],
+        artifacts: {},
+        resolvedEntry: { address: 2061, source: 'basic-sys', warnings: [] }
+      }
+    } as unknown as McpSession
+    const context: McpToolContext = {
+      session,
+      signal: new AbortController().signal,
+      tools: new Map()
+    }
+    const tool = snapshotLoadTool()
+
+    const result = (await tool.execute(tool.parse({ name: 'before-boss' }), context)) as Record<
+      string,
+      unknown
+    >
+
+    expect(result.pc).toBe(0x0810)
+    expect(result).not.toHaveProperty('resolvedEntry')
+    expect(resolveEntry).not.toHaveBeenCalled()
+  })
+
   test('propagates a control error', async () => {
     const { context } = fakeLoadContext({ error: new Error('Snapshot not found.') })
     const tool = snapshotLoadTool()

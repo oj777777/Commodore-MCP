@@ -105,12 +105,16 @@ export function projectTools(): McpToolDef[] {
       const config = await ctx.session.openProject(args.path)
       const dir = ctx.session.projectDir
       if (!dir) throw new Error(NO_PROJECT_MESSAGE)
+      const resolvedEntry = ctx.session.lastBuild?.resolvedEntry
       return {
         ok: true,
         name: config.name,
         machine: config.machine,
         toolchain: config.toolchain,
-        dir
+        dir,
+        ...(config.entryFile !== undefined ? { entryFile: config.entryFile } : {}),
+        ...(config.runEntry !== undefined ? { runEntry: config.runEntry } : {}),
+        ...(resolvedEntry !== undefined ? { resolvedEntry } : {})
       }
     }
   }

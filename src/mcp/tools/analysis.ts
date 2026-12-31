@@ -5,7 +5,15 @@ import { z } from 'zod'
 import { buildProject } from '../../core/main/build/orchestrator'
 import { CONFIG_FILE_NAME } from '../../core/main/project/config'
 import { collectProjectFiles, toProjectRelative } from '../../core/main/project/files'
-import type { BuildRequest, BuildResult, Problem, ProjectConfig } from '../../core/shared/types'
+import {
+  runEntrySchema,
+  type BuildRequest,
+  type BuildResult,
+  type Problem,
+  type ProjectConfig,
+  type ResolvedEntry,
+  type RunEntry
+} from '../../core/shared/types'
 import { NO_SOURCE_MESSAGE } from '../session'
 import type { McpToolDef } from './types'
 
@@ -22,6 +30,8 @@ export interface ProjectAnalysis {
   projectDir: string
   machine: ProjectConfig['machine']
   entryFile?: string
+  runEntry?: RunEntry
+  resolvedEntry?: ResolvedEntry
   toolchain?: string
   sources: number
   assets: number
@@ -50,6 +60,8 @@ export interface AnalyzeProjectInput {
   config: ProjectConfig
   /** Absolute path to the entry file; omitted when the project has no entry. */
   entryFile?: string
+  /** Optional request-level runEntry override; falls back to config.runEntry. */
+  runEntry?: RunEntry
   build: boolean
 }
 
@@ -62,7 +74,8 @@ export interface ProjectAnalyzeDeps {
 type LastBuildSummary = NonNullable<ProjectAnalysis['lastBuild']>
 
 const analyzeArgs = z.object({
-  build: z.boolean().default(false)
+  build: z.boolean().default(false),
+  runEntry: runEntrySchema.optional()
 })
 
 type AnalyzeArgs = z.infer<typeof analyzeArgs>
@@ -352,6 +365,7 @@ export async function analyzeProject(
       : resolve(projectDir, input.entryFile)
     : undefined
 
+  const effectiveRunEntry = input.runEntry ?? config.runEntry
   let result: BuildResult | undefined
   if (input.build) {
     if (entryAbsolute) {
@@ -359,7 +373,8 @@ export async function analyzeProject(
         projectDir,
         entryFile: entryAbsolute,
         machine: config.machine,
-        toolchain: config.toolchain
+        toolchain: config.toolchain,
+        ...(effectiveRunEntry !== undefined ? { runEntry: effectiveRunEntry } : {})
       })
     } else {
       warnings.push('Cannot build without an entry file.')
@@ -395,8 +410,12 @@ export async function analyzeProject(
     warnings
   }
   if (entryFile !== undefined) analysis.entryFile = entryFile
+  if (effectiveRunEntry !== undefined) analysis.runEntry = effectiveRunEntry
   if (config.toolchain) analysis.toolchain = config.toolchain
-  if (result) analysis.lastBuild = describeBuild(projectDir, result, warnings)
+  if (result) {
+    analysis.lastBuild = describeBuild(projectDir, result, warnings)
+    if (result.resolvedEntry !== undefined) analysis.resolvedEntry = result.resolvedEntry
+  }
 
   return analysis
 }
@@ -418,6 +437,11 @@ export function projectAnalyzeTool(): McpToolDef<AnalyzeArgs> {
           type: 'boolean',
           default: false,
           description: 'Run the build pipeline before analysing (default false).'
+        },
+        runEntry: {
+          type: 'object',
+          description:
+            'Optional run entry override: {"kind":"label","label":"name"} or {"kind":"address","address":2061}.'
         }
       },
       required: []
@@ -451,7 +475,8 @@ export function projectAnalyzeTool(): McpToolDef<AnalyzeArgs> {
           projectDir,
           config,
           build: args.build,
-          ...(entryFile ? { entryFile } : {})
+          ...(entryFile ? { entryFile } : {}),
+          ...(args.runEntry !== undefined ? { runEntry: args.runEntry } : {})
         },
         deps
       )

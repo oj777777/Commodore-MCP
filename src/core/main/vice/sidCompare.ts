@@ -42,6 +42,7 @@ import {
 import { ViceSession, type StopInfo, type ViceSessionStartOptions } from './session'
 import { spawnVice as spawnViceProcess, type SpawnViceOptions, type SpawnViceResult } from './spawn'
 import { decodeSidState } from './state/sid'
+import { entryAddressForBuildTarget } from '../build/entryPoint'
 
 export const SID_COMPARE_MODELS = ['6581', '8580', '8580-digiboost'] as const
 export type SidCompareModel = (typeof SID_COMPARE_MODELS)[number]
@@ -5274,16 +5275,6 @@ function assertPermission(
   throw new Error(`SID compare ${action}${message}`)
 }
 
-function entryAddressFor(
-  identity: BuildIdentity,
-  labels: Record<string, number>
-): number | undefined {
-  if (identity.entryFile.toLowerCase().endsWith('.bas')) return identity.entryAddress
-  if (identity.entryAddress !== undefined) return identity.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 async function resolveSourceBuild(
   request: NormalizedSidCompareRequest,
@@ -5328,10 +5319,11 @@ async function resolveSourceBuild(
   } catch (error) {
     throw new Error(sentence(errorMessage(error)), { cause: error })
   }
-  const runAddress = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, deps.lastBuild)
+  const runAddress = entryResolution.address
   if (runAddress === undefined) {
     throw new Error(
-      `Could not determine a run address for build "${identity.buildId}"; set an entryAddress or main label.`
+      `Could not determine a run address for build "${identity.buildId}"; configure runEntry, or rebuild so the build records an entryAddress or main label.`
     )
   }
   return { identity, prgPath: verified.prgPath, labels: verified.labels, runAddress }

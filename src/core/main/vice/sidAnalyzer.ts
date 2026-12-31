@@ -14,6 +14,7 @@ import {
 import { frameBoundaryFor, machineProfile, type VideoStandard } from './machineProfiles'
 import { decodeSidState, type SidState, type SidVoice } from './state/sid'
 import type { StopInfo, ViceSessionStartOptions } from './session'
+import { entryAddressForBuildTarget } from '../build/entryPoint'
 
 export const MIN_SID_ANALYZER_FRAMES = 1
 export const MAX_SID_ANALYZER_FRAMES = 1800
@@ -1411,16 +1412,6 @@ export function aggregateSidSamples(
   }
 }
 
-function entryAddressFor(
-  identity: BuildIdentity,
-  labels: Record<string, number>
-): number | undefined {
-  if (identity.entryFile.toLowerCase().endsWith('.bas')) return undefined
-  if (identity.entryAddress !== undefined) return identity.entryAddress
-  if (labels.main !== undefined) return labels.main
-  const first = Object.keys(labels)[0]
-  return first === undefined ? undefined : labels[first]
-}
 
 async function verifyStoredTarget(
   store: ArtifactStore,
@@ -1449,7 +1440,8 @@ export async function resolveSidAnalyzerTarget(
     }
     const identity = context.primary.runningBuild
     const verified = await verifyStoredTarget(context.store, identity)
-    const entry = entryAddressFor(identity, verified.labels)
+    const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+    const entry = entryResolution.address
     return {
       target,
       identity,
@@ -1459,7 +1451,7 @@ export async function resolveSidAnalyzerTarget(
       videoStandard: context.videoStandard,
       ...(context.model !== undefined ? { model: context.model } : {}),
       ...(entry !== undefined ? { runAddress: entry } : {}),
-      warnings: []
+      warnings: entryResolution.warnings
     }
   }
 
@@ -1475,7 +1467,8 @@ export async function resolveSidAnalyzerTarget(
     )
   }
   const verified = await verifyStoredTarget(context.store, identity)
-  const entry = entryAddressFor(identity, verified.labels)
+  const entryResolution = entryAddressForBuildTarget(identity, verified.labels, context.lastBuild)
+  const entry = entryResolution.address
   const lastIdentity =
     context.lastBuild?.ok === true ? context.lastBuild.artifacts.build : undefined
   const warnings =
@@ -1496,7 +1489,7 @@ export async function resolveSidAnalyzerTarget(
     videoStandard: context.videoStandard,
     ...(context.model !== undefined ? { model: context.model } : {}),
     ...(entry !== undefined ? { runAddress: entry } : {}),
-    warnings
+    warnings: [...warnings, ...entryResolution.warnings]
   }
 }
 
