@@ -11,7 +11,7 @@ export type { DiskFile }
 
 /** Pinned guidance used whenever c1541 cannot be located. */
 export const C1541_NOT_FOUND_MESSAGE =
-  'c1541 not found. Install VICE or set COMMODORE_STUDIO_C1541_PATH.'
+  'c1541 not found. Install VICE or set COMMODORE_MCP_C1541_PATH.'
 
 export type DiskFormat = 'd64' | 'd81'
 
@@ -53,7 +53,7 @@ function isExecutableFile(candidate: string): boolean {
 
 /**
  * Locate c1541, in precedence order:
- * 1. COMMODORE_STUDIO_C1541_PATH (an exact executable or a directory containing it)
+ * 1. COMMODORE_MCP_C1541_PATH (an exact executable or a directory containing it)
  * 2. the directory of a VICE emulator binary found by the existing VICE discovery
  * 3. a `c1541` executable on PATH
  *
@@ -61,7 +61,7 @@ function isExecutableFile(candidate: string): boolean {
  */
 export function findC1541(): string | null {
   try {
-    const fromEnv = process.env.COMMODORE_STUDIO_C1541_PATH
+    const fromEnv = process.env.COMMODORE_MCP_C1541_PATH
     if (fromEnv) {
       if (isExecutableFile(fromEnv)) return fromEnv
       const fromEnvDir = join(fromEnv, `c1541${EXE}`)

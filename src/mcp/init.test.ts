@@ -28,7 +28,7 @@ import {
   type InitOptions,
   type InitSignalHost
 } from './init'
-import type { ResolvedToolchain } from './toolchain'
+import { TOOLCHAIN_VERSION, type ResolvedToolchain } from './toolchain'
 
 let root = ''
 
@@ -499,7 +499,7 @@ describe('toolchain verification', () => {
   test('detect-only strategies skip downloads and report guidance', async () => {
     const brokenResolve = vi.fn(() => {
       throw new Error(
-        'No Commodore toolchain found; pass --toolchain, set COMMODORE_STUDIO_TOOLCHAIN, or run "commodore-studio-mcp toolchain install".'
+        'No Commodore toolchain found; pass --toolchain, set COMMODORE_MCP_TOOLCHAIN, or run "commodore-mcp toolchain install".'
       )
     })
     const pathHarness = makeHarness({ resolveToolchain: brokenResolve })
@@ -519,9 +519,14 @@ describe('toolchain verification', () => {
     const brokenResolve = vi.fn(() => {
       throw new Error('No Commodore toolchain found.')
     })
-    const { deps, calls } = makeHarness({ resolveToolchain: brokenResolve })
+    const { deps, calls, env } = makeHarness({ resolveToolchain: brokenResolve })
     const result = await runInit(options(join(root, 'download'), { toolchain: 'download' }), deps)
     expect(calls.install).toHaveBeenCalledTimes(1)
+    expect(calls.install).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cacheDir: join(env.XDG_CACHE_HOME as string, 'commodore-mcp', 'toolchain', TOOLCHAIN_VERSION)
+      })
+    )
     expect(result.toolchain.downloaded).toBe(true)
     expect(result.toolchain.checksumVerified).toBe(true)
   })
@@ -557,8 +562,8 @@ describe('client configuration', () => {
     expect(result.clientConfig).toBeUndefined()
     expect(result.mcpConfig).toMatchObject({
       mcpServers: {
-        'commodore-studio': {
-          command: 'commodore-studio-mcp',
+        'commodore-mcp': {
+          command: 'commodore-mcp',
           args: ['--project', project, '--full']
         }
       }
@@ -572,18 +577,18 @@ describe('client configuration', () => {
   test('client snippets are available for all requested clients', () => {
     const project = '/tmp/proj'
     expect(buildClientSnippet('claude', project).snippet).toMatchObject({
-      mcpServers: { 'commodore-studio': { command: 'commodore-studio-mcp' } }
+      mcpServers: { 'commodore-mcp': { command: 'commodore-mcp' } }
     })
     expect(buildClientSnippet('opencode', project).snippet).toMatchObject({
       mcp: {
-        'commodore-studio': {
+        'commodore-mcp': {
           type: 'local',
-          command: ['commodore-studio-mcp', '--project', project, '--full']
+          command: ['commodore-mcp', '--project', project, '--full']
         }
       }
     })
     expect(buildClientSnippet('codex', project).rendered).toContain(
-      '[mcp_servers.commodore-studio]'
+      '[mcp_servers.commodore-mcp]'
     )
   })
 
@@ -613,8 +618,8 @@ describe('client configuration', () => {
     const parsed = JSON.parse(readFileSync(configPath, 'utf8'))
     expect(parsed.theme).toBe('dark')
     expect(parsed.mcpServers.other).toEqual({ command: 'other-server', args: [] })
-    expect(parsed.mcpServers['commodore-studio']).toMatchObject({
-      command: 'commodore-studio-mcp',
+    expect(parsed.mcpServers['commodore-mcp']).toMatchObject({
+      command: 'commodore-mcp',
       args: ['--project', project, '--full']
     })
     expect(readFileSync(`${configPath}.bak`, 'utf8')).toBe(original)
@@ -648,9 +653,9 @@ describe('client configuration', () => {
     expect(parsed.theme).toBe('café 😀 日本語')
     expect(parsed.escaped).toBe('😀')
     expect(parsed.mcp.other).toEqual({ type: 'local', command: ['other'] })
-    expect(parsed.mcp['commodore-studio']).toMatchObject({
+    expect(parsed.mcp['commodore-mcp']).toMatchObject({
       type: 'local',
-      command: ['commodore-studio-mcp', '--project', project, '--full']
+      command: ['commodore-mcp', '--project', project, '--full']
     })
     expect(readFileSync(`${configPath}.bak`).equals(originalBytes)).toBe(true)
     expect(result.clientConfig).toMatchObject({
@@ -676,8 +681,8 @@ describe('client configuration', () => {
     })
     expect(existsSync(expectedPath)).toBe(true)
     const parsed = JSON.parse(readFileSync(expectedPath, 'utf8'))
-    expect(parsed.mcp['commodore-studio'].command).toEqual([
-      'commodore-studio-mcp',
+    expect(parsed.mcp['commodore-mcp'].command).toEqual([
+      'commodore-mcp',
       '--project',
       project,
       '--full'
@@ -693,7 +698,7 @@ describe('client configuration', () => {
       JSON.stringify(
         {
           mcpServers: {
-            'commodore-studio': { command: 'old-command', args: ['x'] },
+            'commodore-mcp': { command: 'old-command', args: ['x'] },
             other: { command: 'other' }
           },
           unrelated: true
@@ -716,7 +721,7 @@ describe('client configuration', () => {
     const parsed = JSON.parse(readFileSync(configPath, 'utf8'))
     expect(parsed.unrelated).toBe(true)
     expect(parsed.mcpServers.other).toEqual({ command: 'other' })
-    expect(parsed.mcpServers['commodore-studio'].command).toBe('commodore-studio-mcp')
+    expect(parsed.mcpServers['commodore-mcp'].command).toBe('commodore-mcp')
     expect(readFileSync(`${configPath}.bak`, 'utf8')).toBe(original)
     expect(forced.clientConfig?.action).not.toBe('created')
   })
@@ -860,7 +865,7 @@ describe('client configuration', () => {
     const { deps } = makeHarness()
     const project = join(root, 'toml-malformed-project')
     const configPath = join(root, 'codex-malformed.toml')
-    const original = 'model = "gpt"\n[mcp_servers.commodore-studio\ncommand = "old"\n'
+    const original = 'model = "gpt"\n[mcp_servers.commodore-mcp\ncommand = "old"\n'
     writeFileSync(configPath, original)
 
     await expect(
@@ -1117,8 +1122,8 @@ describe('client configuration', () => {
     const parsed = parseToml(next)
     expect(parsed.top).toEqual({ key: 1 })
     expect(parsed.arr).toEqual([{ a: { b: { c: 1, d: 2 } } }, { a: { b: { c: 3, d: 4 } } }])
-    expect(parsed.mcp_servers['commodore-studio']).toMatchObject({
-      command: 'commodore-studio-mcp',
+    expect(parsed.mcp_servers['commodore-mcp']).toMatchObject({
+      command: 'commodore-mcp',
       args: ['--project', project, '--full']
     })
     expect(next).toContain('# café comment')
@@ -1136,7 +1141,7 @@ describe('client configuration', () => {
       '',
       '[mcp_servers]',
       'other = { command = "other", args = ["-x"] }',
-      'commodore-studio = { command = "old", args = ["x"] }',
+      'commodore-mcp = { command = "old", args = ["x"] }',
       ''
     ].join('\n')
     writeFileSync(configPath, original)
@@ -1155,8 +1160,8 @@ describe('client configuration', () => {
     const parsed = parseToml(next)
     expect(parsed.model).toBe('gpt-5')
     expect(parsed.mcp_servers.other).toEqual({ command: 'other', args: ['-x'] })
-    expect(parsed.mcp_servers['commodore-studio']).toMatchObject({
-      command: 'commodore-studio-mcp',
+    expect(parsed.mcp_servers['commodore-mcp']).toMatchObject({
+      command: 'commodore-mcp',
       args: ['--project', project, '--full']
     })
     expect(next).toContain('# user comment')
@@ -1170,8 +1175,8 @@ describe('client configuration', () => {
     const dottedProject = join(root, 'toml-dotted-project')
     const dottedPath = join(root, 'codex-dotted.toml')
     const dottedOriginal =
-      'model = "gpt"\n\nmcp_servers.commodore-studio.command = "old"\n' +
-      'mcp_servers.commodore-studio.args = ["x"]\n'
+      'model = "gpt"\n\nmcp_servers.commodore-mcp.command = "old"\n' +
+      'mcp_servers.commodore-mcp.args = ["x"]\n'
     writeFileSync(dottedPath, dottedOriginal)
     await expect(
       runInit(options(dottedProject, { client: 'codex', writeClientConfig: dottedPath }), deps)
@@ -1190,8 +1195,8 @@ describe('client configuration', () => {
     const dottedNext = readFileSync(dottedPath, 'utf8')
     const parsedDotted = parseToml(dottedNext)
     expect(parsedDotted.model).toBe('gpt')
-    expect(parsedDotted.mcp_servers['commodore-studio']).toMatchObject({
-      command: 'commodore-studio-mcp',
+    expect(parsedDotted.mcp_servers['commodore-mcp']).toMatchObject({
+      command: 'commodore-mcp',
       args: ['--project', dottedProject, '--full']
     })
     expect(dottedNext).not.toContain('command = "old"')
@@ -1200,7 +1205,7 @@ describe('client configuration', () => {
     const headerProject = join(root, 'toml-header-project')
     const headerPath = join(root, 'codex-header.toml')
     const headerOriginal =
-      'model = "gpt"\n\n[mcp_servers."commodore-studio"]\ncommand = "old"\nargs = ["x"]\n\n' +
+      'model = "gpt"\n\n[mcp_servers."commodore-mcp"]\ncommand = "old"\nargs = ["x"]\n\n' +
       '[other]\nkeep = true\n'
     writeFileSync(headerPath, headerOriginal)
     await expect(
@@ -1220,8 +1225,8 @@ describe('client configuration', () => {
     const headerNext = readFileSync(headerPath, 'utf8')
     const parsedHeader = parseToml(headerNext)
     expect(parsedHeader.other.keep).toBe(true)
-    expect(parsedHeader.mcp_servers['commodore-studio']).toMatchObject({
-      command: 'commodore-studio-mcp',
+    expect(parsedHeader.mcp_servers['commodore-mcp']).toMatchObject({
+      command: 'commodore-mcp',
       args: ['--project', headerProject, '--full']
     })
     expect(readFileSync(`${headerPath}.bak`, 'utf8')).toBe(headerOriginal)
@@ -1245,8 +1250,8 @@ describe('client configuration', () => {
     expect(parsed.model).toBe('gpt-5')
     expect(parsed.boards).toEqual(['a', 'b'])
     expect(parsed.mcp_servers.other).toEqual({ command: 'other' })
-    expect(parsed.mcp_servers['commodore-studio']).toMatchObject({
-      command: 'commodore-studio-mcp',
+    expect(parsed.mcp_servers['commodore-mcp']).toMatchObject({
+      command: 'commodore-mcp',
       args: ['--project', project, '--full']
     })
     expect(parsed.projects['/tmp/x'].trust_level).toBe('trusted')
@@ -1272,15 +1277,15 @@ describe('client configuration', () => {
     const next = readFileSync(configPath, 'utf8')
     const parsed = parseToml(next)
     expect(parsed.mcp_servers.other).toEqual({ command: 'other' })
-    expect(parsed.mcp_servers['commodore-studio']).toMatchObject({
-      command: 'commodore-studio-mcp'
+    expect(parsed.mcp_servers['commodore-mcp']).toMatchObject({
+      command: 'commodore-mcp'
     })
     expect(readFileSync(`${configPath}.bak`, 'utf8')).toBe(original)
 
     const replacePath = join(root, 'codex-root-inline-replace.toml')
     const replaceOriginal =
       'model = "gpt"\nmcp_servers = { other = { command = "other" }, ' +
-      'commodore-studio = { command = "old" } }\n'
+      'commodore-mcp = { command = "old" } }\n'
     writeFileSync(replacePath, replaceOriginal)
     const replaceProject = join(root, 'toml-root-inline-replace')
     await expect(
@@ -1293,11 +1298,29 @@ describe('client configuration', () => {
     const replaced = readFileSync(replacePath, 'utf8')
     const parsedReplaced = parseToml(replaced)
     expect(parsedReplaced.mcp_servers.other).toEqual({ command: 'other' })
-    expect(parsedReplaced.mcp_servers['commodore-studio']).toMatchObject({
-      command: 'commodore-studio-mcp',
+    expect(parsedReplaced.mcp_servers['commodore-mcp']).toMatchObject({
+      command: 'commodore-mcp',
       args: ['--project', replaceProject, '--full']
     })
     expect(replaced).not.toContain('command = "old"')
+  })
+
+  test('does not treat a legacy server key as the commodore-mcp entry', () => {
+    const project = '/tmp/proj'
+    const legacyKey = ['commodore', 'studio'].join('-')
+    const snippet = buildClientSnippet('claude', project)
+    const existing = JSON.stringify({
+      mcpServers: { [legacyKey]: { command: 'legacy-server', args: [] } }
+    })
+    const merged = mergeClientConfigText(existing, snippet)
+    expect(merged.changed).toBe(true)
+    expect(merged.existingEntry).toBe(false)
+    const parsed = JSON.parse(merged.text)
+    expect(parsed.mcpServers[legacyKey]).toEqual({ command: 'legacy-server', args: [] })
+    expect(parsed.mcpServers['commodore-mcp']).toMatchObject({
+      command: 'commodore-mcp',
+      args: ['--project', project, '--full']
+    })
   })
 
   test('mergeClientConfigText is deterministic and idempotent', () => {
@@ -1307,7 +1330,7 @@ describe('client configuration', () => {
     const second = mergeClientConfigText(first.text, snippet)
     expect(second.changed).toBe(false)
     expect(second.existingEntry).toBe(true)
-    expect(JSON.parse(second.text).mcpServers['commodore-studio'].args).toEqual([
+    expect(JSON.parse(second.text).mcpServers['commodore-mcp'].args).toEqual([
       '--project',
       '/tmp/proj',
       '--full'
@@ -1698,7 +1721,7 @@ describe('JSON and human output', () => {
     const result = await runInit(options(project, { client: 'opencode' }), deps)
     const text = formatInitHuman(result)
     expect(text).toContain(project)
-    expect(text).toContain('commodore-studio-mcp')
+    expect(text).toContain('commodore-mcp')
     expect(text).toContain('--project')
     expect(text).toContain('--full')
     expect(text).toContain('mcp')

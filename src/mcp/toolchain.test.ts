@@ -25,6 +25,10 @@ import {
 const CHECKSUM_MESSAGE = 'Toolchain archive checksum does not match the published sha256.'
 const UNSAFE_MESSAGE = 'Toolchain archive contains an unsafe path.'
 
+function legacyEnv(name: string): string {
+  return ['COMMODORE', 'STUDIO', name].join('_')
+}
+
 let root = ''
 
 beforeEach(() => {
@@ -144,7 +148,7 @@ describe('resolveToolchain order', () => {
       HOME: join(root, 'home'),
       XDG_CACHE_HOME: parts.cacheHome,
       PATH: parts.path ?? '',
-      ...(parts.toolchain ? { COMMODORE_STUDIO_TOOLCHAIN: parts.toolchain } : {})
+      ...(parts.toolchain ? { COMMODORE_MCP_TOOLCHAIN: parts.toolchain } : {})
     }
   }
 
@@ -153,7 +157,7 @@ describe('resolveToolchain order', () => {
     const flagRoot = makeToolchain(join(root, 'flag'))
     const envRoot = makeToolchain(join(root, 'env'))
     const cacheRoot = makeToolchain(
-      join(cacheHome, 'commodore-studio', 'toolchain', TOOLCHAIN_VERSION)
+      join(cacheHome, 'commodore-mcp', 'toolchain', TOOLCHAIN_VERSION)
     )
     const checkout = join(root, 'checkout')
     makeToolchain(join(checkout, 'vendor', 'tools', 'linux'))
@@ -190,6 +194,26 @@ describe('resolveToolchain order', () => {
       root: join(checkout, 'vendor', 'tools', 'linux'),
       source: 'checkout'
     })
+  })
+
+  test('ignores legacy toolchain env vars and cache directories', () => {
+    const cacheHome = join(root, 'legacy-cache-home')
+    const legacyEnvRoot = makeToolchain(join(root, 'legacy-env'))
+    makeToolchain(
+      join(cacheHome, ['commodore', 'studio'].join('-'), 'toolchain', TOOLCHAIN_VERSION)
+    )
+    expect(existsSync(join(cacheHome, 'commodore-mcp', 'toolchain', TOOLCHAIN_VERSION))).toBe(
+      false
+    )
+    const env = envFor({ cacheHome })
+    env[legacyEnv('TOOLCHAIN')] = legacyEnvRoot
+    expect(() =>
+      resolveToolchain({
+        env,
+        platform: 'linux',
+        checkoutRoot: join(root, 'no-checkout')
+      })
+    ).toThrow(/No Commodore toolchain found/)
   })
 
   test('falls back to PATH and reports the directory of x64sc', () => {
@@ -287,11 +311,11 @@ describe('resolveToolchain order', () => {
 
 describe('applyToolchainEnv', () => {
   test('sets exactly the two variables and appends .exe on win32', () => {
-    const savedVice = process.env.COMMODORE_STUDIO_VICE_PATH
-    const savedTass = process.env.COMMODORE_STUDIO_64TASS_PATH
+    const savedVice = process.env.COMMODORE_MCP_VICE_PATH
+    const savedTass = process.env.COMMODORE_MCP_64TASS_PATH
     const savedSentinel = process.env.CM_TOOLCHAIN_SENTINEL
-    delete process.env.COMMODORE_STUDIO_VICE_PATH
-    delete process.env.COMMODORE_STUDIO_64TASS_PATH
+    delete process.env.COMMODORE_MCP_VICE_PATH
+    delete process.env.COMMODORE_MCP_64TASS_PATH
     process.env.CM_TOOLCHAIN_SENTINEL = 'keep'
 
     try {
@@ -306,19 +330,19 @@ describe('applyToolchainEnv', () => {
         'win32'
       )
 
-      expect(process.env.COMMODORE_STUDIO_VICE_PATH).toBe('C:\\tools\\vice\\bin')
-      expect(process.env.COMMODORE_STUDIO_64TASS_PATH).toBe('C:\\tools\\64tass.exe')
+      expect(process.env.COMMODORE_MCP_VICE_PATH).toBe('C:\\tools\\vice\\bin')
+      expect(process.env.COMMODORE_MCP_64TASS_PATH).toBe('C:\\tools\\64tass.exe')
       expect(process.env.CM_TOOLCHAIN_SENTINEL).toBe('keep')
       expect(
         Object.keys(process.env)
           .filter((key) => !before.has(key))
           .sort()
-      ).toEqual(['COMMODORE_STUDIO_64TASS_PATH', 'COMMODORE_STUDIO_VICE_PATH'])
+      ).toEqual(['COMMODORE_MCP_64TASS_PATH', 'COMMODORE_MCP_VICE_PATH'])
     } finally {
-      if (savedVice === undefined) delete process.env.COMMODORE_STUDIO_VICE_PATH
-      else process.env.COMMODORE_STUDIO_VICE_PATH = savedVice
-      if (savedTass === undefined) delete process.env.COMMODORE_STUDIO_64TASS_PATH
-      else process.env.COMMODORE_STUDIO_64TASS_PATH = savedTass
+      if (savedVice === undefined) delete process.env.COMMODORE_MCP_VICE_PATH
+      else process.env.COMMODORE_MCP_VICE_PATH = savedVice
+      if (savedTass === undefined) delete process.env.COMMODORE_MCP_64TASS_PATH
+      else process.env.COMMODORE_MCP_64TASS_PATH = savedTass
       if (savedSentinel === undefined) delete process.env.CM_TOOLCHAIN_SENTINEL
       else process.env.CM_TOOLCHAIN_SENTINEL = savedSentinel
     }
@@ -348,10 +372,14 @@ describe('installToolchain', () => {
     })
     expect(existsSync(join(destination, 'vice', 'bin', 'x64sc'))).toBe(true)
     expect(existsSync(join(destination, '64tass'))).toBe(true)
-    expect(urls.some((url) => url.includes('/download/toolchain-v3.9/'))).toBe(true)
     expect(
       urls.some((url) =>
-        url.endsWith(`commodore-studio-toolchain-3.9-linux-${process.arch}.tar.gz`)
+        url.startsWith('https://github.com/oj777777/Commodore-MCP/releases/download/toolchain-v3.9/')
+      )
+    ).toBe(true)
+    expect(
+      urls.some((url) =>
+        url.endsWith(`commodore-mcp-toolchain-3.9-linux-${process.arch}.tar.gz`)
       )
     ).toBe(true)
   })
@@ -373,7 +401,7 @@ describe('installToolchain', () => {
     expect(urls.some((url) => url.includes('/download/toolchain-v3.10/'))).toBe(true)
     expect(
       urls.some((url) =>
-        url.endsWith(`commodore-studio-toolchain-3.10-linux-${process.arch}.tar.gz`)
+        url.endsWith(`commodore-mcp-toolchain-3.10-linux-${process.arch}.tar.gz`)
       )
     ).toBe(true)
     expect(urls.some((url) => url.includes('toolchain-v3.9'))).toBe(false)

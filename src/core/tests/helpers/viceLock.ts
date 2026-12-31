@@ -46,10 +46,10 @@ interface HeldLock {
 let held: HeldLock | undefined
 
 function lockDir(): string {
-  const configured = process.env.COMMODORE_STUDIO_VICE_LOCK
+  const configured = process.env.COMMODORE_MCP_VICE_LOCK
   if (configured) return configured
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'user'
-  return join(tmpdir(), `commodore-studio-vice-${uid}.lock`)
+  return join(tmpdir(), `commodore-mcp-vice-${uid}.lock`)
 }
 
 function reclaimDirFor(dir: string): string {

@@ -11,7 +11,7 @@ import {
   type ToolchainAdapter
 } from '../toolchain'
 
-const NOT_FOUND_MESSAGE = '64tass not found. Install 64tass or set COMMODORE_STUDIO_64TASS_PATH.'
+const NOT_FOUND_MESSAGE = '64tass not found. Install 64tass or set COMMODORE_MCP_64TASS_PATH.'
 
 export interface Tass64AdapterOptions {
   /**

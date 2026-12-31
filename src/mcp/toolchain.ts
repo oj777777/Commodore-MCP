@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * The headless server's toolchain: resolve the root that holds VICE and
- * 64tass, publish it to the existing finders through `COMMODORE_STUDIO_*_PATH`,
+ * 64tass, publish it to the existing finders through `COMMODORE_MCP_*_PATH`,
  * and install the pinned release archive after verifying its digest and every
  * entry path.
  */
@@ -25,7 +25,7 @@ export const TOOLCHAIN_VERSION = '3.9'
 /**
  * Release tag that carries the prebuilt toolchain archives. They live in the
  * standalone server's public repository so `toolchain install` does not depend
- * on the studio's own release cadence.
+ * on this repository's own release cadence.
  */
 export function toolchainReleaseBaseUrl(version: string = TOOLCHAIN_VERSION): string {
   return `https://github.com/oj777777/Commodore-MCP/releases/download/toolchain-v${version}`
@@ -38,7 +38,7 @@ const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 const CHECKSUM_MESSAGE = 'Toolchain archive checksum does not match the published sha256.'
 const UNSAFE_PATH_MESSAGE = 'Toolchain archive contains an unsafe path.'
 const NO_TOOLCHAIN_MESSAGE =
-  'No Commodore toolchain found; pass --toolchain, set COMMODORE_STUDIO_TOOLCHAIN, or run "commodore-studio-mcp toolchain install".'
+  'No Commodore toolchain found; pass --toolchain, set COMMODORE_MCP_TOOLCHAIN, or run "commodore-mcp toolchain install".'
 
 export interface ResolvedToolchain {
   root: string
@@ -95,11 +95,11 @@ function homeDir(env: NodeJS.ProcessEnv): string {
   }
 }
 
-/** `$XDG_CACHE_HOME/commodore-studio/toolchain/<version>` or the home fallback. */
+/** `$XDG_CACHE_HOME/commodore-mcp/toolchain/<version>` or the home fallback. */
 function cacheToolchainDir(version: string, env: NodeJS.ProcessEnv): string {
   const xdg = env.XDG_CACHE_HOME?.trim()
   const base = xdg && isAbsolute(xdg) ? xdg : join(homeDir(env), '.cache')
-  return join(base, 'commodore-studio', 'toolchain', version)
+  return join(base, 'commodore-mcp', 'toolchain', version)
 }
 
 /**
@@ -182,7 +182,7 @@ export function resolveToolchain(options: {
 
   if (options.flag) candidates.push({ root: resolve(options.flag), source: 'flag' })
 
-  const fromEnv = env.COMMODORE_STUDIO_TOOLCHAIN?.trim()
+  const fromEnv = env.COMMODORE_MCP_TOOLCHAIN?.trim()
   if (fromEnv) candidates.push({ root: resolve(fromEnv), source: 'env' })
 
   candidates.push({ root: cacheToolchainDir(TOOLCHAIN_VERSION, env), source: 'cache' })
@@ -220,8 +220,8 @@ export function applyToolchainEnv(
     platform === 'win32' && !tc.tassPath.toLowerCase().endsWith('.exe')
       ? `${tc.tassPath}.exe`
       : tc.tassPath
-  process.env.COMMODORE_STUDIO_VICE_PATH = tc.viceBinDir
-  process.env.COMMODORE_STUDIO_64TASS_PATH = tassPath
+  process.env.COMMODORE_MCP_VICE_PATH = tc.viceBinDir
+  process.env.COMMODORE_MCP_64TASS_PATH = tassPath
 }
 
 interface ArchiveEntry {
@@ -377,7 +377,7 @@ export async function installToolchain(options: {
   }
 
   const version = options.version ?? TOOLCHAIN_VERSION
-  const archiveName = `commodore-studio-toolchain-${version}-${platform}-${process.arch}.tar.gz`
+  const archiveName = `commodore-mcp-toolchain-${version}-${platform}-${process.arch}.tar.gz`
   const archiveUrl = `${toolchainReleaseBaseUrl(version)}/${archiveName}`
   const destination = resolve(options.cacheDir ?? cacheToolchainDir(version, process.env))
   const download = options.download ?? downloadBuffer

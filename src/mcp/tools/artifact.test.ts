@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { ToolPermission } from '../../core/shared/ai'
-import { ArtifactStore } from '../../core/main/vice/artifacts'
+import { ArtifactStore, defaultArtifactRoot } from '../../core/main/vice/artifacts'
 import { BATCH_ALLOWLIST } from '../../core/main/vice/batch'
 import type { McpSession } from '../session'
 import type { McpToolContext } from './types'
@@ -62,6 +63,27 @@ function writeRef(store: ArtifactStore, ref: string, bytes: string, mtimeMs?: nu
   }
   return path
 }
+
+describe('artifact cache root', () => {
+  test('default artifact root stays under the commodore-mcp cache directory', () => {
+    const home = mkdtempSync(join(tmpdir(), 'commodore-artifact-home-'))
+    cleanup.push(home)
+    const originalHome = process.env.HOME
+    const originalUserProfile = process.env.USERPROFILE
+    process.env.HOME = home
+    process.env.USERPROFILE = home
+    try {
+      const project = join(home, 'project')
+      const hash = createHash('sha256').update(project).digest('hex').slice(0, 16)
+      expect(defaultArtifactRoot(project)).toBe(join(home, '.cache', 'commodore-mcp', hash))
+    } finally {
+      if (originalHome === undefined) delete process.env.HOME
+      else process.env.HOME = originalHome
+      if (originalUserProfile === undefined) delete process.env.USERPROFILE
+      else process.env.USERPROFILE = originalUserProfile
+    }
+  })
+})
 
 describe('artifactTool factory', () => {
   test('exposes metadata, static read permission and strict JSON parameters', () => {

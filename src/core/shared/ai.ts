@@ -64,14 +64,14 @@ export const MODEL_IDS = { flash: 'deepseek-chat', pro: 'deepseek-chat' } as con
 export function resolveModel(choice: ModelChoice, toolsEnabled: boolean): string {
   const env = typeof process !== 'undefined' && process.env ? process.env : {}
   if (choice === 'flash') {
-    return env.COMMODORE_STUDIO_MODEL_FLASH || MODEL_IDS.flash
+    return env.COMMODORE_MCP_MODEL_FLASH || MODEL_IDS.flash
   }
   if (choice === 'pro') {
-    return env.COMMODORE_STUDIO_MODEL_PRO || MODEL_IDS.pro
+    return env.COMMODORE_MCP_MODEL_PRO || MODEL_IDS.pro
   }
   return toolsEnabled
-    ? env.COMMODORE_STUDIO_MODEL_PRO || MODEL_IDS.pro
-    : env.COMMODORE_STUDIO_MODEL_FLASH || MODEL_IDS.flash
+    ? env.COMMODORE_MCP_MODEL_PRO || MODEL_IDS.pro
+    : env.COMMODORE_MCP_MODEL_FLASH || MODEL_IDS.flash
 }
 
 /** Provider model overrides; empty values keep the built-in DeepSeek ids. */

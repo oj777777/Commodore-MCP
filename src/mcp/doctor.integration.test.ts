@@ -183,7 +183,7 @@ describe.skipIf(!hasVice || !hasTass || !resolvedToolchainRoot)(
         expect(stdout).not.toContain('[ok]')
         expect(snapshot(projectDir)).toEqual(before)
         expect(existsSync(join(projectDir, 'build'))).toBe(false)
-        const tmpPath = join(root, 'cache', 'commodore-studio-mcp', 'tmp')
+        const tmpPath = join(root, 'cache', 'commodore-mcp', 'tmp')
         if (existsSync(tmpPath)) expect(readdirSync(tmpPath)).toEqual([])
       })
     }, 90_000)
@@ -269,7 +269,7 @@ describe.skipIf(!hasVice || !hasTass || !resolvedToolchainRoot)(
           expect(existsSync(join(directory, 'pulse')), directory).toBe(false)
         }
         expect(existsSync(join(env.XDG_DATA_HOME, 'vice'))).toBe(Boolean(romSource))
-        expect(existsSync(join(env.XDG_CACHE_HOME, 'commodore-studio-mcp'))).toBe(false)
+        expect(existsSync(join(env.XDG_CACHE_HOME, 'commodore-mcp'))).toBe(false)
         const autostartFiles: string[] = []
         const walk = (directory: string): void => {
           for (const entry of readdirSync(directory, { withFileTypes: true })) {

@@ -40,7 +40,7 @@ function classifySource(
   }
 
   // VICE utilities live next to the emulator binary; inherit its source when
-  // they were found that way (for example via COMMODORE_STUDIO_VICE_PATH).
+  // they were found that way (for example via COMMODORE_MCP_VICE_PATH).
   if (
     related?.path &&
     related.source !== 'none' &&
@@ -189,7 +189,7 @@ export async function getToolchainStatus(): Promise<ToolchainStatus> {
       tass: entry(
         Boolean(tassPath),
         tassPath,
-        classifySource(tassPath, tassBundled, process.env.COMMODORE_STUDIO_64TASS_PATH),
+        classifySource(tassPath, tassBundled, process.env.COMMODORE_MCP_64TASS_PATH),
         tassVersion,
         roms
       ),
@@ -199,7 +199,7 @@ export async function getToolchainStatus(): Promise<ToolchainStatus> {
         classifySource(
           c1541Path,
           c1541Bundled,
-          process.env.COMMODORE_STUDIO_C1541_PATH,
+          process.env.COMMODORE_MCP_C1541_PATH,
           true,
           vice
         ),
@@ -212,7 +212,7 @@ export async function getToolchainStatus(): Promise<ToolchainStatus> {
         classifySource(
           petcatPath,
           petcatBundled,
-          process.env.COMMODORE_STUDIO_PETCAT_PATH,
+          process.env.COMMODORE_MCP_PETCAT_PATH,
           false,
           vice
         ),

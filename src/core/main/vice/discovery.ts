@@ -51,7 +51,7 @@ export interface ViceBinarySource {
 /**
  * Locate the VICE executable for a machine and report where it came from, in
  * precedence order:
- * 1. COMMODORE_STUDIO_VICE_PATH (either a directory or an exact binary path)
+ * 1. COMMODORE_MCP_VICE_PATH (either a directory or an exact binary path)
  * 2. <resources>/tools/<platform>/vice/bin/<binary> in a packaged app
  * 3. a VICE executable on PATH
  *
@@ -61,7 +61,7 @@ export function findViceBinarySource(machine: MachineId): ViceBinarySource {
   const binaryName = VICE_BINARIES[machine]
 
   try {
-    const fromEnv = process.env.COMMODORE_STUDIO_VICE_PATH
+    const fromEnv = process.env.COMMODORE_MCP_VICE_PATH
     if (fromEnv) {
       if (isExecutableFile(fromEnv)) return { path: fromEnv, source: 'env' }
       const fromEnvDir = join(fromEnv, binaryName)

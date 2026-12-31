@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * `commodore-studio-mcp init` onboarding: validate the host, adopt or scaffold
+ * `commodore-mcp init` onboarding: validate the host, adopt or scaffold
  * a project, verify the toolchain (and optionally build + smoke-test headless
  * VICE), and print the exact next steps and MCP client configuration.
  *
@@ -95,7 +95,7 @@ export const CONFIG_FILE_NAME = 'commodore-studio.json'
 export const SCAFFOLD_ENTRY = 'main.asm'
 const SUPPORTED_PLATFORMS: ReadonlySet<string> = new Set(['linux', 'darwin', 'win32'])
 const SUPPORTED_ARCHS: ReadonlySet<string> = new Set(['x64', 'arm64'])
-const CLIENT_SERVER_NAME = 'commodore-studio'
+const CLIENT_SERVER_NAME = 'commodore-mcp'
 
 export type InitErrorCode =
   | 'PREREQUISITE'
@@ -402,7 +402,7 @@ function cacheBaseDir(env: NodeJS.ProcessEnv): string {
 }
 
 function toolchainCacheDir(env: NodeJS.ProcessEnv): string {
-  return join(cacheBaseDir(env), 'commodore-studio', 'toolchain', TOOLCHAIN_VERSION)
+  return join(cacheBaseDir(env), 'commodore-mcp', 'toolchain', TOOLCHAIN_VERSION)
 }
 
 function writablePathError(label: string, target: string, guidance: string): string | null {
@@ -1050,7 +1050,7 @@ export function buildMcpConfig(projectDir: string): Record<string, unknown> {
   return {
     mcpServers: {
       [CLIENT_SERVER_NAME]: {
-        command: 'commodore-studio-mcp',
+        command: 'commodore-mcp',
         args: ['--project', projectDir, '--full']
       }
     }
@@ -1065,7 +1065,7 @@ export function buildClientSnippet(
   if (client === 'opencode') {
     const entry = {
       type: 'local',
-      command: ['commodore-studio-mcp', ...args]
+      command: ['commodore-mcp', ...args]
     }
     const snippet = { mcp: { [CLIENT_SERVER_NAME]: entry } }
     return {
@@ -1076,12 +1076,12 @@ export function buildClientSnippet(
       rendered: `${JSON.stringify(snippet, null, 2)}\n`
     }
   }
-  const entry = { command: 'commodore-studio-mcp', args }
+  const entry = { command: 'commodore-mcp', args }
   if (client === 'codex') {
     const snippet = { mcp_servers: { [CLIENT_SERVER_NAME]: entry } }
     const rendered =
       `[mcp_servers.${CLIENT_SERVER_NAME}]\n` +
-      `command = "commodore-studio-mcp"\n` +
+      `command = "commodore-mcp"\n` +
       `args = [${args.map((arg) => JSON.stringify(arg)).join(', ')}]\n`
     return { client, containerKey: 'mcp_servers', entry, snippet, rendered }
   }
@@ -1577,7 +1577,7 @@ async function resolveAndVerifyToolchain(
   if (!toolchain && canDownload) {
     if (platform !== 'linux' && platform !== 'darwin') {
       throw new InitError(
-        `Automatic toolchain download is only supported on Linux and macOS (${platform}); install VICE >=${MIN_VICE_VERSION} and 64tass manually and add them to PATH or set COMMODORE_STUDIO_TOOLCHAIN.`,
+        `Automatic toolchain download is only supported on Linux and macOS (${platform}); install VICE >=${MIN_VICE_VERSION} and 64tass manually and add them to PATH or set COMMODORE_MCP_TOOLCHAIN.`,
         'TOOLCHAIN'
       )
     }
@@ -1589,7 +1589,7 @@ async function resolveAndVerifyToolchain(
       })
     } catch (error) {
       throw new InitError(
-        `Automatic toolchain download failed: ${oneSentence(errorMessage(error)).replace(/\.$/, '')}. Install VICE >=${MIN_VICE_VERSION} and 64tass manually and add them to PATH or set COMMODORE_STUDIO_TOOLCHAIN.`,
+        `Automatic toolchain download failed: ${oneSentence(errorMessage(error)).replace(/\.$/, '')}. Install VICE >=${MIN_VICE_VERSION} and 64tass manually and add them to PATH or set COMMODORE_MCP_TOOLCHAIN.`,
         'TOOLCHAIN'
       )
     }
@@ -1603,7 +1603,7 @@ async function resolveAndVerifyToolchain(
     }
     if (options.toolchain === 'path') {
       throw new InitError(
-        'No local Commodore toolchain found with --toolchain path; install VICE >=3.6 and 64tass (or set COMMODORE_STUDIO_TOOLCHAIN) and retry, or use --toolchain auto.',
+        'No local Commodore toolchain found with --toolchain path; install VICE >=3.6 and 64tass (or set COMMODORE_MCP_TOOLCHAIN) and retry, or use --toolchain auto.',
         'TOOLCHAIN'
       )
     }
@@ -1665,7 +1665,7 @@ async function resolveAndVerifyToolchain(
   }
   if (petcatRequired && (!petcatPath || !isExecutableFile(petcatPath, platform))) {
     throw new InitError(
-      `petcat is required for BASIC entries but was not found or is not executable${petcatPath ? ` at ${petcatPath}` : ''}; install VICE (petcat ships with it) or set COMMODORE_STUDIO_PETCAT_PATH.`,
+      `petcat is required for BASIC entries but was not found or is not executable${petcatPath ? ` at ${petcatPath}` : ''}; install VICE (petcat ships with it) or set COMMODORE_MCP_PETCAT_PATH.`,
       'TOOLCHAIN'
     )
   }
@@ -1996,7 +1996,7 @@ function formatNextSteps(projectDir: string, entry: string): string[] {
   const quoted = quotePath(projectDir)
   return [
     `cd ${quoted}`,
-    `commodore-studio-mcp --project ${quoted} --full`,
+    `commodore-mcp --project ${quoted} --full`,
     `Build and run through your MCP client using the configuration below, or use scoped flags instead of --full (${entry} is the entry source).`
   ]
 }

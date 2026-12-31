@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * CLI dispatch for the standalone `commodore-studio-mcp` entry point. Kept
+ * CLI dispatch for the standalone `commodore-mcp` entry point. Kept
  * separate from `main.ts` so tests can exercise argument parsing, output
  * streams and exit codes in-process without triggering process exit.
  */
@@ -58,7 +58,7 @@ function isDoctorJsonInvocation(argv: string[]): boolean {
  * empty env leaves default timestamp/random generation unchanged.
  */
 export function sampleReportRunId(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const value = env.COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID
+  const value = env.COMMODORE_MCP_SAMPLE_REPORT_RUN_ID
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 

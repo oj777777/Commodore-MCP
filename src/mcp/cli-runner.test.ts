@@ -24,11 +24,19 @@ function captureIo(): {
 }
 
 describe('sample report run id environment override', () => {
-  test('reads only a non-empty COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID', () => {
+  test('reads only a non-empty COMMODORE_MCP_SAMPLE_REPORT_RUN_ID and ignores legacy names', () => {
+    const legacyKey = ['COMMODORE', 'STUDIO', 'SAMPLE_REPORT_RUN_ID'].join('_')
     expect(sampleReportRunId({})).toBeUndefined()
-    expect(sampleReportRunId({ COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID: '' })).toBeUndefined()
+    expect(sampleReportRunId({ COMMODORE_MCP_SAMPLE_REPORT_RUN_ID: '' })).toBeUndefined()
     expect(
-      sampleReportRunId({ COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID: 'orbit-scoop-v4-sample' })
+      sampleReportRunId({ COMMODORE_MCP_SAMPLE_REPORT_RUN_ID: 'orbit-scoop-v4-sample' })
+    ).toBe('orbit-scoop-v4-sample')
+    expect(sampleReportRunId({ [legacyKey]: 'legacy-run-id' })).toBeUndefined()
+    expect(
+      sampleReportRunId({
+        [legacyKey]: 'legacy-run-id',
+        COMMODORE_MCP_SAMPLE_REPORT_RUN_ID: 'orbit-scoop-v4-sample'
+      })
     ).toBe('orbit-scoop-v4-sample')
   })
 })

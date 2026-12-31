@@ -153,7 +153,7 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
   if (!binary) {
     throw new Error(
       `VICE (${VICE_BINARIES[options.machine]}) was not found. Install VICE 3.6 or newer, ` +
-        'or set COMMODORE_STUDIO_VICE_PATH to the VICE directory or executable.'
+        'or set COMMODORE_MCP_VICE_PATH to the VICE directory or executable.'
     )
   }
 

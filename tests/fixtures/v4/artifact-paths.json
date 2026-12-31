@@ -1,7 +1,7 @@
 {
   "provenance": "Task 4 portable artifact-path contract fixture; accept/reject rulings are fixed by docs/ROADMAP_V4.md §2.2, §5.4.1, §8.2 and §8.4.3 and were probed against the standalone v3 ArtifactStore under /tmp/opencode. Independent of external repositories.",
   "roots": {
-    "cache": "<artifactRoot> (default ~/.cache/commodore-studio-mcp/<projectHash>)",
+    "cache": "<artifactRoot> (default ~/.cache/commodore-mcp/<projectHash>)",
     "project": "<projectDir> (opened project root)"
   },
   "multiFileExport": {

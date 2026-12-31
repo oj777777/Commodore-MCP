@@ -75,7 +75,7 @@ export function setUserDataDir(dir: string): void {
 }
 
 function resolveUserDataDir(): string {
-  const fromEnv = process.env.COMMODORE_STUDIO_USERDATA
+  const fromEnv = process.env.COMMODORE_MCP_USERDATA
   if (fromEnv) return fromEnv
   if (userDataDirOverride) return userDataDirOverride
   return join(homedir(), 'Commodore Studio')

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * `commodore-studio-mcp doctor` diagnostics: validates the host, project
+ * `commodore-mcp doctor` diagnostics: validates the host, project
  * configuration and entry, toolchain (VICE, 64tass, petcat), ROM data,
  * display viability and artifact root, with optional `--smoke` build +
  * temporary headless VICE handshake and explicit `--check-download`
@@ -441,7 +441,7 @@ function cacheBaseDir(env: NodeJS.ProcessEnv): string {
 }
 
 function toolchainCacheDir(env: NodeJS.ProcessEnv): string {
-  return join(cacheBaseDir(env), 'commodore-studio', 'toolchain', TOOLCHAIN_VERSION)
+  return join(cacheBaseDir(env), 'commodore-mcp', 'toolchain', TOOLCHAIN_VERSION)
 }
 
 function candidateToolchainRoots(
@@ -449,7 +449,7 @@ function candidateToolchainRoots(
 ): Array<{ root: string; source: string }> {
   const roots: Array<{ root: string; source: string }> = []
   if (context.flag) roots.push({ root: resolve(context.cwd, context.flag), source: 'flag' })
-  const fromEnv = context.env.COMMODORE_STUDIO_TOOLCHAIN?.trim()
+  const fromEnv = context.env.COMMODORE_MCP_TOOLCHAIN?.trim()
   if (fromEnv) roots.push({ root: resolve(context.cwd, fromEnv), source: 'env' })
   roots.push({ root: toolchainCacheDir(context.env), source: 'cache' })
   roots.push({
@@ -461,7 +461,7 @@ function candidateToolchainRoots(
 
 function defaultFindVice(context: DoctorToolLookupContext): DoctorToolLocation | null {
   const expected = viceBinaryName(context.machine, context.platform)
-  const direct = context.env.COMMODORE_STUDIO_VICE_PATH?.trim()
+  const direct = context.env.COMMODORE_MCP_VICE_PATH?.trim()
   if (direct) {
     // The documented override wins over every toolchain/PATH source. A set but
     // unusable override is reported as missing rather than silently ignored.
@@ -502,7 +502,7 @@ function defaultFindVice(context: DoctorToolLookupContext): DoctorToolLocation |
 }
 
 function defaultFindTass(context: DoctorToolLookupContext): DoctorToolLocation | null {
-  const direct = context.env.COMMODORE_STUDIO_64TASS_PATH?.trim()
+  const direct = context.env.COMMODORE_MCP_64TASS_PATH?.trim()
   if (direct) {
     if (isExecutableFile(direct, context.platform)) return { path: direct, source: 'env' }
     return null
@@ -533,7 +533,7 @@ function defaultFindTass(context: DoctorToolLookupContext): DoctorToolLocation |
 
 function defaultFindPetcat(context: DoctorToolLookupContext): DoctorToolLocation | null {
   const petcatName = exeName('petcat', context.platform)
-  const direct = context.env.COMMODORE_STUDIO_PETCAT_PATH?.trim()
+  const direct = context.env.COMMODORE_MCP_PETCAT_PATH?.trim()
   if (direct) {
     // Like the VICE/64tass overrides, an explicitly set but unusable petcat
     // override is not silently ignored in favour of sibling/PATH copies.
@@ -763,7 +763,7 @@ function resolveProjectEntry(projectDir: string, override?: string): EntryResolu
   } catch {
     return entryFailure(
       `Project directory "${projectDir}" does not exist.`,
-      'Run "commodore-studio-mcp init <dir> --yes" to create it or pass --project <dir>.'
+      'Run "commodore-mcp init <dir> --yes" to create it or pass --project <dir>.'
     )
   }
   if (override !== undefined) return resolveEntryCandidate(projectDir, override, 'flag')
@@ -848,7 +848,7 @@ function isMcpVersionRoot(root: string): boolean {
   if (!existsSync(packagePath)) return false
   try {
     const parsed = JSON.parse(readFileSync(packagePath, 'utf8')) as { name?: unknown }
-    if (parsed.name !== 'commodore-studio-mcp') return false
+    if (parsed.name !== 'commodore-mcp') return false
     return existsSync(join(root, 'VERSION')) || existsSync(monorepoVersionTs)
   } catch {
     return false
@@ -897,7 +897,7 @@ function checkVersion(context: DoctorContext): DoctorCheck {
       message:
         'Could not locate MCP_VERSION/VERSION/version.ts/package.json for version consistency.',
       remediation:
-        'Run doctor from the Commodore MCP package directory or reinstall commodore-studio-mcp.',
+        'Run doctor from the Commodore MCP package directory or reinstall commodore-mcp.',
       details
     }
   }
@@ -940,7 +940,7 @@ function checkVersion(context: DoctorContext): DoctorCheck {
         version?: unknown
       }
       if (typeof parsed.name === 'string') packageName = parsed.name
-      if (parsed.name === 'commodore-studio-mcp') {
+      if (parsed.name === 'commodore-mcp') {
         foundSource = true
         details.packageVersion = parsed.version
         if (parsed.version !== serverVersion) {
@@ -990,7 +990,7 @@ function checkVersion(context: DoctorContext): DoctorCheck {
   }
 
   const lockPath = join(root, 'package-lock.json')
-  if (packageName === 'commodore-studio-mcp' && existsSync(lockPath)) {
+  if (packageName === 'commodore-mcp' && existsSync(lockPath)) {
     try {
       const lock = JSON.parse(readFileSync(lockPath, 'utf8')) as {
         version?: unknown
@@ -1044,7 +1044,7 @@ async function probeMonitorCheck(
       id: 'vice-monitor',
       status: 'fail',
       message: `Cannot verify the VICE binary monitor because ${expected} for machine "${context.machine}" was not found.`,
-      remediation: `Install VICE >=3.6 (3.9 recommended) with ${expected}, run "commodore-studio-mcp toolchain install", pass --toolchain <dir> or set COMMODORE_STUDIO_VICE_PATH, then re-run doctor.`,
+      remediation: `Install VICE >=3.6 (3.9 recommended) with ${expected}, run "commodore-mcp toolchain install", pass --toolchain <dir> or set COMMODORE_MCP_VICE_PATH, then re-run doctor.`,
       details: { binaryMonitor: false, machine: context.machine, binary: expected }
     }
   }
@@ -1133,7 +1133,7 @@ function checkRoms(context: DoctorContext): DoctorCheck {
         bundledDir ? ` or ${bundledDir}` : ''
       }.`,
       remediation:
-        'Install the VICE ROM data (run "commodore-studio-mcp init . --yes" or use the bundled toolchain); doctor never downloads ROMs automatically.',
+        'Install the VICE ROM data (run "commodore-mcp init . --yes" or use the bundled toolchain); doctor never downloads ROMs automatically.',
       details
     }
   }
@@ -1363,7 +1363,7 @@ interface DoctorTempDir {
 }
 
 function createDoctorTempDir(env: NodeJS.ProcessEnv): DoctorTempDir {
-  const parent = join(cacheBaseDir(env), 'commodore-studio-mcp', 'tmp')
+  const parent = join(cacheBaseDir(env), 'commodore-mcp', 'tmp')
   const parentExisted = existsSync(parent)
   const createdParents = parentExisted ? [] : missingAncestors(parent)
   mkdirSync(parent, { recursive: true, mode: 0o700 })
@@ -1649,18 +1649,18 @@ async function checkSmokeBuild(
     }
   }
   if (context.entry.kind === 'basic' && !context.petcat) {
-    const override = context.env.COMMODORE_STUDIO_PETCAT_PATH?.trim()
+    const override = context.env.COMMODORE_MCP_PETCAT_PATH?.trim()
     const expected = exeName('petcat', context.platform)
     return {
       check: {
         id: 'smoke-build',
         status: 'fail',
         message: override
-          ? `Cannot run the smoke build because petcat is required for a BASIC entry and COMMODORE_STUDIO_PETCAT_PATH="${override}" is not an executable ${expected} file.`
+          ? `Cannot run the smoke build because petcat is required for a BASIC entry and COMMODORE_MCP_PETCAT_PATH="${override}" is not an executable ${expected} file.`
           : 'Cannot run the smoke build because petcat is required for a BASIC entry.',
         remediation: override
-          ? `Set COMMODORE_STUDIO_PETCAT_PATH to the petcat executable (currently "${override}" is not executable), or install VICE (petcat ships with it), then re-run doctor --smoke.`
-          : 'Install VICE (petcat ships with it) or set COMMODORE_STUDIO_PETCAT_PATH, then re-run doctor --smoke.',
+          ? `Set COMMODORE_MCP_PETCAT_PATH to the petcat executable (currently "${override}" is not executable), or install VICE (petcat ships with it), then re-run doctor --smoke.`
+          : 'Install VICE (petcat ships with it) or set COMMODORE_MCP_PETCAT_PATH, then re-run doctor --smoke.',
         details: { ran: false, ...(override ? { override, expected } : {}) }
       }
     }
@@ -2073,7 +2073,7 @@ async function probeDownloadConnectivity(
       error: `Automatic toolchain download is not supported on ${context.platform}.`
     }
   }
-  const archiveName = `commodore-studio-toolchain-${TOOLCHAIN_VERSION}-${context.platform}-${context.arch}.tar.gz`
+  const archiveName = `commodore-mcp-toolchain-${TOOLCHAIN_VERSION}-${context.platform}-${context.arch}.tar.gz`
   const url = `${toolchainReleaseBaseUrl(TOOLCHAIN_VERSION)}/${archiveName}.sha256`
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), context.timeoutMs)
@@ -2217,17 +2217,17 @@ async function runDoctorInternal(
   checks.push(
     await runSafeCheck('vice', () => {
       const expected = viceBinaryName(context.machine, context.platform)
-      const override = context.env.COMMODORE_STUDIO_VICE_PATH?.trim()
+      const override = context.env.COMMODORE_MCP_VICE_PATH?.trim()
       if (!context.vice) {
         return {
           id: 'vice',
           status: 'fail',
           message: `VICE ${expected} for machine "${context.machine}" was not found${
             override
-              ? ` (COMMODORE_STUDIO_VICE_PATH="${override}" is not an executable or directory containing ${expected})`
+              ? ` (COMMODORE_MCP_VICE_PATH="${override}" is not an executable or directory containing ${expected})`
               : ''
           }.`,
-          remediation: `Install VICE >=3.6 (3.9 recommended) with ${expected} for machine "${context.machine}", run "commodore-studio-mcp toolchain install", pass --toolchain <dir>, or set COMMODORE_STUDIO_VICE_PATH to ${expected} or its directory.`,
+          remediation: `Install VICE >=3.6 (3.9 recommended) with ${expected} for machine "${context.machine}", run "commodore-mcp toolchain install", pass --toolchain <dir>, or set COMMODORE_MCP_VICE_PATH to ${expected} or its directory.`,
           details: {
             machine: context.machine,
             binary: expected,
@@ -2253,15 +2253,15 @@ async function runDoctorInternal(
   checks.push(
     await runSafeCheck('vice-version', async () => {
       const expected = viceBinaryName(context.machine, context.platform)
-      const override = context.env.COMMODORE_STUDIO_VICE_PATH?.trim()
+      const override = context.env.COMMODORE_MCP_VICE_PATH?.trim()
       if (!context.vice) {
         return {
           id: 'vice-version',
           status: 'fail',
           message: `Cannot determine the VICE version because ${expected} for machine "${context.machine}" was not found${
-            override ? ` (COMMODORE_STUDIO_VICE_PATH="${override}" is invalid)` : ''
+            override ? ` (COMMODORE_MCP_VICE_PATH="${override}" is invalid)` : ''
           }.`,
-          remediation: `Install VICE >=3.6 (${RECOMMENDED_VICE_VERSION} recommended) with ${expected}, run "commodore-studio-mcp toolchain install", pass --toolchain <dir> or set COMMODORE_STUDIO_VICE_PATH.`,
+          remediation: `Install VICE >=3.6 (${RECOMMENDED_VICE_VERSION} recommended) with ${expected}, run "commodore-mcp toolchain install", pass --toolchain <dir> or set COMMODORE_MCP_VICE_PATH.`,
           details: {
             minimum: MIN_VICE_VERSION,
             recommended: RECOMMENDED_VICE_VERSION,
@@ -2315,7 +2315,7 @@ async function runDoctorInternal(
           id: 'vice-version',
           status: 'fail',
           message: `VICE ${version} is older than the required ${MIN_VICE_VERSION}.`,
-          remediation: `Install VICE ${RECOMMENDED_VICE_VERSION} (for example with "commodore-studio-mcp toolchain install") and re-run doctor.`,
+          remediation: `Install VICE ${RECOMMENDED_VICE_VERSION} (for example with "commodore-mcp toolchain install") and re-run doctor.`,
           details
         }
       }
@@ -2324,7 +2324,7 @@ async function runDoctorInternal(
           id: 'vice-version',
           status: 'warn',
           message: `VICE ${version} is supported but older than the recommended ${RECOMMENDED_VICE_VERSION}.`,
-          remediation: `Install VICE ${RECOMMENDED_VICE_VERSION} (pinned for CI/tests) or run "commodore-studio-mcp toolchain install", then re-run doctor.`,
+          remediation: `Install VICE ${RECOMMENDED_VICE_VERSION} (pinned for CI/tests) or run "commodore-mcp toolchain install", then re-run doctor.`,
           details
         }
       }
@@ -2357,17 +2357,17 @@ async function runDoctorInternal(
   checks.push(
     await runSafeCheck('64tass', async () => {
       if (!context.tass) {
-        const override = context.env.COMMODORE_STUDIO_64TASS_PATH?.trim()
+        const override = context.env.COMMODORE_MCP_64TASS_PATH?.trim()
         return {
           id: '64tass',
           status: 'fail',
           message: `64tass was not found${
             override
-              ? ` (COMMODORE_STUDIO_64TASS_PATH="${override}" is not an executable file)`
+              ? ` (COMMODORE_MCP_64TASS_PATH="${override}" is not an executable file)`
               : ''
           }.`,
           remediation:
-            'Install 64tass or run "commodore-studio-mcp toolchain install"; you can also pass --toolchain <dir> or set COMMODORE_STUDIO_64TASS_PATH to the 64tass executable.',
+            'Install 64tass or run "commodore-mcp toolchain install"; you can also pass --toolchain <dir> or set COMMODORE_MCP_64TASS_PATH to the 64tass executable.',
           details: { ...(override ? { override } : {}) }
         }
       }
@@ -2408,13 +2408,13 @@ async function runDoctorInternal(
           : 'asm'
       const required = context.entryIsBasic
       if (!context.petcat) {
-        const override = context.env.COMMODORE_STUDIO_PETCAT_PATH?.trim()
+        const override = context.env.COMMODORE_MCP_PETCAT_PATH?.trim()
         const expected = exeName('petcat', context.platform)
         const overrideDetail = override
-          ? ` (COMMODORE_STUDIO_PETCAT_PATH="${override}" is not an executable ${expected} file)`
+          ? ` (COMMODORE_MCP_PETCAT_PATH="${override}" is not an executable ${expected} file)`
           : ''
         const overrideRemediation = override
-          ? `Set COMMODORE_STUDIO_PETCAT_PATH to the ${expected} executable (currently "${override}" is not executable), or install VICE (petcat ships with it)${
+          ? `Set COMMODORE_MCP_PETCAT_PATH to the ${expected} executable (currently "${override}" is not executable), or install VICE (petcat ships with it)${
               required ? ', then re-run doctor.' : ' if you later build a BASIC entry.'
             }`
           : undefined
@@ -2428,7 +2428,7 @@ async function runDoctorInternal(
             }${overrideDetail}.`,
             remediation:
               overrideRemediation ??
-              'Install VICE (petcat ships with it) or set COMMODORE_STUDIO_PETCAT_PATH, then re-run doctor.',
+              'Install VICE (petcat ships with it) or set COMMODORE_MCP_PETCAT_PATH, then re-run doctor.',
             details: { required: true, entryKind, ...overrideDetails }
           }
         }
@@ -2438,7 +2438,7 @@ async function runDoctorInternal(
           message: `petcat was not found${overrideDetail}; it is optional for assembly projects but required for BASIC entries.`,
           remediation:
             overrideRemediation ??
-            'Install VICE (petcat ships with it) or set COMMODORE_STUDIO_PETCAT_PATH if you later build a BASIC entry.',
+            'Install VICE (petcat ships with it) or set COMMODORE_MCP_PETCAT_PATH if you later build a BASIC entry.',
           details: { required: false, entryKind, ...overrideDetails }
         }
       }
@@ -2471,7 +2471,7 @@ async function runDoctorInternal(
               ? `Project config at ${read.path} is not valid JSON.`
               : `Project config at ${read.path} is invalid: ${read.error ?? 'schema validation failed'}.`,
           remediation: missing
-            ? `Run "commodore-studio-mcp init ${context.projectDir} --yes" to create a project config, or add commodore-studio.json with schemaVersion 1.`
+            ? `Run "commodore-mcp init ${context.projectDir} --yes" to create a project config, or add commodore-studio.json with schemaVersion 1.`
             : 'Fix commodore-studio.json (valid JSON with schemaVersion 1, name, machine and toolchain "64tass") and re-run doctor.',
           details: { path: read.path, ...(read.error ? { error: read.error } : {}) }
         }
@@ -2613,7 +2613,7 @@ async function runDoctorInternal(
           id: 'smoke-handshake',
           status: 'fail',
           message: `Cannot run the smoke handshake because VICE ${expectedVice} for machine "${context.machine}" was not found.`,
-          remediation: `Install VICE >=3.6 (3.9 recommended) with ${expectedVice}, run "commodore-studio-mcp toolchain install" or set COMMODORE_STUDIO_VICE_PATH, then re-run doctor --smoke.`,
+          remediation: `Install VICE >=3.6 (3.9 recommended) with ${expectedVice}, run "commodore-mcp toolchain install" or set COMMODORE_MCP_VICE_PATH, then re-run doctor --smoke.`,
           details: { ran: false, machine: context.machine, binary: expectedVice }
         })
       } else {
@@ -2629,7 +2629,7 @@ async function runDoctorInternal(
                 id: 'smoke-handshake',
                 status: 'fail',
                 message: resolved.error,
-                remediation: `Install VICE with ${resolved.expected} for machine "${context.machine}" or set COMMODORE_STUDIO_VICE_PATH to a directory containing it, then re-run doctor --smoke.`,
+                remediation: `Install VICE with ${resolved.expected} for machine "${context.machine}" or set COMMODORE_MCP_VICE_PATH to a directory containing it, then re-run doctor --smoke.`,
                 details: {
                   ran: false,
                   machine: context.machine,
@@ -2739,7 +2739,7 @@ export async function runDoctor(
 
 export function formatDoctorHuman(summary: DoctorSummary): string {
   const lines: string[] = []
-  lines.push(`Commodore Studio MCP doctor ${summary.version} (${summary.platform})`)
+  lines.push(`Commodore MCP doctor ${summary.version} (${summary.platform})`)
   lines.push(`Timestamp: ${summary.timestamp}`)
   lines.push('')
   for (const check of summary.checks) {

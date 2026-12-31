@@ -18,7 +18,7 @@ export interface PetcatAdapterOptions {
 }
 
 const NOT_FOUND_MESSAGE =
-  'petcat not found. Install VICE (petcat ships with it) or set COMMODORE_STUDIO_PETCAT_PATH.'
+  'petcat not found. Install VICE (petcat ships with it) or set COMMODORE_MCP_PETCAT_PATH.'
 
 // VICE ships petcat next to its emulator binaries; any of them locates the install directory.
 const VICE_BINARIES = ['x64sc', 'x128', 'xvic', 'xpet', 'xplus4']
@@ -66,22 +66,22 @@ function findOnPath(names: string[]): string | null {
 
 /**
  * Locate petcat, in precedence order:
- * 1. COMMODORE_STUDIO_PETCAT_PATH
- * 2. sibling of the VICE install selected by COMMODORE_STUDIO_VICE_PATH (a
+ * 1. COMMODORE_MCP_PETCAT_PATH
+ * 2. sibling of the VICE install selected by COMMODORE_MCP_VICE_PATH (a
  *    directory or an exact emulator path), matching how c1541 is found
  * 3. <resources>/tools/<platform>/vice/bin/petcat in a packaged app
  * 4. sibling of a VICE emulator binary found on PATH (VICE ships petcat alongside x64sc and friends)
  * 5. a `petcat` executable on PATH
  */
 export function findPetcat(): string | null {
-  const fromEnv = process.env.COMMODORE_STUDIO_PETCAT_PATH
+  const fromEnv = process.env.COMMODORE_MCP_PETCAT_PATH
   if (fromEnv && isExecutableFile(fromEnv)) return fromEnv
 
   const petcatName = process.platform === 'win32' ? 'petcat.exe' : 'petcat'
 
-  // COMMODORE_STUDIO_VICE_PATH may point at the bin directory or at one exact
+  // COMMODORE_MCP_VICE_PATH may point at the bin directory or at one exact
   // emulator binary; either way petcat is its sibling.
-  const viceOverride = process.env.COMMODORE_STUDIO_VICE_PATH
+  const viceOverride = process.env.COMMODORE_MCP_VICE_PATH
   if (viceOverride) {
     const binDir = isExecutableFile(viceOverride) ? dirname(viceOverride) : viceOverride
     const sibling = join(binDir, petcatName)

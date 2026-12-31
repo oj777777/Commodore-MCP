@@ -121,10 +121,10 @@ Doctor options:
 The server speaks newline-delimited JSON-RPC on stdin/stdout; diagnostics go to
 stderr. It is the headless server, not the desktop application.
 
-Toolchain resolution: --toolchain, COMMODORE_STUDIO_TOOLCHAIN, the per-user
+Toolchain resolution: --toolchain, COMMODORE_MCP_TOOLCHAIN, the per-user
 cache, a checkout's vendor/tools directory, then PATH.
-Doctor path overrides: COMMODORE_STUDIO_VICE_PATH, COMMODORE_STUDIO_64TASS_PATH
-and COMMODORE_STUDIO_PETCAT_PATH take precedence; an invalid override is
+Doctor path overrides: COMMODORE_MCP_VICE_PATH, COMMODORE_MCP_64TASS_PATH
+and COMMODORE_MCP_PETCAT_PATH take precedence; an invalid override is
 reported instead of falling back.
 `
 

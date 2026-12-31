@@ -67,7 +67,7 @@ export type ViceLoadingMethod = 'prg' | 'hot_reload'
 
 /** Pinned user-facing message when no VICE binary can be located. */
 export const VICE_NOT_FOUND_MESSAGE =
-  'VICE not found. Install VICE 3.6 or newer, or set COMMODORE_STUDIO_VICE_PATH to the VICE binaries directory.'
+  'VICE not found. Install VICE 3.6 or newer, or set COMMODORE_MCP_VICE_PATH to the VICE binaries directory.'
 
 /** Event name for state broadcasts; the payload mirrors IPC `vice:state`. */
 export const VICE_SESSION_EVENT = 'state'

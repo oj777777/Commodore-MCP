@@ -161,8 +161,14 @@ describe('parseArgs', () => {
     expect(HELP_TEXT).toContain('commodore-mcp toolchain install')
     expect(HELP_TEXT).toContain('commodore-mcp toolchain status')
     expect(HELP_TEXT).toContain('commodore-mcp --version | --help')
-    expect(HELP_TEXT).not.toContain('commodore-studio-mcp')
-    expect(HELP_TEXT).not.toContain('Commodore Studio')
+    expect(HELP_TEXT).toContain('~/.cache/commodore-mcp')
+    expect(HELP_TEXT).toContain('COMMODORE_MCP_TOOLCHAIN')
+    expect(HELP_TEXT).toContain('COMMODORE_MCP_VICE_PATH')
+    expect(HELP_TEXT).toContain('COMMODORE_MCP_64TASS_PATH')
+    expect(HELP_TEXT).toContain('COMMODORE_MCP_PETCAT_PATH')
+    expect(HELP_TEXT).not.toContain(['commodore', 'studio', 'mcp'].join('-'))
+    expect(HELP_TEXT).not.toContain(['Commodore', 'Studio'].join(' '))
+    expect(HELP_TEXT).not.toContain(['COMMODORE', 'STUDIO'].join('_'))
   })
 
   test('HELP_TEXT documents the public flags, agent scope and permission reset semantics', () => {

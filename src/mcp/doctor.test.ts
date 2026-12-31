@@ -39,6 +39,10 @@ import type { ViceSessionClient } from '../core/main/vice/session'
 
 let root = ''
 
+function legacyEnv(name: string): string {
+  return ['COMMODORE', 'STUDIO', name].join('_')
+}
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'cs-doctor-'))
 })
@@ -244,10 +248,8 @@ function writeVersionFixture(
       join(dir, 'package.json'),
       `${JSON.stringify(
         {
-          name:
-            options.packageName ??
-            (layout === 'standalone' ? 'commodore-studio-mcp' : 'commodore-studio'),
-          version: options.packageVersion ?? (layout === 'standalone' ? SERVER_VERSION : '1.0.0')
+          name: options.packageName ?? 'commodore-mcp',
+          version: options.packageVersion ?? SERVER_VERSION
         },
         null,
         2
@@ -500,7 +502,7 @@ describe('doctor summary, checks and JSON contract', () => {
       depsForProject(projectDir, { nodeVersion: 'v22.22.1' })
     )
     const human = formatDoctorHuman(summary)
-    expect(human).toContain('Commodore Studio MCP doctor')
+    expect(human).toContain('Commodore MCP doctor')
     expect(human).toContain(SERVER_VERSION)
     expect(human).toContain('linux/x64')
     for (const check of summary.checks) {
@@ -568,12 +570,22 @@ describe('doctor summary, checks and JSON contract', () => {
   test('download check rejects malformed or missing checksum metadata', async () => {
     const projectDir = join(root, 'project')
     writeProject(projectDir)
+    const urls: string[] = []
     const malformed = await runDoctor(
       optionsFor(projectDir, { checkDownload: true }),
       depsForProject(projectDir, {
-        fetch: async () => new Response('this is not a sha256 digest', { status: 200 })
+        fetch: async (input) => {
+          urls.push(String(input))
+          return new Response('this is not a sha256 digest', { status: 200 })
+        }
       })
     )
+    expect(urls).toHaveLength(1)
+    expect(urls[0]).toContain(
+      'https://github.com/oj777777/Commodore-MCP/releases/download/toolchain-v3.9/'
+    )
+    expect(urls[0]).toContain('commodore-mcp-toolchain-3.9-linux-x64.tar.gz.sha256')
+    expect(urls[0]).not.toContain(['commodore', 'studio'].join('-'))
     const malformedCheck = checkById(malformed, 'download')
     expect(malformedCheck.status).toBe('fail')
     expect(malformedCheck.message).toMatch(/checksum|digest|sha256/i)
@@ -679,7 +691,7 @@ describe('host, version and toolchain checks', () => {
     expect(summary.ok).toBe(true)
   })
 
-  test('version fails on canonical/version.ts drift and accepts the desktop monorepo package version', async () => {
+  test('version fails on canonical/version.ts drift and ignores an unrelated desktop package version', async () => {
     const projectDir = join(root, 'project')
     writeProject(projectDir)
     const driftRoot = join(root, 'drift-fixture')
@@ -691,7 +703,7 @@ describe('host, version and toolchain checks', () => {
     )
     writeFileSync(
       join(driftRoot, 'package.json'),
-      `${JSON.stringify({ name: 'commodore-studio', version: '1.0.0' })}\n`
+      `${JSON.stringify({ name: 'commodore-desktop', version: '1.0.0' })}\n`
     )
     const drift = await runDoctor(
       optionsFor(projectDir),
@@ -903,7 +915,7 @@ describe('host, version and toolchain checks', () => {
     expect(checkById(summary, 'vice-monitor').message).toMatch(/x128/)
   })
 
-  test('COMMODORE_STUDIO_VICE_PATH and _64TASS_PATH override a complete PATH', async () => {
+  test('COMMODORE_MCP_VICE_PATH and _64TASS_PATH override a complete PATH', async () => {
     const base = join(root, 'env-override-precedence')
     const pathDir = join(base, 'path-bin')
     makeExecutable(join(pathDir, 'x64sc'))
@@ -914,8 +926,8 @@ describe('host, version and toolchain checks', () => {
     makeExecutable(overrideTass)
     const env = createEnv(base)
     env.PATH = pathDir
-    env.COMMODORE_STUDIO_VICE_PATH = overrideViceDir
-    env.COMMODORE_STUDIO_64TASS_PATH = overrideTass
+    env.COMMODORE_MCP_VICE_PATH = overrideViceDir
+    env.COMMODORE_MCP_64TASS_PATH = overrideTass
     const projectDir = join(base, 'project')
     writeProject(projectDir)
     const summary = await runDoctor(optionsFor(projectDir), {
@@ -939,11 +951,48 @@ describe('host, version and toolchain checks', () => {
     })
   })
 
+  test('ignores legacy path and toolchain overrides', async () => {
+    const base = join(root, 'legacy-env-ignored')
+    const pathDir = join(base, 'path-bin')
+    makeExecutable(join(pathDir, 'x64sc'))
+    makeExecutable(join(pathDir, '64tass'))
+    makeExecutable(join(pathDir, 'petcat'))
+    const env = createEnv(base)
+    env.PATH = pathDir
+    env[legacyEnv('VICE_PATH')] = join(base, 'missing-vice')
+    env[legacyEnv('64TASS_PATH')] = join(base, 'missing-64tass')
+    env[legacyEnv('PETCAT_PATH')] = join(base, 'missing-petcat')
+    env[legacyEnv('TOOLCHAIN')] = join(base, 'missing-toolchain')
+    const projectDir = join(base, 'project')
+    writeProject(projectDir, { entry: 'basic' })
+    const deps = depsForProject(projectDir, { env })
+    delete deps.findVice
+    delete deps.findTass
+    delete deps.findPetcat
+    const summary = await runDoctor(optionsFor(projectDir), deps)
+    expect(checkById(summary, 'vice').details).toMatchObject({
+      path: join(pathDir, 'x64sc'),
+      source: 'path'
+    })
+    expect(checkById(summary, '64tass').details).toMatchObject({
+      path: join(pathDir, '64tass'),
+      source: 'path'
+    })
+    const petcat = checkById(summary, 'petcat')
+    expect(petcat.status).toBe('ok')
+    expect(petcat.details).toMatchObject({
+      path: join(pathDir, 'petcat'),
+      source: 'path',
+      required: true,
+      entryKind: 'basic'
+    })
+  })
+
   test('invalid VICE and 64tass path overrides produce actionable remediation', async () => {
     const base = join(root, 'env-override-invalid')
     const env = createEnv(base)
-    env.COMMODORE_STUDIO_VICE_PATH = join(base, 'missing-vice')
-    env.COMMODORE_STUDIO_64TASS_PATH = join(base, 'missing-64tass')
+    env.COMMODORE_MCP_VICE_PATH = join(base, 'missing-vice')
+    env.COMMODORE_MCP_64TASS_PATH = join(base, 'missing-64tass')
     const projectDir = join(base, 'project')
     writeProject(projectDir, { machine: 'c128' })
     const summary = await runDoctor(optionsFor(projectDir), {
@@ -959,16 +1008,16 @@ describe('host, version and toolchain checks', () => {
     })
     const vice = checkById(summary, 'vice')
     expect(vice.status).toBe('fail')
-    expect(vice.message).toContain('COMMODORE_STUDIO_VICE_PATH')
+    expect(vice.message).toContain('COMMODORE_MCP_VICE_PATH')
     expect(vice.message).toMatch(/x128/)
-    expect(vice.remediation).toMatch(/COMMODORE_STUDIO_VICE_PATH/)
+    expect(vice.remediation).toMatch(/COMMODORE_MCP_VICE_PATH/)
     const tass = checkById(summary, '64tass')
     expect(tass.status).toBe('fail')
-    expect(tass.message).toContain('COMMODORE_STUDIO_64TASS_PATH')
-    expect(tass.remediation).toMatch(/COMMODORE_STUDIO_64TASS_PATH/)
+    expect(tass.message).toContain('COMMODORE_MCP_64TASS_PATH')
+    expect(tass.remediation).toMatch(/COMMODORE_MCP_64TASS_PATH/)
   })
 
-  test('COMMODORE_STUDIO_PETCAT_PATH overrides a complete PATH and VICE sibling for BASIC entries', async () => {
+  test('COMMODORE_MCP_PETCAT_PATH overrides a complete PATH and VICE sibling for BASIC entries', async () => {
     const base = join(root, 'petcat-override-precedence')
     const pathDir = join(base, 'path-bin')
     makeExecutable(join(pathDir, 'x64sc'))
@@ -977,8 +1026,8 @@ describe('host, version and toolchain checks', () => {
     makeExecutable(overridePetcat)
     const env = createEnv(base)
     env.PATH = pathDir
-    env.COMMODORE_STUDIO_VICE_PATH = join(pathDir, 'x64sc')
-    env.COMMODORE_STUDIO_PETCAT_PATH = overridePetcat
+    env.COMMODORE_MCP_VICE_PATH = join(pathDir, 'x64sc')
+    env.COMMODORE_MCP_PETCAT_PATH = overridePetcat
     const projectDir = join(base, 'basic-project')
     writeProject(projectDir, { entry: 'basic' })
     const deps = depsForProject(projectDir, { env })
@@ -995,7 +1044,7 @@ describe('host, version and toolchain checks', () => {
     })
   })
 
-  test('invalid COMMODORE_STUDIO_PETCAT_PATH does not fall back to a complete PATH', async () => {
+  test('invalid COMMODORE_MCP_PETCAT_PATH does not fall back to a complete PATH', async () => {
     const base = join(root, 'petcat-override-invalid-path')
     const pathDir = join(base, 'path-bin')
     makeExecutable(join(pathDir, 'x64sc'))
@@ -1003,8 +1052,8 @@ describe('host, version and toolchain checks', () => {
     const missingPetcat = join(base, 'missing-petcat')
     const env = createEnv(base)
     env.PATH = pathDir
-    env.COMMODORE_STUDIO_VICE_PATH = join(pathDir, 'x64sc')
-    env.COMMODORE_STUDIO_PETCAT_PATH = missingPetcat
+    env.COMMODORE_MCP_VICE_PATH = join(pathDir, 'x64sc')
+    env.COMMODORE_MCP_PETCAT_PATH = missingPetcat
     const projectDir = join(base, 'basic-project')
     writeProject(projectDir, { entry: 'basic' })
     const deps = depsForProject(projectDir, { env })
@@ -1013,10 +1062,10 @@ describe('host, version and toolchain checks', () => {
     const summary = await runDoctor(optionsFor(projectDir), deps)
     const petcat = checkById(summary, 'petcat')
     expect(petcat.status).toBe('fail')
-    expect(petcat.message).toContain('COMMODORE_STUDIO_PETCAT_PATH')
+    expect(petcat.message).toContain('COMMODORE_MCP_PETCAT_PATH')
     expect(petcat.message).toContain(missingPetcat)
     expect(petcat.message).toMatch(/petcat/)
-    expect(petcat.remediation).toContain('COMMODORE_STUDIO_PETCAT_PATH')
+    expect(petcat.remediation).toContain('COMMODORE_MCP_PETCAT_PATH')
     expect(petcat.remediation).toContain(missingPetcat)
     expect(petcat.details).toMatchObject({
       required: true,
@@ -1028,12 +1077,12 @@ describe('host, version and toolchain checks', () => {
     expect(summary.ok).toBe(false)
   })
 
-  test('invalid COMMODORE_STUDIO_PETCAT_PATH with no fallback fails for BASIC and warns for assembly', async () => {
+  test('invalid COMMODORE_MCP_PETCAT_PATH with no fallback fails for BASIC and warns for assembly', async () => {
     const base = join(root, 'petcat-override-invalid-nofallback')
     const env = createEnv(base)
     env.PATH = ''
     const missingPetcat = join(base, 'missing-petcat')
-    env.COMMODORE_STUDIO_PETCAT_PATH = missingPetcat
+    env.COMMODORE_MCP_PETCAT_PATH = missingPetcat
 
     const basicProject = join(base, 'basic-project')
     writeProject(basicProject, { entry: 'basic' })
@@ -1043,9 +1092,9 @@ describe('host, version and toolchain checks', () => {
     const basic = await runDoctor(optionsFor(basicProject), basicDeps)
     const basicPetcat = checkById(basic, 'petcat')
     expect(basicPetcat.status).toBe('fail')
-    expect(basicPetcat.message).toContain('COMMODORE_STUDIO_PETCAT_PATH')
+    expect(basicPetcat.message).toContain('COMMODORE_MCP_PETCAT_PATH')
     expect(basicPetcat.message).toContain(missingPetcat)
-    expect(basicPetcat.remediation).toContain('COMMODORE_STUDIO_PETCAT_PATH')
+    expect(basicPetcat.remediation).toContain('COMMODORE_MCP_PETCAT_PATH')
     expect(basicPetcat.remediation).toContain(missingPetcat)
     expect(basic.ok).toBe(false)
 
@@ -1057,9 +1106,9 @@ describe('host, version and toolchain checks', () => {
     const asm = await runDoctor(optionsFor(asmProject), asmDeps)
     const asmPetcat = checkById(asm, 'petcat')
     expect(asmPetcat.status).toBe('warn')
-    expect(asmPetcat.message).toContain('COMMODORE_STUDIO_PETCAT_PATH')
+    expect(asmPetcat.message).toContain('COMMODORE_MCP_PETCAT_PATH')
     expect(asmPetcat.message).toContain(missingPetcat)
-    expect(asmPetcat.remediation).toContain('COMMODORE_STUDIO_PETCAT_PATH')
+    expect(asmPetcat.remediation).toContain('COMMODORE_MCP_PETCAT_PATH')
     expect(asmPetcat.remediation).toContain(missingPetcat)
   })
 
@@ -1138,7 +1187,7 @@ describe('host, version and toolchain checks', () => {
     expect(checkById(summary, 'vice-monitor').status).toBe('ok')
     expect(probeTemp).toBeDefined()
     expect(existsSync(probeTemp as string)).toBe(false)
-    expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp'))).toBe(false)
+    expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-mcp'))).toBe(false)
   })
 
   test('roms requires ROM data for the required machine and never downloads', async () => {
@@ -1422,14 +1471,14 @@ describe('project config, entry and artifact checks', () => {
     writeProject(projectDir)
     const existingParent = join(root, 'existing-cache')
     mkdirSync(existingParent, { recursive: true })
-    const nestedRoot = join(existingParent, 'commodore-studio-mcp', 'project-hash')
+    const nestedRoot = join(existingParent, 'commodore-mcp', 'project-hash')
     const summary = await runDoctor(
       optionsFor(projectDir, { artifactDir: nestedRoot }),
       depsForProject(projectDir)
     )
     expect(checkById(summary, 'artifact-root').status).toBe('ok')
     expect(existsSync(nestedRoot)).toBe(false)
-    expect(existsSync(join(existingParent, 'commodore-studio-mcp'))).toBe(false)
+    expect(existsSync(join(existingParent, 'commodore-mcp'))).toBe(false)
     expect(existsSync(existingParent)).toBe(true)
   })
 })
@@ -1479,7 +1528,7 @@ describe('smoke build and handshake checks', () => {
     const stagingDir = stagingDirs[0] as string
     expect(stagingDir).not.toBe(projectDir)
     expect(
-      stagingDir.startsWith(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp', 'tmp'))
+      stagingDir.startsWith(join(env.XDG_CACHE_HOME as string, 'commodore-mcp', 'tmp'))
     ).toBe(true)
     expect(runSmokeHandshake).toHaveBeenCalledTimes(1)
     const handshakeOptions = runSmokeHandshake.mock.calls[0]?.[0] as {
@@ -1489,7 +1538,7 @@ describe('smoke build and handshake checks', () => {
     expect(handshakeOptions.prgPath.startsWith(stagingDir)).toBe(true)
     expect(handshakeOptions.machine).toBe('c64')
     expect(existsSync(stagingDir)).toBe(false)
-    expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp'))).toBe(false)
+    expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-mcp'))).toBe(false)
     expect(snapshotTree(projectDir)).toEqual(before)
     expect(existsSync(join(projectDir, 'build'))).toBe(false)
   })
@@ -1582,7 +1631,7 @@ describe('smoke build and handshake checks', () => {
       resultPids = readRecordedPids(recordFile)
       expect(resultPids.length).toBeGreaterThanOrEqual(2)
       expect(await waitForProcessesGone(resultPids)).toEqual([])
-      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp'))).toBe(false)
+      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-mcp'))).toBe(false)
       expect(existsSync(join(projectDir, 'build'))).toBe(false)
     } finally {
       for (const pid of readRecordedPids(recordFile)) {
@@ -1626,7 +1675,7 @@ describe('smoke build and handshake checks', () => {
       expect(await waitForProcessesGone(pids, 2500)).toEqual([])
       const code = await running
       expect(code).toBe(1)
-      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp'))).toBe(false)
+      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-mcp'))).toBe(false)
       expect(existsSync(join(projectDir, 'build'))).toBe(false)
     } finally {
       for (const pid of readRecordedPids(recordFile)) {
@@ -1672,7 +1721,7 @@ describe('smoke build and handshake checks', () => {
       const pids = readRecordedPids(recordFile)
       expect(pids.length).toBeGreaterThanOrEqual(2)
       expect(await waitForProcessesGone(pids, 4000)).toEqual([])
-      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp'))).toBe(false)
+      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-mcp'))).toBe(false)
     } finally {
       for (const pid of readRecordedPids(recordFile)) {
         try {
@@ -1710,7 +1759,7 @@ describe('smoke build and handshake checks', () => {
       const pids = readRecordedPids(recordFile)
       expect(pids.length).toBeGreaterThanOrEqual(2)
       expect(await waitForProcessesGone(pids, 4000)).toEqual([])
-      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp'))).toBe(false)
+      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-mcp'))).toBe(false)
       expect(snapshotTree(projectDir)).toEqual(before)
       expect(existsSync(join(projectDir, 'build'))).toBe(false)
     } finally {
@@ -1761,7 +1810,7 @@ describe('smoke build and handshake checks', () => {
       )
       expect(await waitForProcessesGone(pids, 4000)).toEqual([])
       await running
-      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp'))).toBe(false)
+      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-mcp'))).toBe(false)
       expect(snapshotTree(projectDir)).toEqual(before)
       expect(existsSync(join(projectDir, 'build'))).toBe(false)
     } finally {
@@ -1807,7 +1856,7 @@ describe('smoke build and handshake checks', () => {
       const pids = readRecordedPids(recordFile)
       expect(pids.length).toBeGreaterThanOrEqual(2)
       expect(await waitForProcessesGone(pids, 5000)).toEqual([])
-      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp'))).toBe(false)
+      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-mcp'))).toBe(false)
       expect(existsSync(join(projectDir, 'build'))).toBe(false)
     } finally {
       for (const pid of readRecordedPids(recordFile)) {
@@ -1854,7 +1903,7 @@ describe('smoke build and handshake checks', () => {
       )
       expect(await waitForProcessesGone(pids, 4000)).toEqual([])
       await running
-      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-studio-mcp'))).toBe(false)
+      expect(existsSync(join(env.XDG_CACHE_HOME as string, 'commodore-mcp'))).toBe(false)
       expect(existsSync(join(projectDir, 'build'))).toBe(false)
     } finally {
       for (const pid of readRecordedPids(recordFile)) {

@@ -22,12 +22,12 @@ function isExecutableFile(candidate: string): boolean {
 
 /**
  * Locate 64tass, in precedence order:
- * 1. COMMODORE_STUDIO_64TASS_PATH
+ * 1. COMMODORE_MCP_64TASS_PATH
  * 2. <resources>/tools/<platform>/64tass[.exe] in a packaged desktop app
  * 3. a `64tass` executable on PATH
  */
 export function find64tass(): string | null {
-  const fromEnv = process.env.COMMODORE_STUDIO_64TASS_PATH
+  const fromEnv = process.env.COMMODORE_MCP_64TASS_PATH
   if (fromEnv && isExecutableFile(fromEnv)) return fromEnv
 
   const bundledName = process.platform === 'win32' ? '64tass.exe' : '64tass'

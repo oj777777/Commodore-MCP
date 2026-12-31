@@ -620,7 +620,7 @@ describe('McpSession artifacts and build state', () => {
     try {
       const { session } = makeSession({ projectDir: root, useDefaultArtifactRoot: true })
 
-      const expected = join(home, '.cache', 'commodore-studio-mcp', projectHash(root))
+      const expected = join(home, '.cache', 'commodore-mcp', projectHash(root))
       expect(session.artifacts.root).toBe(expected)
       expect(session.artifacts.projectDir).toBe(root)
       expect(statSync(session.artifacts.root).isDirectory()).toBe(true)
@@ -657,12 +657,12 @@ describe('McpSession artifacts and build state', () => {
       const { session } = makeSession({ projectDir: first, useDefaultArtifactRoot: true })
       session.recordBuild(buildResult({ artifacts: { labels: { main: 0x0810 } } }))
       expect(session.artifacts.root).toBe(
-        join(home, '.cache', 'commodore-studio-mcp', projectHash(first))
+        join(home, '.cache', 'commodore-mcp', projectHash(first))
       )
 
       await session.openProject(second)
 
-      const expected = join(home, '.cache', 'commodore-studio-mcp', projectHash(second))
+      const expected = join(home, '.cache', 'commodore-mcp', projectHash(second))
       expect(session.artifacts.root).toBe(expected)
       expect(session.artifacts.projectDir).toBe(second)
       expect(session.control.artifacts).toBe(session.artifacts)

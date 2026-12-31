@@ -35,7 +35,7 @@ export interface ArtifactStoreOptions {
   projectWrite: boolean
 }
 
-const CACHE_PARENT = join('.cache', 'commodore-studio-mcp')
+const CACHE_PARENT = join('.cache', 'commodore-mcp')
 const MAX_NAME_LENGTH = 120
 const MAX_CAPTURE_FILES = 500
 const MAX_CAPTURE_BYTES = 200 * 1024 * 1024
