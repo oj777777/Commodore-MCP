@@ -8,11 +8,11 @@ figures, coverage denominators, and the GitHub Actions gates defined for it.
 The normative upgrade guide is [`migration-v4.md`](migration-v4.md); the
 verification/review workflow is in
 [`development-workflow.md`](development-workflow.md). It separates the 4.0.1
-entry-resolution release-candidate results, the previous tagged 4.0.0 release
-proof, current standalone CI observations, the tags/releases and npm state
-observed on 2026-12-31, and the historical 3.0.0 verification record.
-Historical or untagged current-main results are not presented as a tagged
-release run.
+entry-resolution verification and tagged release proof, the previous tagged
+4.0.0 release proof, current standalone CI observations, the tags/releases
+and npm state observed on 2026-12-31, and the historical 3.0.0 verification
+record. Local, historical, and tagged GitHub Actions results are identified
+separately.
 
 ## Current 4.0.1 verification state
 
@@ -51,13 +51,32 @@ release run.
   with no blocking findings. Warning honesty remains: Orbit Scoop's report
   summary is `{ total: 4, pass: 2, fail: 0, warn: 2 }`; `0 failures` does not
   mean all checks passed without warnings.
-- **Release status at this pre-tag verification update:** the fix and version
-  bump are on the release branch prepared from `origin/main` at
-  `104d438`; `v4.0.1` has not yet been tagged, published to npm, or released,
-  and the final 4.0.1 GitHub Actions workflow run has not yet occurred. The
-  last tagged standalone release remains `v4.0.0` (below). Update this section
-  with the actual workflow run, GitHub Release URL, and npm result before
-  final release sign-off.
+- **Tagged 4.0.1 release (observed 2026-12-31):** PR #1 was merged to `main`
+  at `9ba42d088e2bb44ff48629216354a6b1fb1ee665` (`9ba42d0`), preserving commits
+  `ac24383` (entry-point resolution) and `6fbccba` (version 4.0.1). Annotated
+  tag `v4.0.1` (tag object `6b29939925a1ed39b8fcddd6da50e5b20b30acb1`, peeled
+  to `9ba42d0`) was pushed and triggered release workflow run
+  [53042315227](https://github.com/oj777777/Commodore-MCP/actions/runs/53042315227),
+  which passed all five jobs: `verify release package` (45s), `real VICE 3.9
+  release proof (Linux)` (5m20s), `clean-container smoke` (56s), `publish npm
+  package with provenance` (11s), and `create GitHub release` (12s). GitHub
+  Release [`v4.0.1`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.1)
+  was published on 2026-12-31 with `commodore-mcp-4.0.1.tgz` (1,386,172 bytes,
+  SHA-256
+  `21c0b34db037ed5060007fab7b85ff326cf04496a0d3df8e15d979804d86ff96`). The npm
+  package `commodore-mcp@4.0.1` is published as `latest` (`npm view
+  commodore-mcp version dist-tags --json` returned version `4.0.1`, dist-tag
+  `latest: 4.0.1`; registry versions include `0.0.0-stage`, `4.0.0`, and
+  `4.0.1`). A fresh-cache `npx --yes commodore-mcp@4.0.1 --version` printed
+  `4.0.1`, and a temporary `npm install commodore-mcp@4.0.1` produced working
+  bin links and `4.0.1`; the packed tarball contains the executable
+  `bin/commodore-mcp.cjs`. The verification-only manual dispatch run
+  [53041492892](https://github.com/oj777777/Commodore-MCP/actions/runs/53041492892)
+  on the same commit passed verify, real-VICE, and clean-container jobs with
+  publish and GitHub release skipped, and main CI run
+  [53040735421](https://github.com/oj777777/Commodore-MCP/actions/runs/53040735421)
+  at `9ba42d0` passed the Ubuntu verify and real-VICE jobs (nightly skipped by
+  design).
 
 ## Previous 4.0.0 release record
 
@@ -376,10 +395,19 @@ The standalone `ci.yml` defines:
   `52947589528` (2026-12-31, commit `121c2ce`) is recorded above with its
   counts, and `52973453526` (`ba66809`) was a later completed main run. The
   tagged `v4.0.0` release workflow run `53011174215` completed successfully in
-  all five jobs, and the tag's push CI run `53011170821` was green. The `v4.0.1`
-  release candidate remains local to `fix/entry-point-resolution`; GitHub
-  Actions results for that branch are not available yet, and any incomplete
-  run is not described as green.
+  all five jobs, and the tag's push CI run `53011170821` was green. The PR #1
+  branch CI runs
+  [53039713279](https://github.com/oj777777/Commodore-MCP/actions/runs/53039713279)
+  and
+  [53039718592](https://github.com/oj777777/Commodore-MCP/actions/runs/53039718592)
+  passed the Ubuntu verify and real-VICE jobs (nightly skipped by design).
+  After merge, main CI run `53040735421` at `9ba42d0` passed both required
+  jobs, and the verification-only release workflow dispatch
+  [53041492892](https://github.com/oj777777/Commodore-MCP/actions/runs/53041492892)
+  on `9ba42d0` passed verify, real-VICE, and clean-container smoke with
+  publish and GitHub release skipped. The tag-push release workflow run
+  `53042315227` then passed all five jobs, including provenance publication
+  and GitHub Release creation for `v4.0.1`.
 
 ## Release workflow (`release.yml`)
 
@@ -424,9 +452,9 @@ The standalone `ci.yml` defines:
   `total 4 / pass 2 / fail 0 / warn 2` (2 warning results remain). The output
   files were readable from the host via the cleanup trap. This local Docker
   run was a reproduction, not the GitHub Actions execution itself. The
-  repository contains the `toolchain-v3.9` release and the previous `v4.0.0`
-  application release; the `v4.0.1` release remains pending final workflow and
-  tag verification.
+  repository contains the `toolchain-v3.9` release, the previous `v4.0.0`
+  application release, and the published `v4.0.1` application release created
+  by release workflow run `53042315227` with all five jobs successful.
 
 ## `toolchain-v3.9` release assets
 
@@ -439,9 +467,8 @@ has eight assets: the current
 and matching legacy-named alias archives plus `.sha256` files. The standalone
 `toolchain install` implementation requests the `commodore-mcp-*` names and
 verifies the adjacent `.sha256`; the Linux x64 and macOS arm64 archives are
-both published. The `v4.0.0`
-standalone application release exists separately; `v4.0.1` is the current
-release candidate.
+both published. Both the previous `v4.0.0` and current tagged `v4.0.1` standalone application
+releases exist separately from the toolchain release.
 
 ## Windows portability and reliability rulings
 
@@ -468,11 +495,18 @@ release candidate.
 
 ## npm name and publication
 
-`commodore-mcp@4.0.0` is published on npm from annotated tag `v4.0.0` at
+`commodore-mcp@4.0.1` is published on npm as `latest` from annotated tag
+`v4.0.1` at merge commit `9ba42d088e2bb44ff48629216354a6b1fb1ee665` by release
+workflow run [`53042315227`](https://github.com/oj777777/Commodore-MCP/actions/runs/53042315227)
+(GitHub Release [`v4.0.1`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.1)).
+The registry reports `version` `4.0.1` and `dist-tags.latest` `4.0.1`, with
+published versions `0.0.0-stage`, `4.0.0`, and `4.0.1`. A fresh-cache
+`npx --yes commodore-mcp@4.0.1 --version` prints `4.0.1`, and a temporary
+install reports the same version through the published package bin. The
+previous `commodore-mcp@4.0.0` remains published from annotated tag `v4.0.0` at
 commit `7a8090e` by release workflow run `53011174215` (GitHub Release
-`v4.0.0`), and the published CLI reports `4.0.0` through `npx`. Version
-`4.0.1` is prepared on the release branch but has not yet been published;
-publication remains tag-driven and requires the full workflow and npm
-credentials as guarded in `release.yml`. Local and manual `workflow_dispatch`
-runs remain verification-only. If a future release needs a different package
-name, update the README install command, badge and release workflow together.
+`v4.0.0`). Publication remains tag-driven and requires the full workflow and
+npm credentials as guarded in `release.yml`. Local and manual
+`workflow_dispatch` runs remain verification-only. If a future release needs a
+different package name, update the README install command, badge and release
+workflow together.

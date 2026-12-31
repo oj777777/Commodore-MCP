@@ -203,12 +203,16 @@ emulator queue.
 Version `4.0.1` is tagged
 [`v4.0.1`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.1) and
 published on npm as
-[`commodore-mcp@4.0.1`](https://www.npmjs.com/package/commodore-mcp). This
-entry-point resolution patch passed local mandatory verification with **63
-test files / 1,353 tests** and **10 required real-VICE files / 36 tests** (0
-failed, 0 skipped), plus independent QA and the On the Run trial (resolved
-entry `2061`, PRG unchanged, 21/21 gameplay steps). The preceding 4.0.0 release
+[`commodore-mcp@4.0.1`](https://www.npmjs.com/package/commodore-mcp). Release
 workflow run
+[`53042315227`](https://github.com/oj777777/Commodore-MCP/actions/runs/53042315227)
+passed all five jobs on the tagged commit: package verification, pinned
+real-VICE proof, clean-container smoke, npm publication with provenance, and
+GitHub Release creation. This entry-point resolution patch passed local
+mandatory verification with **63 test files / 1,353 tests** and **10 required
+real-VICE files / 36 tests** (0 failed, 0 skipped), plus independent QA and
+the On the Run trial (resolved entry `2061`, PRG unchanged, 21/21 gameplay
+steps). The preceding 4.0.0 release workflow run
 [`53011174215`](https://github.com/oj777777/Commodore-MCP/actions/runs/53011174215)
 passed package verification, pinned real-VICE proof, clean-container smoke,
 npm publication and GitHub release creation on the tagged 4.0.0 commit. The
