@@ -90,7 +90,7 @@ jobs:
           npm pack --pack-destination dist/npm
 
       - name: Upload package tarball
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: npm-package
           if-no-files-found: error
@@ -173,7 +173,7 @@ jobs:
 
       - name: Upload release real-VICE artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: release-real-vice-results
           if-no-files-found: error
@@ -199,7 +199,7 @@ jobs:
           cache: npm
           registry-url: https://registry.npmjs.org
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: npm-package
           path: dist/npm
@@ -229,7 +229,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: npm-package
           path: dist/npm
@@ -256,7 +256,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: npm-package
           path: dist/npm
@@ -318,7 +318,7 @@ jobs:
 
       - name: Upload clean-container smoke results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: release-clean-container-results
           if-no-files-found: error

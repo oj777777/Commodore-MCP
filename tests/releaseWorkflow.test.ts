@@ -153,7 +153,7 @@ describe('release workflow contract', () => {
     expect(verify).toContain('git status --porcelain')
     expect(verify).toContain('npm pack --pack-destination dist/npm')
     expect(verify).toMatch(/^\s*name:\s*npm-package\s*$/m)
-    expect(verify).toMatch(/uses:\s*actions\/upload-artifact@v4/)
+    expect(verify).toMatch(/uses:\s*actions\/upload-artifact@v7\.0\.2/)
 
     const realVice = extractJob('real-vice')
     expect(realVice).toContain('https://sourceforge.net/projects/vice-emu/files/releases/vice-3.9.tar.gz/download')
@@ -176,7 +176,7 @@ describe('release workflow contract', () => {
     for (const jobName of ['clean-container-smoke', 'publish-npm', 'github-release']) {
       const job = extractJob(jobName)
       expect(job).not.toMatch(/\bnpm pack\b/)
-      expect(job).toMatch(/uses:\s*actions\/download-artifact@v4/)
+      expect(job).toMatch(/uses:\s*actions\/download-artifact@v8\.0\.2/)
       expect(job).toMatch(/^\s*name:\s*npm-package\s*$/m)
       expect(job).toMatch(/^\s*path:\s*dist\/npm\s*$/m)
     }
@@ -237,9 +237,23 @@ describe('release workflow contract', () => {
 
     const upload = extractStep(clean, 'Upload clean-container smoke results')
     expect(upload).toMatch(/if:\s*always\(\)/)
-    expect(upload).toMatch(/uses:\s*actions\/upload-artifact@v4/)
+    expect(upload).toMatch(/uses:\s*actions\/upload-artifact@v7\.0\.2/)
     expect(upload).toMatch(/^\s*name:\s*release-clean-container-results\s*$/m)
     expect(upload).toContain('test-results/clean-container/')
+  })
+
+  test('artifact actions use Node.js 24 runtime pins across ci and release workflows', () => {
+    for (const path of ['.github/workflows/ci.yml', WORKFLOW_PATH]) {
+      const text = readFileSync(join(ROOT, path), 'utf8')
+      const uses = text
+        .split(/\r?\n/)
+        .filter((line) => /uses:\s*actions\/(?:upload|download)-artifact@/.test(line))
+      expect(uses.length, `${path} must use artifact actions`).toBeGreaterThan(0)
+      for (const line of uses) {
+        expect(line).toMatch(/actions\/(?:upload-artifact@v7\.0\.2|download-artifact@v8\.0\.2)/)
+        expect(line).not.toMatch(/artifact@v4\b/)
+      }
+    }
   })
 
   test('publishing and GitHub release require all gates and never run on workflow_dispatch', () => {

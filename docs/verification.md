@@ -307,7 +307,7 @@ The standalone `ci.yml` defines:
   skipped required real-VICE tests, runs the sample scenario/report workflow
   (`run-sample.mjs --out test-results/sample`), and uploads
   `test-results/` (JUnit XML, JSON, HTML, sample `summary.json`, report and
-  screenshots) with `actions/upload-artifact@v4`.
+  screenshots) with `actions/upload-artifact@v7.0.2` (Node.js 24 runtime).
 - **Heavy nightly/manual job (`heavy-vice`)** — scheduled/`workflow_dispatch`
   only with `RUN_LONG_VICE_TESTS=1`, covering 30k/180k-frame runs, the
   1e6-frame max soak, 500-trial `snapshot_fork` scaling with measured versus
