@@ -3,8 +3,10 @@ import type { McpImage, McpToolContext, McpToolDef } from '../../../mcp/tools/ty
 import type { ToolPermission } from '../../shared/ai'
 
 /**
- * The only tools a batch may call. Lifecycle, project, build, audio and every
- * v3 tool (including gameplay_test and test_report) stay out of this v2 list.
+ * The only 28 tools a batch may call: the existing 26 v2 read/debug helpers
+ * plus memory_checksum and memory_compare. Lifecycle, project, build, audio,
+ * artifact and every v3/v4 control or analysis tool (including gameplay_test
+ * and test_report) stay out.
  */
 export const BATCH_ALLOWLIST: ReadonlySet<string> = new Set([
   'cycle_count',
@@ -29,6 +31,8 @@ export const BATCH_ALLOWLIST: ReadonlySet<string> = new Set([
   'capture_region',
   'joystick_input',
   'project_analyze',
+  'memory_checksum',
+  'memory_compare',
   'memory_read',
   'memory_write',
   'disassemble',
@@ -63,6 +67,16 @@ const PERMISSION_FLAGS: Partial<Record<ToolPermission, string>> = {
   'emulator-control': '--emulator-control or --agent',
   'emulator-write': '--full or --agent',
   write: '--project-write'
+}
+
+/**
+ * Batch steps run the registered tool parser/executor, so the wait engine,
+ * edge/gate/retry validation and shared deadline are identical to a direct
+ * call. Keep the wait step's dynamic emulator-control check explicit even if a
+ * custom tool map advertises a weaker permission.
+ */
+const BATCH_STEP_PERMISSION_OVERRIDES: Readonly<Partial<Record<string, ToolPermission>>> = {
+  wait_for_condition: 'emulator-control'
 }
 
 function errorMessage(error: unknown): string {
@@ -197,8 +211,9 @@ export async function executeBatch(
       continue
     }
 
-    if (!ctx.session.allows(target.permission)) {
-      fail(name, permissionFailure(index, name, target.permission))
+    const requiredPermission = BATCH_STEP_PERMISSION_OVERRIDES[name] ?? target.permission
+    if (!ctx.session.allows(requiredPermission)) {
+      fail(name, permissionFailure(index, name, requiredPermission))
       if (!options.continueOnError) break
       continue
     }

@@ -234,6 +234,39 @@ class TrackingViceSession implements PalNtscSession {
     return this.inner.registers()
   }
 
+  async createInternalCheckpoint(
+    owner: Parameters<ViceSession['createInternalCheckpoint']>[0],
+    options: CheckpointOptions,
+    options2?: Parameters<ViceSession['createInternalCheckpoint']>[2]
+  ): Promise<number> {
+    const id = await this.inner.createInternalCheckpoint(owner, options, options2)
+    this.created.add(id)
+    return id
+  }
+
+  async deleteInternalCheckpoint(
+    checkpoint: number,
+    owner: Parameters<ViceSession['deleteInternalCheckpoint']>[1]
+  ): Promise<void> {
+    this.removed.add(checkpoint)
+    await this.inner.deleteInternalCheckpoint(checkpoint, owner)
+  }
+
+  async runToEntry(timeoutMs?: number): Promise<{ pc: number; registers: ViceRegisterMap }> {
+    const entry = this.inner.checkpoint
+    if (entry !== undefined) this.entryCheckpoints.add(entry)
+    try {
+      const result = await this.inner.runToEntry(timeoutMs)
+      if (entry !== undefined) this.removed.add(entry)
+      return result
+    } catch (error) {
+      if (entry !== undefined && !this.inner.internalCheckpoints.has(entry)) {
+        this.removed.add(entry)
+      }
+      throw error
+    }
+  }
+
   async setCheckpoint(options: CheckpointOptions): Promise<number> {
     const id = await this.inner.setCheckpoint(options)
     this.created.add(id)
@@ -268,8 +301,8 @@ class TrackingViceSession implements PalNtscSession {
     return this.inner.step()
   }
 
-  refreshScreenshot(): Promise<string> {
-    return this.inner.refreshScreenshot()
+  refreshScreenshot(options?: { crop?: 'legacy' | 'standard' }): Promise<string> {
+    return this.inner.refreshScreenshot(options)
   }
 
   readMemory(start: number, end: number, io?: boolean): Promise<number[]> {

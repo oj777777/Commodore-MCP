@@ -1,0 +1,177 @@
+{
+  "c128StandardAlignment": "GO",
+  "c128StandardAlignmentEvidence": "VICE 3.9 x128 -pal -VICIIborders 3 DISPLAY_GET returned debug 320x200 offset(0,0) inner 320x200; all 63996 present pixel bytes matched the active 320x200 region at (32,35) of the 384x272 x128 -pal normal-border probe (SHA-256 ff3ee6f88391e46ca220b2944a966c26fa85efdbffb99bba365c061498a9bb61).",
+  "c128StandardSpawnArgs": ["-VICIIborders", "3"],
+  "csel": {
+    "csel0": { "colStart": 1, "colCount": 38, "stride": 40 },
+    "csel1": { "colStart": 0, "colCount": 40, "stride": 40 }
+  },
+  "rsel": {
+    "rsel0": {
+      "rows": 25,
+      "visibleRows": 24,
+      "row0VisibleLines": 4,
+      "row24VisibleLines": 4
+    },
+    "rsel1": {
+      "rows": 25,
+      "visibleRows": 25,
+      "row0VisibleLines": 8,
+      "row24VisibleLines": 8
+    }
+  },
+  "visibleWindows": {
+    "pal": {
+      "debugWidth": 504,
+      "debugHeight": 312,
+      "offsetX": 136,
+      "offsetY": 51,
+      "innerWidth": 320,
+      "innerHeight": 200,
+      "standard": {
+        "topRasterLine": 51,
+        "bottomRasterLine": 250,
+        "rows": 200,
+        "cols": 320,
+        "debugRowStart": 50
+      },
+      "legacy": {
+        "topRasterLine": 52,
+        "bottomRasterLine": 251,
+        "rows": 200,
+        "cols": 320,
+        "debugRowStart": 51
+      },
+      "active": {
+        "rsel1": {
+          "topRasterLine": 51,
+          "bottomRasterLine": 250,
+          "rows": 200,
+          "cols": 320,
+          "debugRowStart": 50
+        },
+        "rsel0": {
+          "topRasterLine": 55,
+          "bottomRasterLine": 246,
+          "rows": 192,
+          "cols": 320,
+          "debugRowStart": 54
+        }
+      },
+      "full": {
+        "topRasterLine": null,
+        "bottomRasterLine": null,
+        "rows": 312,
+        "cols": 504
+      },
+      "rowTraversal": {
+        "probe": "VICE 3.9 x64sc -pal background-band traversal probe",
+        "observedTransitions": [
+          { "rasterLine": 100, "debugRow": 99 },
+          { "rasterLine": 150, "debugRow": 149 },
+          { "rasterLine": 200, "debugRow": 199 },
+          { "rasterLine": 250, "debugRow": 249 }
+        ],
+        "activeDebugRows": [50, 249]
+      }
+    },
+    "ntsc": {
+      "debugWidth": 520,
+      "debugHeight": 263,
+      "offsetX": 136,
+      "offsetY": 31,
+      "innerWidth": 320,
+      "innerHeight": 200,
+      "standard": {
+        "topRasterLine": 31,
+        "bottomRasterLine": 230,
+        "rows": 200,
+        "cols": 320,
+        "debugRowStart": 31
+      },
+      "legacy": {
+        "topRasterLine": 31,
+        "bottomRasterLine": 230,
+        "rows": 200,
+        "cols": 320,
+        "debugRowStart": 31
+      },
+      "active": {
+        "rsel1": {
+          "topRasterLine": 31,
+          "bottomRasterLine": 230,
+          "rows": 200,
+          "cols": 320,
+          "debugRowStart": 31
+        },
+        "rsel0": {
+          "topRasterLine": 35,
+          "bottomRasterLine": 226,
+          "rows": 192,
+          "cols": 320,
+          "debugRowStart": 35
+        }
+      },
+      "full": {
+        "topRasterLine": null,
+        "bottomRasterLine": null,
+        "rows": 263,
+        "cols": 520
+      },
+      "rowTraversal": {
+        "probe": "VICE 3.9 x64sc -ntsc background-band traversal probe",
+        "observedTransitions": [
+          { "rasterLine": 100, "debugRow": 80 },
+          { "rasterLine": 150, "debugRow": 130 },
+          { "rasterLine": 200, "debugRow": 180 },
+          { "rasterLine": 250, "debugRow": 230 }
+        ],
+        "activeDebugRows": [31, 230]
+      }
+    }
+  },
+  "nonVicNative": {
+    "vic20": {
+      "width": 568,
+      "height": 284,
+      "crop": "native",
+      "rejectedCrops": ["standard", "legacy", "active", "full"]
+    },
+    "pet": {
+      "width": 704,
+      "height": 266,
+      "crop": "native",
+      "rejectedCrops": ["standard", "legacy", "active", "full"]
+    },
+    "plus4": {
+      "width": 384,
+      "height": 288,
+      "crop": "native",
+      "rejectedCrops": ["standard", "legacy", "active", "full"]
+    }
+  },
+  "spriteGeometry": {
+    "pal": {
+      "visibleX": 24,
+      "visibleWidth": 320,
+      "visibleY25Rows": 50,
+      "visibleHeight25Rows": 200,
+      "visibleY24Rows": 54,
+      "visibleHeight24Rows": 192,
+      "firstVisibleLineOffset": 1,
+      "xCoordinateLimit": 504,
+      "yCoordinateLimit": 256
+    },
+    "ntsc": {
+      "visibleX": 24,
+      "visibleWidth": 320,
+      "visibleY25Rows": 50,
+      "visibleHeight25Rows": 200,
+      "visibleY24Rows": 54,
+      "visibleHeight24Rows": 192,
+      "firstVisibleLineOffset": 1,
+      "xCoordinateLimit": 512,
+      "yCoordinateLimit": 256
+    }
+  }
+}

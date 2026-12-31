@@ -1,0 +1,37 @@
+[
+  {
+    "machine": "c64",
+    "prompt": "(C:$fd81) ",
+    "stopBanner": "#1 (Stop on  exec fd81)    0/$000,  50/$32\n.C:fd81  91 C1       STA ($C1),Y    - A:00 X:00 Y:06 SP:fd ..-..IZC         50\n(C:$fd81) ",
+    "stopwatchReply": "Stopwatch:          0",
+    "protocolErrorCommand": "bogus"
+  },
+  {
+    "machine": "c128",
+    "prompt": "(C:$ce2a) ",
+    "stopBanner": "#1 (Stop on  exec ce2a)    1/$001,  27/$1b\n.C:ce2a  20 CA CD    JSR $CDCA      - A:99 X:00 Y:02 SP:fb N.-..I..         86\n(C:$ce2a) ",
+    "stopwatchReply": "Stopwatch:          0",
+    "protocolErrorCommand": "bogus"
+  },
+  {
+    "machine": "vic20",
+    "prompt": "(C:$e5ef) ",
+    "stopBanner": "#1 (Stop on  exec e5ef)    0/$000,  16/$10\n.C:e5ef  F0 F7       BEQ $E5E8      - A:00 X:00 Y:0A SP:f3 ..-...Z.         13\n(C:$e5ef) ",
+    "stopwatchReply": "Stopwatch:          0",
+    "protocolErrorCommand": "bogus"
+  },
+  {
+    "machine": "pet",
+    "prompt": "(C:$e6c0) ",
+    "stopBanner": "#1 (Stop on  exec e6c0)   42/$02a,   2/$02\n.C:e6c0  D0 FD       BNE $E6BF      - A:08 X:02 Y:0A SP:fb ..-..I.C          5\n(C:$e6c0) ",
+    "stopwatchReply": "Stopwatch:          0",
+    "protocolErrorCommand": "bogus"
+  },
+  {
+    "machine": "plus4",
+    "prompt": "(C:$d90c) ",
+    "stopBanner": "#1 (Stop on  exec d90c)  257/$101,  10/$0a\n.C:d90c  0D 5D 05    ORA $055D      - A:00 X:00 Y:00 SP:f2 ..-...ZC         10\n(C:$d90c) ",
+    "stopwatchReply": "Stopwatch:          0",
+    "protocolErrorCommand": "bogus"
+  }
+]

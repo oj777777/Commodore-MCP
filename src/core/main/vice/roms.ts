@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { randomUUID } from 'node:crypto'
 import {
   copyFileSync,
   chmodSync,
@@ -11,8 +10,9 @@ import {
   statSync
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { MachineId } from '../../shared/types'
+import { artifactTempName } from './projectExport'
 
 /** Canonical VICE ROM/data directories bundled by the vendoring step. */
 export const ROM_DIRECTORIES = ['C64', 'C128', 'VIC20', 'PET', 'PLUS4', 'DRIVES', 'common'] as const
@@ -112,7 +112,7 @@ export interface EnsureRomDataOptions {
 
 /** A same-directory temp name, so rename can never cross filesystems. */
 function romTempPathFor(destination: string): string {
-  return join(dirname(destination), `.${basename(destination)}.tmp-${randomUUID()}`)
+  return join(dirname(destination), artifactTempName('tmp'))
 }
 
 /**
@@ -125,7 +125,7 @@ function romTempPathFor(destination: string): string {
  *
  * Each file is copied to a temp name in the destination directory and renamed
  * into place only once the copy and chmod succeed. A killed or disk-full copy
- * therefore leaves at most a `.name.tmp-<uuid>` file, never a truncated ROM
+ * therefore leaves at most a `.tmp-<pid>-<uuid>` file, never a truncated ROM
  * under the real name that later runs would treat as already installed.
  */
 export function ensureRomData(

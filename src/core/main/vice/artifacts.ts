@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, realpathSync, type Dirent, type Stats } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, lstatSync, mkdirSync, realpathSync, type Dirent, type Stats } from 'node:fs'
 import {
   chmod,
   mkdir,
+  open,
   readFile,
   readdir,
   rename,
@@ -14,6 +15,7 @@ import {
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { artifactTempName } from './projectExport'
 
 export type ArtifactKind =
   'snapshots' | 'audio' | 'frames' | 'diffs' | 'builds' | 'replays' | 'reports' | 'benchmarks'
@@ -23,6 +25,7 @@ export interface ArtifactRef {
   kind: ArtifactKind
   path: string
   bytes: number
+  sha256: string
   createdAt: string
 }
 
@@ -66,19 +69,61 @@ export class ArtifactStore {
    */
   ensureKind(kind: ArtifactKind): string {
     const directory = join(this.root, kind)
-    mkdirSync(directory, { recursive: true, mode: DIRECTORY_MODE })
+    let existing: Stats | null = null
     try {
-      chmodSync(directory, DIRECTORY_MODE)
-    } catch {
-      // Windows does not implement POSIX modes; the directory still exists.
+      existing = lstatSync(directory)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    if (existing) {
+      if (existing.isSymbolicLink()) {
+        throw new Error(
+          `Artifact path "${kind}" uses a symlink or resolves outside the artifact root.`
+        )
+      }
+      if (!existing.isDirectory()) {
+        throw new Error(`Artifact path "${kind}" is not a directory.`)
+      }
+      if (!isInside(this.root, directory)) {
+        throw new Error(`Artifact path "${kind}" resolves outside the artifact root.`)
+      }
+    } else {
+      mkdirSync(directory, { recursive: true, mode: DIRECTORY_MODE })
+      try {
+        chmodSync(directory, DIRECTORY_MODE)
+      } catch {
+        // Windows does not implement POSIX modes; the directory still exists.
+      }
+      const info = lstatSync(directory)
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new Error(
+          `Artifact path "${kind}" uses a symlink or resolves outside the artifact root.`
+        )
+      }
     }
     return directory
   }
 
   /** Resolve a flat artifact name inside its (created) kind directory. */
   path(kind: ArtifactKind, name: string): string {
+    if (hasGitSegment(name)) {
+      throw new Error(`Artifact name "${name}" must not contain a .git segment.`)
+    }
     const fileName = sanitiseName(name)
-    return join(this.ensureKind(kind), fileName)
+    const directory = this.ensureKind(kind)
+    const candidate = join(directory, fileName)
+    const finalInfo = lstatIfExistsSync(candidate)
+    if (finalInfo) {
+      if (finalInfo.isSymbolicLink()) {
+        throw new Error(
+          `Artifact path "${fileName}" is a symlink or resolves outside the artifact root.`
+        )
+      }
+      if (!finalInfo.isFile()) {
+        throw new Error(`Artifact path "${fileName}" exists but is not a regular file.`)
+      }
+    }
+    return candidate
   }
 
   /** Resolve an existing artifact or project-relative reference for reading. */
@@ -108,27 +153,32 @@ export class ArtifactStore {
   resolveWrite(kind: ArtifactKind, nameOrPath: string, project = false): string {
     if (!nameOrPath) throw new Error('Artifact path must not be empty.')
     rejectNul(nameOrPath, 'Artifact path')
+    if (hasGitSegment(nameOrPath)) {
+      throw new Error(`Artifact path "${nameOrPath}" must not contain a .git segment.`)
+    }
 
     if (project) {
       if (!this.projectWrite) {
         throw new Error(
-          'Project export requires the project-write permission; start the server with ' +
-            '--project-write or --full.'
+          'Project export requires the write permission; start the server with --project-write.'
         )
       }
-      if (!isAbsolute(nameOrPath) && hasParentSegment(nameOrPath)) {
+      if (nameOrPath.split(/[\\/]+/).includes('..')) {
         throw new Error(`Artifact path "${nameOrPath}" is outside the project directory.`)
       }
       const candidate = isAbsolute(nameOrPath)
         ? resolve(nameOrPath)
         : resolve(this.projectDir, nameOrPath)
-      assertInside(this.projectDir, candidate, 'the project directory')
+      validateTargetPath(this.projectDir, candidate, nameOrPath, 'the project directory')
       return candidate
     }
 
     if (isAbsolute(nameOrPath)) {
       const candidate = resolve(nameOrPath)
-      assertInside(this.root, candidate, 'the artifact root')
+      if (hasParentSegment(nameOrPath)) {
+        throw new Error(`Artifact path "${nameOrPath}" is outside the artifact root.`)
+      }
+      validateTargetPath(this.root, candidate, nameOrPath, 'the artifact root')
       return candidate
     }
 
@@ -139,17 +189,24 @@ export class ArtifactStore {
     // Artifact names are flat: sanitising the whole name strips any directory
     // components, matching `path()`. Project exports keep their directories.
     const candidate = join(this.ensureKind(kind), sanitiseName(nameOrPath))
-    assertInside(this.root, candidate, 'the artifact root')
+    validateTargetPath(this.root, candidate, nameOrPath, 'the artifact root')
     return candidate
   }
 
   /** Write bytes and return a reference describing the stored artifact. */
   async write(kind: ArtifactKind, name: string, data: Buffer): Promise<ArtifactRef> {
+    if (name.includes('\0')) throw new Error('Artifact path must not contain NUL bytes.')
     const target = this.path(kind, name)
     assertInside(this.root, target, 'the artifact root')
     await ensureDirectory(dirname(target))
     await writeAtomically(target, data)
-    return describe(kind, target, this.idFor(target), await stat(target))
+    return describe(
+      kind,
+      target,
+      this.idFor(target),
+      await stat(target),
+      createHash('sha256').update(data).digest('hex')
+    )
   }
 
   /** Write a JSON sidecar manifest under `snapshots/`. */
@@ -198,7 +255,8 @@ export class ArtifactStore {
 
       const target = join(directory, entry.name)
       try {
-        refs.push(describe(kind, target, this.idFor(target), await stat(target)))
+        const info = await stat(target)
+        refs.push(describe(kind, target, this.idFor(target), info, await sha256File(target)))
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
         throw error
@@ -238,23 +296,51 @@ export class ArtifactStore {
       }
     }
 
-    files.sort((left, right) => left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name))
+    interface CaptureUnit {
+      owner: string
+      mtimeMs: number
+      name: string
+      entries: typeof files
+    }
+    const byPath = new Map(files.map((file) => [file.path, file]))
+    const units = new Map<string, CaptureUnit>()
+    const sidecarSuffix = '.crop.json'
+    for (const file of files) {
+      let ownerPath = file.path
+      if (file.name.endsWith(sidecarSuffix)) {
+        const basePath = file.path.slice(0, -sidecarSuffix.length)
+        const base = byPath.get(basePath)
+        if (base && base.name.toLowerCase().endsWith('.png')) ownerPath = basePath
+      }
+      const existing = units.get(ownerPath)
+      const ownerFile = byPath.get(ownerPath) ?? file
+      if (existing) {
+        existing.entries.push(file)
+      } else {
+        units.set(ownerPath, {
+          owner: ownerPath,
+          mtimeMs: ownerFile.mtimeMs,
+          name: ownerFile.name,
+          entries: [file]
+        })
+      }
+    }
 
+    const ordered = [...units.values()].sort(
+      (left, right) => left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name)
+    )
+    let totalFiles = files.length
     let totalBytes = files.reduce((sum, file) => sum + file.size, 0)
-    let index = 0
-    while (
-      index < files.length &&
-      (files.length - index > MAX_CAPTURE_FILES || totalBytes > MAX_CAPTURE_BYTES)
-    ) {
-      const oldest = files[index]
-      index += 1
-      if (!oldest) continue
-
-      try {
-        await unlink(oldest.path)
-        totalBytes -= oldest.size
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    for (const unit of ordered) {
+      if (totalFiles <= MAX_CAPTURE_FILES && totalBytes <= MAX_CAPTURE_BYTES) break
+      for (const entry of unit.entries) {
+        try {
+          await unlink(entry.path)
+          totalBytes -= entry.size
+          totalFiles -= 1
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
       }
     }
   }
@@ -290,6 +376,84 @@ function sanitiseName(value: string): string {
 
 function hasParentSegment(value: string): boolean {
   return value.split(/[\\/]+/).includes('..')
+}
+
+function hasGitSegment(value: string): boolean {
+  return value
+    .replace(/\\/g, '/')
+    .split('/')
+    .some((segment) => segment.toLowerCase() === '.git')
+}
+
+function lstatIfExistsSync(path: string): Stats | null {
+  try {
+    return lstatSync(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+function isInsideLexical(base: string, candidate: string): boolean {
+  const rel = relative(resolve(base), resolve(candidate))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+function validateTargetPath(
+  base: string,
+  candidate: string,
+  label: string,
+  description: string
+): void {
+  const root = resolve(base)
+  const absolute = resolve(candidate)
+  if (!isInsideLexical(root, absolute)) {
+    throw new Error(`Artifact path "${label}" is outside ${description}.`)
+  }
+  const rel = relative(root, absolute)
+  const parts = rel === '' ? [] : rel.split(sep)
+  if (parts.some((part) => part.toLowerCase() === '.git')) {
+    throw new Error(`Artifact path "${label}" must not contain a .git segment.`)
+  }
+  let rootReal: string
+  try {
+    rootReal = realpathSync.native(root)
+  } catch (error) {
+    throw new Error(`Artifact path "${label}" is outside ${description}.`, { cause: error })
+  }
+  let current = root
+  let nearestExisting = root
+  for (const part of parts.slice(0, -1)) {
+    current = join(current, part)
+    const info = lstatIfExistsSync(current)
+    if (!info) break
+    if (info.isSymbolicLink()) {
+      throw new Error(`Artifact path "${label}" uses a symlink or resolves outside ${description}.`)
+    }
+    if (!info.isDirectory()) {
+      throw new Error(`Artifact path "${label}" has a parent that is not a directory.`)
+    }
+    nearestExisting = current
+  }
+  if (nearestExisting !== root) {
+    const nearestReal = realpathSync.native(nearestExisting)
+    if (!isInside(rootReal, nearestReal)) {
+      throw new Error(`Artifact path "${label}" resolves outside ${description}.`)
+    }
+  }
+  const finalInfo = lstatIfExistsSync(absolute)
+  if (finalInfo) {
+    if (finalInfo.isSymbolicLink()) {
+      throw new Error(`Artifact path "${label}" is a symlink or resolves outside ${description}.`)
+    }
+    if (!finalInfo.isFile()) {
+      throw new Error(`Artifact path "${label}" exists but is not a regular file.`)
+    }
+    const finalReal = realpathSync.native(absolute)
+    if (!isInside(rootReal, finalReal)) {
+      throw new Error(`Artifact path "${label}" resolves outside ${description}.`)
+    }
+  }
 }
 
 function manifestFileName(name: string): string {
@@ -359,7 +523,7 @@ async function ensureDirectory(directory: string): Promise<void> {
 }
 
 async function writeAtomically(target: string, data: Buffer): Promise<void> {
-  const temporary = join(dirname(target), `.${basename(target)}.tmp-${randomUUID()}`)
+  const temporary = join(dirname(target), artifactTempName('tmp'))
   try {
     await writeFile(temporary, data, { mode: FILE_MODE })
     await chmod(temporary, FILE_MODE).catch(() => undefined)
@@ -379,9 +543,33 @@ async function readDirectory(directory: string): Promise<Dirent<string>[] | unde
   }
 }
 
-function describe(kind: ArtifactKind, path: string, id: string, info: Stats): ArtifactRef {
+function describe(
+  kind: ArtifactKind,
+  path: string,
+  id: string,
+  info: Stats,
+  sha256: string
+): ArtifactRef {
   const created = info.birthtimeMs > 0 ? info.birthtime : info.mtime
-  return { id, kind, path, bytes: info.size, createdAt: created.toISOString() }
+  return { id, kind, path, bytes: info.size, sha256, createdAt: created.toISOString() }
+}
+
+async function sha256File(path: string): Promise<string> {
+  const hash = createHash('sha256')
+  const handle = await open(path, 'r')
+  try {
+    const buffer = Buffer.allocUnsafe(1024 * 1024)
+    let position = 0
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position)
+      if (bytesRead === 0) break
+      hash.update(buffer.subarray(0, bytesRead))
+      position += bytesRead
+    }
+  } finally {
+    await handle.close()
+  }
+  return hash.digest('hex')
 }
 
 function errorMessage(error: unknown): string {

@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "spike": "docs/spikes/v4-snapshot-fork-risk.md",
+  "observationSource": "VICE 3.9 x64sc real-binary V4A risk fixture run (Linux x64)",
+  "fixture": {
+    "name": "snapshot-fork-risk",
+    "provenance": {
+      "origin": "original",
+      "license": "GPL-3.0-or-later",
+      "noPacMan": true,
+      "sourceFile": "tests/fixtures/v4/snapshot-fork-risk.asm",
+      "prgFile": "tests/fixtures/v4/snapshot-fork-risk.prg",
+      "prgBytes": 96,
+      "prgSha256": "ee5110bcc9768c0737efb88ca6fb02d4fbc077afc84162f968d2b859631d6f15",
+      "sourceSha256": "664dfeb4ed88368b9f6942d20545658b9f66f32f0d3e605e4c4a733c55122ceb",
+      "buildCommand": "64tass -a -q -o snapshot-fork-risk.prg snapshot-fork-risk.asm",
+      "entryAddress": 2064,
+      "boundaryLine": 250,
+      "snapshotFrames": 5,
+      "trialFrames": 4
+    },
+    "labels": {
+      "entry": "$0810",
+      "tick": "$c000",
+      "joy2": "$c010",
+      "joy1": "$c011"
+    },
+    "programSummary": "Original 96-byte C64 PRG with BASIC SYS 2064 stub; initializes a 16-bit $C000/$C001 frame tick, drives one SID saw voice with gate on, samples CIA joystick ports into $C010/$C011 once per frame, and waits on raster line $FA."
+  },
+  "workerReuse": {
+    "verdict": "GO",
+    "hiddenStateReuseDeterministic": true,
+    "fallback": "uses fresh workers for gone/hidden cases",
+    "freshVsReuseRamEqual": true,
+    "freshVsReuseRegistersEqual": true,
+    "flBit5Masked": true,
+    "comparedWith": "compareWorkerState",
+    "evidence": "Measured on VICE 3.9: a reused worker restored the prepared snapshot, ran 4 frames with a held joystick event, restored again and ran 4 clean frames; its full 64 KiB RAM and FL-masked registers matched a fresh worker running the clean trial (compareWorkerState equal=true, ramEqual=true, registerDiffs=[]). FL bit 5 is masked by compareWorkerState via cpuFlagsEqual.",
+    "hiddenStateEvidence": "Measured on VICE 3.9 with the fixture's active SID saw voice: fresh 3-frame WAV data was 5632 bytes SHA-256 2c0c9df3167cb89c56ae9bbe9f8f7a1851bc004ed17f8cdaeeddaf49dd2be645; a reused worker that UNDUMPed and ran 3+3 frames produced the same final 5632-byte segment SHA-256 (VICE WAV retains the last segment after UNDUMP) and identical final RAM/registers. Verdict hiddenStateReuseDeterministic=true; if any future case differs, Task 23/§6.3.1 routes it to fresh workers with the exact fallback label uses fresh workers for gone/hidden cases."
+  },
+  "inputIsolation": {
+    "verdict": "GO",
+    "eventsReleasedBetweenTrials": true,
+    "heldInputLeakFree": true,
+    "evidence": "Measured with applyTrialInput joystick port 2 fire (mask 0x10) set at frame 0: heldJoystickPortsInUse reported [2] during the trial, the fixture sampled the fire bit low at $C010, and after the trial/release path heldJoystickPortsInUse was empty. The next reused trial restored the snapshot, sampled the idle fire bit high, and matched the fresh worker state."
+  },
+  "checkpointLifecycle": {
+    "verdict": "GO",
+    "ownershipEnforced": true,
+    "registryClearedBetweenTrials": true,
+    "undumpIncrementsStateGeneration": true,
+    "evidence": "Measured with Task 7 internal checkpoint ownership: a frame-owned non-rearmable checkpoint rejected deletion by owner replay while remaining registered, then restorePreparedSnapshot cleared it before UNDUMP and left internal/breakpoint/watchpoint lists empty across the trial boundary; session.stateGeneration advanced after restore."
+  },
+  "cleanup": {
+    "verdict": "GO",
+    "cancellation": {
+      "status": "cancelled",
+      "workersStopped": true,
+      "childrenExited": true,
+      "portsClosed": true,
+      "tempHomeRemoved": true,
+      "workspaceRemoved": true,
+      "tempSnapshotLeftovers": 0,
+      "partialReportStatus": "cancelled",
+      "progressAccurate": true
+    },
+    "timeout": {
+      "status": "timeout",
+      "workersStopped": true,
+      "childrenExited": true,
+      "portsClosed": true,
+      "tempHomeRemoved": true,
+      "workspaceRemoved": true,
+      "tempSnapshotLeftovers": 0,
+      "partialReportStatus": "timeout",
+      "progressAccurate": true
+    },
+    "workerFailure": {
+      "status": "failed",
+      "actionableError": true,
+      "recycledWorker": true,
+      "otherTrialCompleted": true,
+      "strayChildren": 0,
+      "tempSnapshotLeftovers": 0
+    }
+  },
+  "partialReport": {
+    "writer": "createReportProgressWriter",
+    "progressShapeAccurate": true,
+    "reportManifestAccurate": true,
+    "evidence": "Measured via Task 20 createReportProgressWriter with a snapshot_fork-shaped manifest: forced cancellation/timeout wrote a running progress.jsonl line, emitted running-trial status cancelled/timeout with partial frames and a queued trial status skipped, finalized progress.json status/counters, and wrote report.json manifest status/ok=false with matching payload summary and trial rows."
+  },
+  "longScaling": {
+    "smokeLocation": "src/main/vice/snapshotFork.integration.test.ts (RUN_LONG_VICE_TESTS=1)",
+    "labels": ["measured", "projected"],
+    "note": "Task 23 already contains the 500-trial/8-worker RUN_LONG_VICE_TESTS=1 scaling smoke with measured vs projected labels; V4A observes that path in the spike doc and does not duplicate the 500-trial run in the regular gate."
+  },
+  "goNoGo": {
+    "go": [
+      "bounded real-VICE fixture with tiny original C64 PRG and 4-frame trials",
+      "reused worker matches fresh worker RAM and FL-masked registers via compareWorkerState",
+      "hidden SID/audio snapshot reuse deterministic for the fixture; production default hiddenStateReuseDeterministic=true matches fixture",
+      "joystick trial input released between trials with no held-input leak",
+      "internal checkpoint ownership enforced; registry and hooks cleared across restore/UNDUMP; generation advances",
+      "cancellation/timeout clean workers, children, ports, temp HOME/workspace and prepared/worker snapshot temp copies; partial report/progress accurate via createReportProgressWriter",
+      "forced worker exit fails actionably, other trial completes, worker recycles, no stray x64sc or commodore-snapshot- temp dirs"
+    ],
+    "noGo": [
+      "presenting the 500-trial projected duration as measured or duplicating it in the regular gate",
+      "reuse default when fresh-vs-reuse RAM/FL-masked registers or hidden SID/audio state differ; route to fresh workers and warn",
+      "leaking held joystick input, checkpoint registry entries, workers/children, ports, temp HOME or snapshot temp directories across trials/cancellation/failure"
+    ],
+    "fallback": "uses fresh workers for gone/hidden cases"
+  }
+}

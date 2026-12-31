@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -154,7 +155,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels: LABELS,
     entryAddress: 0x0810,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '3.0.0'
+    serverVersion: '4.0.0'
   })
   let storedPrg: string | undefined
   if (options.storeBuild !== false) {
@@ -237,7 +238,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       labels: LABELS,
       entryAddress: 0x0810,
       createdAt: '2026-01-02T00:00:00.000Z',
-      serverVersion: '3.0.0'
+      serverVersion: '4.0.0'
     })
     await storeBuild(store, next, prg, LABELS)
     return next
@@ -328,23 +329,48 @@ describe('visual_regression tool metadata and schema', () => {
         force: { type: 'boolean', default: false },
         requireSameBuild: { type: 'boolean', default: false },
         includeDiff: { type: 'boolean', default: true },
-        includeImage: { type: 'boolean', default: false }
+        includeImage: { type: 'boolean', default: false },
+        exportPath: { type: 'string', minLength: 1, maxLength: 4096 },
+        exportCurrent: { type: 'boolean', default: false },
+        overwrite: { type: 'boolean', default: false }
       },
       additionalProperties: false
+    })
+    expect(tool.parameters).toMatchObject({
+      properties: {
+        exportPath: { type: 'string', minLength: 1, maxLength: 4096 },
+        exportCurrent: { type: 'boolean', default: false },
+        overwrite: { type: 'boolean', default: false }
+      }
     })
     expect(tool.parameters).not.toHaveProperty('required')
   })
 
   test('is registered but not batch-allowlisted', () => {
     const registry = buildToolRegistry()
-    expect(registry).toHaveLength(55)
+    expect(registry).toHaveLength(62)
     expect(registry.map((entry) => entry.name)).toContain('visual_regression')
     expect(BATCH_ALLOWLIST.has('visual_regression')).toBe(false)
-    expect(BATCH_ALLOWLIST.size).toBe(26)
+    expect(BATCH_ALLOWLIST.size).toBe(28)
   })
 })
 
 describe('visual_regression argument validation', () => {
+  test('rejects crop on compare but accepts crop standard/legacy on approve', () => {
+    const tool = visualRegressionTool()
+    expect(() => tool.parse({ action: 'compare', name: 'title', crop: 'legacy' })).toThrow(
+      /crop override|baseline cropMode/i
+    )
+    expect(() => tool.parse({ name: 'title', crop: 'standard' })).toThrow(
+      /crop override|baseline cropMode/i
+    )
+    expect(tool.parse({ action: 'approve', name: 'title', crop: 'legacy' })).toMatchObject({
+      action: 'approve',
+      crop: 'legacy'
+    })
+    expect(tool.parse({ action: 'approve', name: 'title' })).not.toHaveProperty('crop')
+  })
+
   const tool = visualRegressionTool()
 
   test('parses defaults, actions and after aliases', () => {
@@ -355,8 +381,36 @@ describe('visual_regression argument validation', () => {
       force: false,
       requireSameBuild: false,
       includeDiff: true,
-      includeImage: false
+      includeImage: false,
+      exportCurrent: false,
+      overwrite: false
     })
+    expect(
+      tool.parse({
+        name: 'title',
+        exportPath: 'exports/title',
+        exportCurrent: true,
+        overwrite: true
+      })
+    ).toMatchObject({
+      action: 'compare',
+      exportPath: 'exports/title',
+      exportCurrent: true,
+      overwrite: true
+    })
+    expect(() => tool.parse({ name: 'title', exportCurrent: true })).toThrow(
+      /exportCurrent.*exportPath/i
+    )
+    expect(() => tool.parse({ name: 'title', overwrite: true })).toThrow(/overwrite.*exportPath/i)
+    expect(() =>
+      tool.parse({ action: 'approve', name: 'title', exportPath: 'exports/title' })
+    ).toThrow(/exportPath.*compare/i)
+    expect(() => tool.parse({ action: 'list', exportPath: 'exports/title' })).toThrow(
+      /exportPath.*compare/i
+    )
+    expect(() => tool.parse({ action: 'delete', name: 'title', overwrite: true })).toThrow(
+      /overwrite.*compare/i
+    )
     expect(tool.parse({ name: 'title' }).after).toBeUndefined()
     expect(tool.parse({ name: 'title', after: {} }).after).toEqual({ frames: 0, align: true })
     expect(tool.parse({ name: 'title', after: { frames: 2 } }).after).toEqual({
@@ -425,7 +479,11 @@ describe('visual_regression argument validation', () => {
     ['tolerance unknown key', { name: 'title', tolerance: { threshold: 1 } }],
     ['unknown top-level field', { name: 'title', path: '/tmp/x' }],
     ['non-boolean force', { name: 'title', force: 'yes' }],
-    ['non-boolean includeDiff', { name: 'title', includeDiff: 'no' }]
+    ['non-boolean includeDiff', { name: 'title', includeDiff: 'no' }],
+    ['empty exportPath', { name: 'title', exportPath: '' }],
+    ['overlong exportPath', { name: 'title', exportPath: 'a'.repeat(4097) }],
+    ['non-boolean exportCurrent', { name: 'title', exportPath: 'out', exportCurrent: 'yes' }],
+    ['non-boolean overwrite', { name: 'title', exportPath: 'out', overwrite: 1 }]
   ])('rejects %s', (_label, request) => {
     expect(() => tool.parse(request)).toThrow()
   })
@@ -454,6 +512,17 @@ describe('visual_regression permissions and build resolution', () => {
       /Visual regression approve requires the emulator-control permission; start the server with --emulator-control or --agent\./
     )
     expect(noControl.control.captureRegion).not.toHaveBeenCalled()
+  })
+
+  test('compare exportPath requires dynamic write before build resolution or capture', async () => {
+    const h = await makeHarness({ allowed: ['read', 'emulator-control'] })
+    await expect(
+      h.invoke({ name: 'title', exportPath: 'exports/title', exportCurrent: true })
+    ).rejects.toThrow(
+      'Visual regression export requires the write permission; start the server with --project-write.'
+    )
+    expect(h.control.captureRegion).not.toHaveBeenCalled()
+    expect(existsSync(join(h.projectDir, 'exports'))).toBe(false)
   })
 
   test('delete requires write and list needs read only', async () => {
@@ -512,7 +581,7 @@ describe('visual_regression approve and compare behaviour', () => {
       ok: true,
       name: 'title',
       build: h.identity,
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       machine: 'c64',
       videoStandard: 'PAL',
       overwritten: false,
@@ -538,13 +607,16 @@ describe('visual_regression approve and compare behaviour', () => {
       approvedBy: 'local'
     })
     expect(h.control.frameAdvance).not.toHaveBeenCalled()
-    expect(h.control.captureRegion).toHaveBeenCalledWith({
-      x: 0,
-      y: 0,
-      width: 320,
-      height: 200,
-      scale: 1
-    })
+    expect(h.control.captureRegion).toHaveBeenCalledWith(
+      {
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 200,
+        scale: 1
+      },
+      { crop: 'standard' }
+    )
     expect(h.vice.state).toBe('running')
     expect(h.vice.pauseCalls).toBe(1)
     expect(h.vice.runCalls).toBe(1)
@@ -559,7 +631,7 @@ describe('visual_regression approve and compare behaviour', () => {
       pass: true,
       name: 'title',
       build: h.identity,
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       baselineBuild: { buildId: h.identity.buildId, prgSha256: h.identity.prgSha256 },
       metrics: {
         changedPixels: 0,
@@ -682,7 +754,10 @@ describe('visual_regression approve and compare behaviour', () => {
       align: true,
       resume: false
     })
-    expect(h.control.captureRegion).toHaveBeenCalledWith({ ...SMALL_REGION, scale: 1 })
+    expect(h.control.captureRegion).toHaveBeenCalledWith(
+      { ...SMALL_REGION, scale: 1 },
+      { crop: 'standard' }
+    )
     expect(h.vice.state).toBe('running')
 
     h.control.frameAdvance.mockClear()
@@ -771,6 +846,76 @@ describe('visual_regression approve and compare behaviour', () => {
     expect(withImage.imagesOmitted).toBe(false)
   })
 
+  test('exports deterministic difference/current files and enforces overwrite before capture', async () => {
+    const h = await makeHarness()
+    await h.invoke({ action: 'approve', name: 'title' })
+    const baselineDir = join(h.projectDir, 'tests', 'visual')
+    const manifestBefore = readFileSync(join(baselineDir, 'title.json'))
+    const pngBefore = readFileSync(join(baselineDir, 'title.png'))
+    h.setPng(CHANGED)
+    const capturedBefore = h.control.captureRegion.mock.calls.length
+    const first = await h.invoke({
+      name: 'title',
+      includeDiff: false,
+      exportPath: 'exports/title',
+      exportCurrent: true
+    })
+    expect(h.control.captureRegion.mock.calls.length).toBe(capturedBefore + 1)
+    expect(first.diff).toBeUndefined()
+    expect(first).not.toHaveProperty('__mcpImages')
+    const exportDir = join(h.projectDir, 'exports', 'title')
+    const diffBytes = readFileSync(join(exportDir, 'difference.png'))
+    expect(readFileSync(join(exportDir, 'current.png'))).toEqual(CHANGED)
+    expect(first.exportedFiles).toEqual([
+      {
+        path: 'exports/title/difference.png',
+        bytes: diffBytes.length,
+        sha256: sha256(diffBytes)
+      },
+      {
+        path: 'exports/title/current.png',
+        bytes: CHANGED.length,
+        sha256: sha256(CHANGED)
+      }
+    ])
+    expect(readFileSync(join(baselineDir, 'title.json'))).toEqual(manifestBefore)
+    expect(readFileSync(join(baselineDir, 'title.png'))).toEqual(pngBefore)
+
+    const callsBeforeConflict = h.control.captureRegion.mock.calls.length
+    await expect(
+      h.invoke({ name: 'title', includeDiff: false, exportPath: 'exports/title' })
+    ).rejects.toThrow(/already exists|overwrite/i)
+    expect(h.control.captureRegion.mock.calls.length).toBe(callsBeforeConflict)
+
+    writeFileSync(join(exportDir, 'notes.txt'), 'keep')
+    const repeat = await h.invoke({
+      name: 'title',
+      includeDiff: false,
+      exportPath: 'exports/title',
+      overwrite: true
+    })
+    expect(repeat.exportedFiles).toEqual([
+      {
+        path: 'exports/title/difference.png',
+        bytes: diffBytes.length,
+        sha256: sha256(diffBytes)
+      }
+    ])
+    expect(readFileSync(join(exportDir, 'difference.png'))).toEqual(diffBytes)
+    expect(readFileSync(join(exportDir, 'notes.txt'), 'utf8')).toBe('keep')
+    expect(readFileSync(join(baselineDir, 'title.json'))).toEqual(manifestBefore)
+
+    const linkedOutside = join(h.root, 'outside-export')
+    mkdirSync(linkedOutside)
+    symlinkSync(linkedOutside, join(h.projectDir, 'linked-export'), 'dir')
+    const callsBeforeLinked = h.control.captureRegion.mock.calls.length
+    await expect(h.invoke({ name: 'title', exportPath: 'linked-export' })).rejects.toThrow(
+      /symlink/i
+    )
+    await expect(h.invoke({ name: 'title', exportPath: '.git/visual' })).rejects.toThrow(/\.git/i)
+    expect(h.control.captureRegion.mock.calls.length).toBe(callsBeforeLinked)
+  })
+
   test('enforces requireSameBuild and reports machine/video-standard mismatches', async () => {
     const h = await makeHarness()
     await h.invoke({ action: 'approve', name: 'title' })
@@ -819,7 +964,7 @@ describe('visual_regression approve and compare behaviour', () => {
       action: 'list',
       ok: true,
       build: h.identity,
-      serverVersion: '3.0.0'
+      serverVersion: '4.0.0'
     })
     const baselines = listed.baselines as Array<{ name: string; pngPath: string }>
     expect(baselines.map((entry) => entry.name)).toEqual(['alpha', 'zeta'])
@@ -832,7 +977,7 @@ describe('visual_regression approve and compare behaviour', () => {
       action: 'delete',
       ok: true,
       build: h.identity,
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       name: 'alpha'
     })
     expect(existsSync(join(dir, 'alpha.png'))).toBe(false)
@@ -849,7 +994,7 @@ describe('visual_regression approve and compare behaviour', () => {
       action: 'list',
       ok: true,
       build: null,
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       baselines: [],
       warnings: []
     })

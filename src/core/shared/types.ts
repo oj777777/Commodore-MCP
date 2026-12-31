@@ -17,8 +17,34 @@ export type GameTickContract =
 
 export type FrameBudgetMarker = GameTickContract
 
+export interface ActiveSubsystemSpec {
+  name: string
+  start: FrameBudgetMarker
+  end: FrameBudgetMarker
+  budgetCycles?: number
+  budgetMetric?: 'inclusive' | 'exclusive'
+}
+
+export interface ActiveBudgetSpec {
+  name: string
+  cycles: number
+}
+
+export interface ActiveFrameBudgetConfig {
+  mode?: 'period' | 'active'
+  subsystems: ActiveSubsystemSpec[]
+  budgets: ActiveBudgetSpec[]
+  includeVicDmaEstimate?: boolean
+}
+
 export interface FrameBudgetConfig {
   marker?: FrameBudgetMarker
+  mode?: 'period' | 'active'
+  active?: {
+    subsystems: ActiveSubsystemSpec[]
+    budgets: ActiveBudgetSpec[]
+    includeVicDmaEstimate?: boolean
+  }
 }
 
 export interface TestingConfig {
@@ -166,6 +192,32 @@ export interface ToolchainStatus {
   petcat: ToolchainEntry
 }
 
+export type ViceStopCheckpointKind =
+  'internal' | 'user-exec' | 'watchpoint' | 'monitor-halt' | 'entry' | 'foreign'
+
+export type ViceStopCause = 'checkpoint' | 'halt' | 'timeout' | 'abort'
+
+export type ViceStopSource =
+  | 'target-checkpoint'
+  | 'user-checkpoint'
+  | 'watchpoint'
+  | 'monitor-halt'
+  | 'entry'
+  | 'foreign'
+  | 'timeout'
+  | 'abort'
+
+/** Typed attribution for one logical emulator stop. */
+export interface ViceStopInfo {
+  seq: number
+  pc: number
+  registers: Record<string, number>
+  checkpoint?: number
+  checkpointKind?: ViceStopCheckpointKind
+  cause: ViceStopCause
+  source: ViceStopSource
+}
+
 /** Payload of the vice:state event emitted by the main process. */
 export interface ViceStateEvent {
   state: ViceSessionState
@@ -174,6 +226,7 @@ export interface ViceStateEvent {
   error?: string
   breakpoints?: ViceBreakpoint[]
   watchpoints?: ViceWatchpoint[]
+  stopInfo?: ViceStopInfo
 }
 
 // --- zod schemas (validate every inbound IPC payload in the main process) ---
@@ -423,6 +476,397 @@ export function parseFrameBudgetMarker(raw: unknown): FrameBudgetMarker {
   throw new Error('The frame-budget marker kind must be "pc" or "memoryWrite".')
 }
 
+export const ACTIVE_SUBSYSTEM_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+export const ACTIVE_BUDGET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+export const MIN_ACTIVE_SUBSYSTEMS = 1
+export const MAX_ACTIVE_SUBSYSTEMS = 16
+export const MIN_ACTIVE_BUDGETS = 1
+export const MAX_ACTIVE_BUDGETS = 8
+export const MIN_ACTIVE_BUDGET_CYCLES = 1
+export const MAX_ACTIVE_BUDGET_CYCLES = 1_000_000
+export const MAX_ACTIVE_NAME_LENGTH = 48
+export const MAX_ACTIVE_CHECKPOINT_SPECS = 64
+
+class ActiveBudgetConfigError extends Error {
+  constructor(
+    readonly path: Array<string | number>,
+    message: string
+  ) {
+    super(message)
+    this.name = 'ActiveBudgetConfigError'
+  }
+}
+
+function formatActivePath(base: string, segments: ReadonlyArray<string | number>): string {
+  let out = base
+  for (const segment of segments) {
+    if (typeof segment === 'number') {
+      out += `[${segment}]`
+    } else {
+      out = out === '' ? segment : `${out}.${segment}`
+    }
+  }
+  return out
+}
+
+function activeConfigError(
+  base: string,
+  segments: ReadonlyArray<string | number>,
+  detail: string
+): never {
+  throw new ActiveBudgetConfigError([...segments], `${formatActivePath(base, segments)} ${detail}`)
+}
+
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+function isActiveName(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= MAX_ACTIVE_NAME_LENGTH &&
+    !hasControlCharacter(value) &&
+    ACTIVE_SUBSYSTEM_NAME_PATTERN.test(value)
+  )
+}
+
+function markerKey(marker: FrameBudgetMarker): string {
+  if (marker.kind === 'pc') {
+    return marker.symbol !== undefined
+      ? JSON.stringify({ kind: 'pc', symbol: marker.symbol })
+      : JSON.stringify({ kind: 'pc', address: marker.address })
+  }
+  const endAddress = marker.endAddress ?? marker.address
+  return JSON.stringify({
+    kind: 'memoryWrite',
+    address: marker.address,
+    ...(endAddress !== marker.address ? { endAddress } : {}),
+    ...(marker.value !== undefined ? { value: marker.value } : {}),
+    ...(marker.mask !== undefined ? { mask: marker.mask } : {})
+  })
+}
+
+function countResolvedCheckpointSpecs(markers: ReadonlyMap<string, FrameBudgetMarker>): number {
+  let count = 0
+  for (const marker of markers.values()) {
+    if (marker.kind === 'pc') {
+      count += 1
+    } else {
+      const endAddress = marker.endAddress ?? marker.address
+      count += endAddress - marker.address + 1
+    }
+  }
+  return count
+}
+
+function validateActiveSubsystemList(
+  raw: unknown,
+  base: string,
+  segments: Array<string | number>
+): ActiveSubsystemSpec[] {
+  if (!Array.isArray(raw)) {
+    activeConfigError(
+      base,
+      segments,
+      `must be an array of ${MIN_ACTIVE_SUBSYSTEMS} to ${MAX_ACTIVE_SUBSYSTEMS} subsystems.`
+    )
+  }
+  if (raw.length < MIN_ACTIVE_SUBSYSTEMS || raw.length > MAX_ACTIVE_SUBSYSTEMS) {
+    activeConfigError(
+      base,
+      segments,
+      `must contain ${MIN_ACTIVE_SUBSYSTEMS} to ${MAX_ACTIVE_SUBSYSTEMS} subsystems, found ${raw.length}.`
+    )
+  }
+  const normalized: ActiveSubsystemSpec[] = []
+  const names = new Map<string, number>()
+  const startOwners = new Map<string, string>()
+  const endOwners = new Map<string, string>()
+  const uniqueMarkers = new Map<string, FrameBudgetMarker>()
+  const allowedKeys = new Set(['name', 'start', 'end', 'budgetCycles', 'budgetMetric'])
+  for (const [index, entry] of raw.entries()) {
+    const itemSegments = [...segments, index]
+    if (!isRecord(entry)) {
+      activeConfigError(
+        base,
+        itemSegments,
+        'must be an object with name, start, end and optional budgetCycles and budgetMetric.'
+      )
+    }
+    for (const key of Object.keys(entry)) {
+      if (!allowedKeys.has(key)) {
+        activeConfigError(base, [...itemSegments, key], 'is not a known field; remove it.')
+      }
+    }
+    if (!isActiveName(entry.name)) {
+      activeConfigError(
+        base,
+        [...itemSegments, 'name'],
+        `is required and must be a string of 1 to ${MAX_ACTIVE_NAME_LENGTH} characters without control characters matching ^[A-Za-z0-9][A-Za-z0-9._-]*$.`
+      )
+    }
+    const name = entry.name
+    const previousName = names.get(name)
+    if (previousName !== undefined) {
+      activeConfigError(
+        base,
+        [...itemSegments, 'name'],
+        `duplicates subsystem name "${name}" used at index ${previousName}; subsystem names must be unique.`
+      )
+    }
+    names.set(name, index)
+
+    const parseMarkerField = (field: 'start' | 'end'): FrameBudgetMarker => {
+      try {
+        return parseFrameBudgetMarker(entry[field])
+      } catch (error) {
+        const message = error instanceof Error ? error.message.replace(/\.$/, '') : String(error)
+        activeConfigError(base, [...itemSegments, field], `is invalid: ${message}.`)
+      }
+    }
+    const start = parseMarkerField('start')
+    const end = parseMarkerField('end')
+    if (markerKey(start) === markerKey(end)) {
+      activeConfigError(
+        base,
+        [...itemSegments, 'end'],
+        `must differ from ${formatActivePath(base, [...itemSegments, 'start'])} after normalization; use distinct start and end markers.`
+      )
+    }
+
+    const startKey = markerKey(start)
+    const endKey = markerKey(end)
+    const priorStartOwner = startOwners.get(startKey)
+    if (priorStartOwner !== undefined) {
+      activeConfigError(
+        base,
+        [...itemSegments, 'start'],
+        `reuses the start marker already used by subsystem "${priorStartOwner}"; the same marker may start at most one subsystem (an end and a start may chain).`
+      )
+    }
+    const priorEndOwner = endOwners.get(endKey)
+    if (priorEndOwner !== undefined) {
+      activeConfigError(
+        base,
+        [...itemSegments, 'end'],
+        `reuses the end marker already used by subsystem "${priorEndOwner}"; the same marker may end at most one subsystem (a start and an end may chain).`
+      )
+    }
+    startOwners.set(startKey, name)
+    endOwners.set(endKey, name)
+    uniqueMarkers.set(startKey, start)
+    uniqueMarkers.set(endKey, end)
+
+    let budgetCycles: number | undefined
+    if (entry.budgetCycles !== undefined) {
+      if (
+        typeof entry.budgetCycles !== 'number' ||
+        !Number.isInteger(entry.budgetCycles) ||
+        entry.budgetCycles < MIN_ACTIVE_BUDGET_CYCLES ||
+        entry.budgetCycles > MAX_ACTIVE_BUDGET_CYCLES
+      ) {
+        activeConfigError(
+          base,
+          [...itemSegments, 'budgetCycles'],
+          `must be an integer between ${MIN_ACTIVE_BUDGET_CYCLES} and ${MAX_ACTIVE_BUDGET_CYCLES}.`
+        )
+      }
+      budgetCycles = entry.budgetCycles
+    }
+    let budgetMetric: 'inclusive' | 'exclusive' | undefined
+    if (entry.budgetMetric !== undefined) {
+      if (entry.budgetMetric !== 'inclusive' && entry.budgetMetric !== 'exclusive') {
+        activeConfigError(
+          base,
+          [...itemSegments, 'budgetMetric'],
+          'must be "inclusive" or "exclusive".'
+        )
+      }
+      if (budgetCycles === undefined) {
+        activeConfigError(
+          base,
+          [...itemSegments, 'budgetMetric'],
+          'requires budgetCycles in the same subsystem; add budgetCycles or remove budgetMetric.'
+        )
+      }
+      budgetMetric = entry.budgetMetric
+    }
+    normalized.push({
+      name,
+      start,
+      end,
+      ...(budgetCycles !== undefined ? { budgetCycles } : {}),
+      ...(budgetMetric !== undefined ? { budgetMetric } : {})
+    })
+  }
+  const checkpointSpecs = countResolvedCheckpointSpecs(uniqueMarkers)
+  if (checkpointSpecs > MAX_ACTIVE_CHECKPOINT_SPECS) {
+    activeConfigError(
+      base,
+      segments,
+      `expands to ${checkpointSpecs} unique resolved checkpoint specs, exceeding the ${MAX_ACTIVE_CHECKPOINT_SPECS}-spec limit; reduce memoryWrite marker ranges (each byte expands to one checkpoint) or use fewer subsystems.`
+    )
+  }
+  return normalized
+}
+
+/**
+ * Validate and normalize an active-budget subsystem list. Error messages name
+ * the supplied field path for both inline request and project-config sources.
+ */
+export function parseActiveSubsystemList(
+  raw: unknown,
+  fieldPath = 'subsystems'
+): ActiveSubsystemSpec[] {
+  return validateActiveSubsystemList(raw, fieldPath, [])
+}
+
+function validateActiveBudgetList(
+  raw: unknown,
+  base: string,
+  segments: Array<string | number>
+): ActiveBudgetSpec[] {
+  if (!Array.isArray(raw)) {
+    activeConfigError(
+      base,
+      segments,
+      `must be an array of ${MIN_ACTIVE_BUDGETS} to ${MAX_ACTIVE_BUDGETS} budgets.`
+    )
+  }
+  if (raw.length < MIN_ACTIVE_BUDGETS || raw.length > MAX_ACTIVE_BUDGETS) {
+    activeConfigError(
+      base,
+      segments,
+      `must contain ${MIN_ACTIVE_BUDGETS} to ${MAX_ACTIVE_BUDGETS} budgets, found ${raw.length}.`
+    )
+  }
+  const normalized: ActiveBudgetSpec[] = []
+  const names = new Map<string, number>()
+  const allowedKeys = new Set(['name', 'cycles'])
+  for (const [index, entry] of raw.entries()) {
+    const itemSegments = [...segments, index]
+    if (!isRecord(entry)) {
+      activeConfigError(base, itemSegments, 'must be an object with name and cycles.')
+    }
+    for (const key of Object.keys(entry)) {
+      if (!allowedKeys.has(key)) {
+        activeConfigError(base, [...itemSegments, key], 'is not a known field; remove it.')
+      }
+    }
+    if (!isActiveName(entry.name)) {
+      activeConfigError(
+        base,
+        [...itemSegments, 'name'],
+        `is required and must be a string of 1 to ${MAX_ACTIVE_NAME_LENGTH} characters without control characters matching ^[A-Za-z0-9][A-Za-z0-9._-]*$.`
+      )
+    }
+    const name = entry.name
+    const previousName = names.get(name)
+    if (previousName !== undefined) {
+      activeConfigError(
+        base,
+        [...itemSegments, 'name'],
+        `duplicates budget name "${name}" used at index ${previousName}; budget names must be unique.`
+      )
+    }
+    names.set(name, index)
+    if (
+      typeof entry.cycles !== 'number' ||
+      !Number.isInteger(entry.cycles) ||
+      entry.cycles < MIN_ACTIVE_BUDGET_CYCLES ||
+      entry.cycles > MAX_ACTIVE_BUDGET_CYCLES
+    ) {
+      activeConfigError(
+        base,
+        [...itemSegments, 'cycles'],
+        `is required and must be an integer between ${MIN_ACTIVE_BUDGET_CYCLES} and ${MAX_ACTIVE_BUDGET_CYCLES}.`
+      )
+    }
+    normalized.push({ name, cycles: entry.cycles })
+  }
+  return normalized
+}
+
+/** Validate and normalize an active-budget total budget list. */
+export function parseActiveBudgetList(raw: unknown, fieldPath = 'budgets'): ActiveBudgetSpec[] {
+  return validateActiveBudgetList(raw, fieldPath, [])
+}
+
+/**
+ * Validate a strict `testing.frameBudget.active` block. Error messages use
+ * exact `testing.frameBudget.active.<field>` paths for config diagnostics.
+ */
+export function parseActiveFrameBudgetConfigBlock(
+  raw: unknown,
+  fieldPath = 'testing.frameBudget.active'
+): {
+  subsystems: ActiveSubsystemSpec[]
+  budgets: ActiveBudgetSpec[]
+  includeVicDmaEstimate?: boolean
+} {
+  const base = 'testing.frameBudget'
+  const segments: Array<string | number> = ['active']
+  const messageBase = fieldPath === 'testing.frameBudget.active' ? base : fieldPath
+  const messageSegments: Array<string | number> =
+    fieldPath === 'testing.frameBudget.active' ? segments : []
+  if (!isRecord(raw)) {
+    activeConfigError(
+      messageBase,
+      messageSegments,
+      'must be an object with subsystems, budgets and optional includeVicDmaEstimate.'
+    )
+  }
+  const allowedKeys = new Set(['subsystems', 'budgets', 'includeVicDmaEstimate'])
+  for (const key of Object.keys(raw)) {
+    if (!allowedKeys.has(key)) {
+      activeConfigError(messageBase, [...messageSegments, key], 'is not a known field; remove it.')
+    }
+  }
+  if (raw.subsystems === undefined) {
+    activeConfigError(
+      messageBase,
+      [...messageSegments, 'subsystems'],
+      `is required and must be an array of ${MIN_ACTIVE_SUBSYSTEMS} to ${MAX_ACTIVE_SUBSYSTEMS} subsystems.`
+    )
+  }
+  if (raw.budgets === undefined) {
+    activeConfigError(
+      messageBase,
+      [...messageSegments, 'budgets'],
+      `is required and must be an array of ${MIN_ACTIVE_BUDGETS} to ${MAX_ACTIVE_BUDGETS} budgets.`
+    )
+  }
+  const subsystems =
+    fieldPath === 'testing.frameBudget.active'
+      ? validateActiveSubsystemList(raw.subsystems, base, [...segments, 'subsystems'])
+      : parseActiveSubsystemList(raw.subsystems, `${fieldPath}.subsystems`)
+  const budgets =
+    fieldPath === 'testing.frameBudget.active'
+      ? validateActiveBudgetList(raw.budgets, base, [...segments, 'budgets'])
+      : validateActiveBudgetList(raw.budgets, fieldPath, ['budgets'])
+  let includeVicDmaEstimate: boolean | undefined
+  if (raw.includeVicDmaEstimate !== undefined) {
+    if (typeof raw.includeVicDmaEstimate !== 'boolean') {
+      activeConfigError(
+        messageBase,
+        [...messageSegments, 'includeVicDmaEstimate'],
+        'must be a boolean.'
+      )
+    }
+    includeVicDmaEstimate = raw.includeVicDmaEstimate
+  }
+  return {
+    subsystems,
+    budgets,
+    ...(includeVicDmaEstimate !== undefined ? { includeVicDmaEstimate } : {})
+  }
+}
+
 export const gameTickContractSchema = z
   .custom<GameTickContract>(
     (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
@@ -455,15 +899,65 @@ export const frameBudgetMarkerSchema = z
     }
   })
 
+const frameBudgetConfigSchema = z
+  .custom<FrameBudgetConfig>(
+    (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
+    { message: 'testing.frameBudget must be an object.' }
+  )
+  .superRefine((value, ctx) => {
+    if (!isRecord(value)) return
+    for (const key of Object.keys(value)) {
+      if (key !== 'marker' && key !== 'mode' && key !== 'active') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `The testing.frameBudget object contains unknown field "${key}"; remove it.`
+        })
+      }
+    }
+    if (value.marker !== undefined) {
+      try {
+        parseFrameBudgetMarker(value.marker)
+      } catch (error) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['marker'],
+          message: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    if (value.mode !== undefined && value.mode !== 'period' && value.mode !== 'active') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mode'],
+        message: 'testing.frameBudget.mode must be "period" or "active".'
+      })
+    }
+    if (value.active !== undefined) {
+      try {
+        parseActiveFrameBudgetConfigBlock(value.active)
+      } catch (error) {
+        if (error instanceof ActiveBudgetConfigError) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: error.path,
+            message: error.message
+          })
+        } else {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['active'],
+            message: error instanceof Error ? error.message : String(error)
+          })
+        }
+      }
+    }
+  })
+
 const testingConfigSchema = z
   .object({
     gameTick: gameTickContractSchema.optional(),
-    frameBudget: z
-      .object({
-        marker: frameBudgetMarkerSchema.optional()
-      })
-      .strict()
-      .optional()
+    frameBudget: frameBudgetConfigSchema.optional()
   })
   .strict()
 

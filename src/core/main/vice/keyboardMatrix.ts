@@ -34,11 +34,13 @@ export interface KeyboardMatrixUnsupportedResult {
 
 export function keyboardMatrixUnsupportedReason(machine: MachineId): string {
   return (
-    `Keyboard matrix input is unavailable on ${machine} because VICE 3.9 exposes ` +
-    'no verified way to drive CIA1 keyboard matrix rows and columns ($dc00/$dc01) ' +
-    'through its public binary monitor (KEYBOARD_FEED only fills the KERNAL keyboard ' +
-    'buffer); use type_text for BASIC/editor input or joystick_input for joystick-port ' +
-    `programs, and see ${KEYBOARD_MATRIX_SPIKE_PATH}.`
+    `Keyboard matrix input is unavailable on ${machine}: VICE 3.9 provides no verified ` +
+    'public matrix injection for CIA1 keyboard rows and columns ($dc00/$dc01); ' +
+    'KEYBOARD_FEED only fills the KERNAL keyboard buffer after the program IRQ scanner ' +
+    'consumes it, and JOYPORT_SET device 37 corrupts shared CIA lines instead of ' +
+    'emulating keys. No fake backend or joyport keyboard mapping is used. Use type_text ' +
+    'for BASIC/editor/KERNAL input or joystick_input for joystick-port programs; see ' +
+    `${KEYBOARD_MATRIX_SPIKE_PATH}.`
   )
 }
 

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { hasWorkingVice } from '../core/tests/helpers/viceCapability'
+import { requireViceWhenDemanded } from '../core/tests/helpers/viceCapability'
 import { withViceLock } from '../core/tests/helpers/viceLock'
 import { ViceSession } from '../core/main/vice/session'
 import { runUntil, screenText } from './debug'
@@ -17,7 +17,7 @@ import { runUntil, screenText } from './debug'
  * Skipped cleanly when no working VICE is available. The flow holds the shared
  * VICE lock so only one emulator runs at a time.
  */
-const hasVice = await hasWorkingVice()
+const hasVice = await requireViceWhenDemanded()
 
 const MAIN = 0x0810
 
@@ -60,24 +60,34 @@ test.skipIf(!hasVice)(
           machine: 'c64',
           headless: true,
           prgPath,
-          breakpointAddr: MAIN
+          breakpointAddr: MAIN,
+          runAddress: MAIN
         })
+        const entry = await session.runToEntry(20_000)
+        expect(entry.pc).toBe(MAIN)
 
         const result = await runUntil(session, { address: MAIN, timeoutMs: 30_000 })
 
-        expect(result.reason).toBe('breakpoint')
-        expect(result.pc).toBe(MAIN)
+        expect(result).toMatchObject({
+          reason: 'breakpoint',
+          pc: MAIN,
+          address: MAIN,
+          matchedAddress: true,
+          cause: 'requested-address',
+          autoArmed: true,
+          autoCheckpointRemoved: true
+        })
         expect(result.pc).toBeGreaterThanOrEqual(0x0801)
         expect(result.pc).toBeLessThanOrEqual(0xffff)
         expect(result.registers.pc).toBe(result.pc)
         expect(result.elapsedMs).toBeGreaterThanOrEqual(0)
         expect(session.state).toBe('stopped')
+        expect(session.internalCheckpoints.list('run_until')).toEqual([])
 
         const text = await screenText(session, 'c64')
         const lines = text.split('\n')
         expect(lines).toHaveLength(25)
-        expect(lines.every((line) => line.length === 40)).toBe(true)
-        expect(text.endsWith('\n')).toBe(false)
+        expect(lines.every((line) => line.length <= 40 && line === line.trimEnd())).toBe(true)
       } finally {
         await session.stop().catch(() => undefined)
         rmSync(dir, { recursive: true, force: true })

@@ -1,0 +1,62 @@
+{
+  "c64-pal": {
+    "debugWidth": 504,
+    "debugHeight": 312,
+    "offsetX": 136,
+    "offsetY": 51,
+    "innerWidth": 320,
+    "innerHeight": 200,
+    "defaultCrop": "standard",
+    "observationSource": "VICE 3.9 x64sc -pal DISPLAY_GET probe observation"
+  },
+  "c64-ntsc": {
+    "debugWidth": 520,
+    "debugHeight": 263,
+    "offsetX": 136,
+    "offsetY": 31,
+    "innerWidth": 320,
+    "innerHeight": 200,
+    "defaultCrop": "standard",
+    "observationSource": "VICE 3.9 x64sc -ntsc DISPLAY_GET probe observation"
+  },
+  "c128-pal": {
+    "debugWidth": 384,
+    "debugHeight": 272,
+    "offsetX": 0,
+    "offsetY": 0,
+    "innerWidth": 384,
+    "innerHeight": 272,
+    "defaultCrop": "standard",
+    "observationSource": "VICE 3.9 x128 -pal DISPLAY_GET probe observation"
+  },
+  "vic20": {
+    "debugWidth": 568,
+    "debugHeight": 284,
+    "offsetX": 0,
+    "offsetY": 0,
+    "innerWidth": 568,
+    "innerHeight": 284,
+    "defaultCrop": "native",
+    "observationSource": "VICE 3.9 xvic DISPLAY_GET probe observation"
+  },
+  "pet": {
+    "debugWidth": 704,
+    "debugHeight": 266,
+    "offsetX": 0,
+    "offsetY": 0,
+    "innerWidth": 704,
+    "innerHeight": 266,
+    "defaultCrop": "native",
+    "observationSource": "VICE 3.9 xpet DISPLAY_GET probe observation"
+  },
+  "plus4": {
+    "debugWidth": 384,
+    "debugHeight": 288,
+    "offsetX": 0,
+    "offsetY": 0,
+    "innerWidth": 384,
+    "innerHeight": 288,
+    "defaultCrop": "native",
+    "observationSource": "VICE 3.9 xplus4 DISPLAY_GET probe observation"
+  }
+}

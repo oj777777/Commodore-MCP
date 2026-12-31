@@ -149,7 +149,7 @@ describe('parseArgs', () => {
     expect(parseArgs(['--help']).command).toBe('help')
     expect(parseArgs(['-h']).command).toBe('help')
     expect(parseArgs(['--project', PROJECT, '--help']).command).toBe('help')
-    expect(SERVER_VERSION).toBe('3.0.0')
+    expect(SERVER_VERSION).toBe('4.0.0')
   })
 
   test('HELP_TEXT documents the public flags, agent scope and permission reset semantics', () => {

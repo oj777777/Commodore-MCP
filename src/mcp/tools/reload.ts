@@ -5,11 +5,11 @@ import { extname } from 'node:path'
 import { z } from 'zod'
 import { buildProject as buildProjectImpl, type BuildDeps } from '../../core/main/build/orchestrator'
 import { hotReload } from '../../core/main/vice/hotReload'
+import { requireLiveness } from '../../core/main/vice/sessionErrors'
 import type { BuildRequest, BuildResult } from '../../core/shared/types'
 import type { McpToolDef } from './types'
 
-/** Pinned message when hot reload is called before `run`/`start`. */
-export const NO_VICE_SESSION_MESSAGE = 'No VICE session is running. Call run first.'
+export { NO_VICE_SESSION_MESSAGE } from '../../core/main/vice/sessionErrors'
 
 const hotReloadArgs = z.object({
   entry: z.enum(['main', 'current']).default('main'),
@@ -55,9 +55,7 @@ export function hotReloadTool(
     parse: (args) => hotReloadArgs.parse(args),
     execute: async (args, ctx) => {
       const vice = ctx.session.vice
-      if (vice.state === 'idle' || vice.state === 'error') {
-        throw new Error(NO_VICE_SESSION_MESSAGE)
-      }
+      requireLiveness(vice, {})
 
       const entryFile = await ctx.session.resolveEntry()
       const { projectDir, config } = ctx.session.context()

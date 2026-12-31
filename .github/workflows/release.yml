@@ -17,6 +17,8 @@ jobs:
   verify:
     name: verify release package
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
@@ -53,8 +55,17 @@ jobs:
         run: |
           set -euo pipefail
           npm pack --dry-run --json --ignore-scripts > pack-dry-run.json
-          node -e "const fs=require('fs'); const [p]=JSON.parse(fs.readFileSync('pack-dry-run.json','utf8')); const version=fs.readFileSync('VERSION','utf8').trim(); const files=new Set(p.files.map((f)=>f.path)); const required=['dist/main.js','bin/commodore-studio-mcp.cjs','MANUAL.md','THIRD_PARTY_NOTICES.md','VERSION','examples/sample-game/main.asm','docs/assets/hero/orbit-scoop-demo.gif']; const missing=required.filter((f)=>!files.has(f)); if (missing.length) { console.error('pack is missing: '+missing.join(', ')); process.exit(1); } if (p.version !== version || p.filename !== 'commodore-studio-mcp-'+version+'.tgz') { console.error('unexpected pack version/filename'); process.exit(1); }"
+          node -e "const fs=require('fs'); const [p]=JSON.parse(fs.readFileSync('pack-dry-run.json','utf8')); const version=fs.readFileSync('VERSION','utf8').trim(); const files=new Set(p.files.map((f)=>f.path)); const required=['dist/main.js','bin/commodore-studio-mcp.cjs','MANUAL.md','THIRD_PARTY_NOTICES.md','VERSION','docs/migration-v4.md','docs/development-workflow.md','docs/verification.md','docs/spikes/v4-text-monitor.md','docs/spikes/v4-snapshot-fork-risk.md','docs/spikes/v4-sprite-sid-risk.md','dist/mcp/tools/runFrames.js','dist/mcp/tools/snapshotFork.js','dist/mcp/tools/memory.js','dist/mcp/tools/artifact.js','dist/mcp/tools/spriteMux.js','dist/mcp/tools/sidCompare.js','dist/core/main/vice/checksum.js','dist/core/main/vice/artifactTool.js','dist/core/main/vice/memoryTools.js','examples/sample-game/main.asm','examples/sample-game/reports/orbit-scoop-v4-sample/report.html','docs/assets/hero/orbit-scoop-demo.gif']; const missing=required.filter((f)=>!files.has(f)); if (missing.length) { console.error('pack is missing: '+missing.join(', ')); process.exit(1); } if (p.version !== version || p.filename !== 'commodore-studio-mcp-'+version+'.tgz') { console.error('unexpected pack version/filename'); process.exit(1); }"
           rm -f pack-dry-run.json
+
+      - name: Verify clean working tree
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Release verification left the working tree dirty."
+            git status --short
+            exit 1
+          fi
 
       - name: Pack release tarball
         run: |
@@ -68,15 +79,100 @@ jobs:
           if-no-files-found: error
           path: dist/npm/*.tgz
 
+  real-vice:
+    name: real VICE 3.9 release proof (Linux)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install build dependencies for pinned toolchain
+        run: |
+          sudo apt-get update -o Acquire::Retries=5
+          sudo apt-get install -y --no-install-recommends build-essential flex bison texinfo dos2unix xa65 pkg-config file libpng-dev libpulse-dev libasound2-dev libsdl2-dev libsdl2-image-dev ca-certificates unzip curl -o Acquire::Retries=5
+
+      - name: Build pinned VICE 3.9 and 64tass 1.60.3243 from SHA-256 verified sources
+        env:
+          VICE_URL: https://sourceforge.net/projects/vice-emu/files/releases/vice-3.9.tar.gz/download
+          VICE_SHA256: 40202b63455e26b87ecc63eb5a52322c6fa3f57cab12acf0c227cf9f4daec370
+          TASS_URL: https://sourceforge.net/projects/tass64/files/source/64tass-1.60.3243-src.zip/download
+          TASS_SHA256: 9d83be3d23a2c55e085b7c7a7856c2f96080447ea120a6a8c21a217ed76427f0
+        run: |
+          set -euo pipefail
+          toolchain="$GITHUB_WORKSPACE/.ci-toolchain"
+          mkdir -p "$toolchain" /tmp/vice-src /tmp/tass-src "$HOME/.local/share/vice" test-results
+          curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 900 -o /tmp/vice-3.9.tar.gz "$VICE_URL"
+          printf '%s  %s\n' "$VICE_SHA256" /tmp/vice-3.9.tar.gz | sha256sum -c -
+          tar -xzf /tmp/vice-3.9.tar.gz -C /tmp/vice-src --strip-components=1
+          cd /tmp/vice-src
+          ./configure --prefix="$toolchain/vice" --enable-sdl2ui --disable-pdf-docs --disable-ffmpeg --disable-arch --without-libcurl --without-libieee1284 --disable-catweasel --disable-parsid
+          make -j"$(nproc)"
+          make install
+          curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 300 -o /tmp/64tass-1.60.3243-src.zip "$TASS_URL"
+          printf '%s  %s\n' "$TASS_SHA256" /tmp/64tass-1.60.3243-src.zip | sha256sum -c -
+          unzip -q /tmp/64tass-1.60.3243-src.zip -d /tmp/tass-src
+          cd "$(dirname "$(find /tmp/tass-src -name 64tass.c -print -quit)")"
+          make -j"$(nproc)"
+          strip 64tass
+          cp 64tass "$toolchain/64tass"
+          chmod +x "$toolchain/64tass"
+          cp -R /tmp/vice-src/data/. "$HOME/.local/share/vice/"
+          "$toolchain/vice/bin/x64sc" --version | tee test-results/vice-version.txt
+          "$toolchain/64tass" --version | tee -a test-results/vice-version.txt
+
+      - name: Verify with REQUIRE_VICE=1, JUnit and JSON reporter output
+        env:
+          REQUIRE_VICE: '1'
+          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+          MCP_JUNIT_OUTPUT: test-results/junit.xml
+          MCP_JSON_OUTPUT: test-results/results.json
+        run: |
+          mkdir -p test-results
+          npm run verify
+
+      - name: Check zero skipped required real-VICE tests
+        env:
+          REQUIRE_VICE: '1'
+        run: node scripts/check-required-tests.mjs --junit test-results/junit.xml --json test-results/results.json --root . --require-vice
+
+      - name: Run sample game scenario and report on real VICE
+        env:
+          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+        run: node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out test-results/sample
+
+      - name: Upload release real-VICE artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-real-vice-results
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            test-results/
+
   publish-npm:
     name: publish npm package with provenance
-    needs: verify
+    needs: [verify, real-vice]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
@@ -109,9 +205,9 @@ jobs:
     name: create GitHub release
     needs: [verify, publish-npm]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     permissions:
       contents: write
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
@@ -134,6 +230,8 @@ jobs:
     name: clean-container smoke
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5

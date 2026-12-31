@@ -400,6 +400,11 @@ export function sidAnalyzerTool(
               rms: analysis.rms,
               seconds: recorded.seconds,
               frames: recorded.frames,
+              nominalSeconds: recorded.nominalSeconds,
+              sampleFrames: recorded.sampleFrames,
+              nominalSampleFrames: recorded.nominalSampleFrames,
+              preambleSamples: recorded.preambleSamples,
+              warnings: [...recorded.warnings],
               analysis: {
                 audioDerived: true,
                 bitsPerSample: analysis.bitsPerSample,
@@ -415,6 +420,9 @@ export function sidAnalyzerTool(
               }
             }
             result.audio = audio
+            for (const warning of recorded.warnings) {
+              if (!result.warnings.includes(warning)) result.warnings.push(warning)
+            }
             if (!result.warnings.includes(AUDIO_DERIVED_WARNING)) {
               result.warnings.push(AUDIO_DERIVED_WARNING)
             }

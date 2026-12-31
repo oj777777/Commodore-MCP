@@ -15,10 +15,12 @@ const DIRECTIVE_PATTERN =
 const PRG_LOAD_ADDRESS_BYTES = 2
 const MAX_PRG_PAYLOAD = 0x10000
 const ADDRESS_SPACE_END = 0x10000
+const MAX_LABEL_LIST_LENGTH = 1000
 
 /** One project analysis result returned by the MCP `project_analyze` tool. */
 export interface ProjectAnalysis {
   projectDir: string
+  machine: ProjectConfig['machine']
   entryFile?: string
   toolchain?: string
   sources: number
@@ -30,7 +32,11 @@ export interface ProjectAnalysis {
     prg?: string
     loadAddress?: number
     size?: number
+    endAddress?: number
+    prgRange?: { start: number; end: number; startHex: string; endHex: string }
     labels: number
+    labelList?: Array<{ name: string; address: number; addressHex: string }>
+    labelsTruncated?: boolean
     buildId?: string
     prgSha256?: string
   }
@@ -250,14 +256,26 @@ function describeBuild(
   warnings: string[]
 ): LastBuildSummary {
   const labels = result.artifacts.labels ?? {}
+  const labelEntries = Object.entries(labels)
   const described: LastBuildSummary = {
     ok: result.ok,
-    labels: Object.keys(labels).length
+    labels: labelEntries.length
   }
   const build = result.artifacts.build
   if (build) {
     described.buildId = build.buildId
     described.prgSha256 = build.prgSha256
+  }
+  if (result.ok && labelEntries.length > 0) {
+    const sortedLabels = labelEntries
+      .map(([name, address]) => ({ name, address, addressHex: hexAddress(address) }))
+      .sort(
+        (left, right) =>
+          left.address - right.address ||
+          (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
+      )
+    described.labelList = sortedLabels.slice(0, MAX_LABEL_LIST_LENGTH)
+    described.labelsTruncated = sortedLabels.length > MAX_LABEL_LIST_LENGTH
   }
 
   if (!result.artifacts.prg) {
@@ -289,6 +307,16 @@ function describeBuild(
   const size = bytes.length - PRG_LOAD_ADDRESS_BYTES
   described.loadAddress = loadAddress
   described.size = size
+  if (result.ok && size > 0) {
+    const endAddress = loadAddress + size - 1
+    described.endAddress = endAddress
+    described.prgRange = {
+      start: loadAddress,
+      end: endAddress,
+      startHex: hexAddress(loadAddress),
+      endHex: hexAddress(endAddress)
+    }
+  }
 
   if (size === 0) {
     warnings.push(`PRG "${prg}" contains no data after its load address.`)
@@ -358,6 +386,7 @@ export async function analyzeProject(
 
   const analysis: ProjectAnalysis = {
     projectDir,
+    machine: config.machine,
     sources: files.sources,
     assets: files.assets,
     totalBytes: files.totalBytes,
@@ -381,7 +410,7 @@ export function projectAnalyzeTool(): McpToolDef<AnalyzeArgs> {
   return {
     name: 'project_analyze',
     description:
-      'Summarise the open project: entry, toolchain, source and asset counts, bytes, includes, last build, PRG range, labels and warnings. Set build to run the build pipeline first for fresh diagnostics.',
+      'Summarise the open project: machine, entry, toolchain, counts, bytes, includes, build PRG range and labels, problems and warnings. Set build to rebuild for fresh diagnostics.',
     parameters: {
       type: 'object',
       properties: {

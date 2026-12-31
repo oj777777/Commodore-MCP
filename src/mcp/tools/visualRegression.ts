@@ -11,6 +11,7 @@ import {
   deleteVisualBaseline,
   listVisualBaselines,
   normalizeVisualAfter,
+  preflightVisualExport,
   selectVisualInlineImages,
   validateVisualName,
   type VisualAfter,
@@ -35,6 +36,8 @@ const APPROVE_CONTROL_MESSAGE =
   'Visual regression approve requires the emulator-control permission; start the server with --emulator-control or --agent.'
 const DELETE_WRITE_MESSAGE =
   'Visual regression delete requires the write permission; start the server with --project-write.'
+const EXPORT_WRITE_MESSAGE =
+  'Visual regression export requires the write permission; start the server with --project-write.'
 
 const regionSchema = z
   .object({
@@ -109,12 +112,16 @@ const visualRegressionArgs = z
     masks: z.array(maskSchema).max(MAX_VISUAL_MASKS).optional(),
     region: regionSchema.optional(),
     after: afterSchema.optional(),
+    crop: z.enum(['standard', 'legacy']).optional(),
     frames: z.number().int().min(0).max(MAX_VISUAL_FRAMES).optional(),
     align: z.boolean().optional(),
     force: z.boolean().default(false),
     requireSameBuild: z.boolean().default(false),
     includeDiff: z.boolean().default(true),
-    includeImage: z.boolean().default(false)
+    includeImage: z.boolean().default(false),
+    exportPath: z.string().min(1).max(4096).optional(),
+    exportCurrent: z.boolean().default(false),
+    overwrite: z.boolean().default(false)
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -123,6 +130,51 @@ const visualRegressionArgs = z
         code: z.ZodIssueCode.custom,
         path: ['after'],
         message: 'after cannot be combined with top-level frames or align.'
+      })
+    }
+    if (value.action === 'compare' && value.crop !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['crop'],
+        message:
+          'Visual regression compare has no crop override; the baseline cropMode is always used.'
+      })
+    }
+    if (value.action !== 'compare') {
+      if (value.exportPath !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['exportPath'],
+          message: `Visual regression exportPath is only supported for compare, not action "${value.action}".`
+        })
+      }
+      if (value.exportCurrent) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['exportCurrent'],
+          message: `Visual regression exportCurrent is only supported for compare, not action "${value.action}".`
+        })
+      }
+      if (value.overwrite) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['overwrite'],
+          message: `Visual regression overwrite is only supported for compare, not action "${value.action}".`
+        })
+      }
+    }
+    if (value.exportCurrent && value.exportPath === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['exportCurrent'],
+        message: 'Visual regression exportCurrent requires exportPath.'
+      })
+    }
+    if (value.overwrite && value.exportPath === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['overwrite'],
+        message: 'Visual regression overwrite requires exportPath.'
       })
     }
     if (value.action !== 'list' && value.name === undefined) {
@@ -152,10 +204,14 @@ export interface VisualRegressionArgs {
   masks?: VisualMask[]
   region?: VisualRegion
   after?: VisualAfter
+  crop?: 'standard' | 'legacy'
   force: boolean
   requireSameBuild: boolean
   includeDiff: boolean
   includeImage: boolean
+  exportPath?: string
+  exportCurrent: boolean
+  overwrite: boolean
 }
 
 export interface VisualRegressionToolDeps {
@@ -181,10 +237,14 @@ function parseArgs(raw: unknown): VisualRegressionArgs {
     ...(parsed.masks !== undefined ? { masks: parsed.masks } : {}),
     ...(parsed.region !== undefined ? { region: parsed.region } : {}),
     ...(after !== undefined ? { after } : {}),
+    ...(parsed.crop !== undefined ? { crop: parsed.crop } : {}),
     force: parsed.force,
     requireSameBuild: parsed.requireSameBuild,
     includeDiff: parsed.includeDiff,
-    includeImage: parsed.includeImage
+    includeImage: parsed.includeImage,
+    ...(parsed.exportPath !== undefined ? { exportPath: parsed.exportPath } : {}),
+    exportCurrent: parsed.exportCurrent,
+    overwrite: parsed.overwrite
   }
 }
 
@@ -268,7 +328,8 @@ function captureAdapter(ctx: { session: McpSession }): VisualCaptureSession {
         ...(result.breakpoint ? { breakpoint: result.breakpoint } : {})
       }
     },
-    captureRegion: async (region: Region) => control.captureRegion(region)
+    captureRegion: async (region: Region, options?: { crop?: 'standard' | 'legacy' }) =>
+      control.captureRegion(region, options)
   }
 }
 
@@ -396,6 +457,12 @@ export function visualRegressionTool(
           type: 'boolean',
           description: 'Alias for after.align when after is omitted.'
         },
+        crop: {
+          type: 'string',
+          enum: ['standard', 'legacy'],
+          description:
+            'Approve-only baseline crop mode (default standard); compare always uses the baseline cropMode.'
+        },
         force: {
           type: 'boolean',
           default: false,
@@ -418,6 +485,25 @@ export function visualRegressionTool(
           type: 'boolean',
           default: false,
           description: 'Inline the current captured PNG (or approved baseline on approve).'
+        },
+        exportPath: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 4096,
+          description:
+            'Project-relative compare export directory; writes difference.png and optionally current.png.'
+        },
+        exportCurrent: {
+          type: 'boolean',
+          default: false,
+          description:
+            'On compare with exportPath, also write current.png; requires exportPath (default false).'
+        },
+        overwrite: {
+          type: 'boolean',
+          default: false,
+          description:
+            'Allow compare export to replace existing target files atomically; requires exportPath.'
         }
       },
       additionalProperties: false
@@ -455,6 +541,14 @@ export function visualRegressionTool(
 
       if (args.action === 'compare') {
         requirePermission(ctx, 'emulator-control', COMPARE_PERMISSION_MESSAGE)
+        if (args.exportPath !== undefined) {
+          requirePermission(ctx, 'write', EXPORT_WRITE_MESSAGE)
+          await preflightVisualExport(projectDir, {
+            exportPath: args.exportPath,
+            exportCurrent: args.exportCurrent,
+            overwrite: args.overwrite
+          })
+        }
         const build = await resolveLiveBuild(ctx, 'compare')
         const videoStandard = currentVideoStandard(ctx)
         const outcome = await compareVisualRegression(
@@ -466,7 +560,10 @@ export function visualRegressionTool(
             ...(args.after !== undefined ? { after: args.after } : {}),
             force: args.force,
             requireSameBuild: args.requireSameBuild,
-            includeDiff: args.includeDiff
+            includeDiff: args.includeDiff,
+            ...(args.exportPath !== undefined ? { exportPath: args.exportPath } : {}),
+            exportCurrent: args.exportCurrent,
+            overwrite: args.overwrite
           },
           {
             projectDir,
@@ -505,6 +602,7 @@ export function visualRegressionTool(
           ...(args.tolerance !== undefined ? { tolerance: args.tolerance } : {}),
           ...(args.masks !== undefined ? { masks: args.masks } : {}),
           ...(args.after !== undefined ? { after: args.after } : {}),
+          ...(args.crop !== undefined ? { crop: args.crop } : {}),
           force: args.force
         },
         {

@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -75,7 +76,17 @@ function metrics(overrides: Partial<PerformanceMetricsSnapshot> = {}): Performan
           totalPercent: 100,
           selfPercent: 100
         }
-      ]
+      ],
+      attribution: 'vice-function-context',
+      contextRows: [
+        {
+          rawAddress: MAIN,
+          rawSymbol: 'main',
+          mappedBy: 'address-range',
+          withinPayload: true
+        }
+      ],
+      warnings: []
     },
     ...overrides
   }
@@ -169,7 +180,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels: LABELS,
     entryAddress: MAIN,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '3.0.0'
+    serverVersion: '4.0.0'
   })
   if (options.withStoreBuild !== false) {
     await storeBuild(store, identity, PRG_A, LABELS)
@@ -185,7 +196,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       labels: LABELS,
       entryAddress: MAIN,
       createdAt: '2026-01-02T00:00:00.000Z',
-      serverVersion: '3.0.0'
+      serverVersion: '4.0.0'
     })
     await storeBuild(store, identityB, PRG_B, LABELS)
   }
@@ -286,9 +297,14 @@ describe('performance_regression tool metadata and validation', () => {
         frames: { type: 'integer', minimum: 1, maximum: 3600, default: 120 },
         warmupFrames: { type: 'integer', minimum: 0, maximum: 120, default: 2 },
         allowViceVersionMismatch: { type: 'boolean', default: false },
-        includeReport: { type: 'boolean', default: false }
+        includeReport: { type: 'boolean', default: false },
+        format: { type: 'string', enum: ['json', 'html', 'csv'] }
       }
     })
+    const parametersForDescription = tool.parameters as {
+      properties: { format: { description: string } }
+    }
+    expect(parametersForDescription.properties.format.description.length).toBeLessThanOrEqual(200)
     expect(tool.parameters).not.toHaveProperty('required.0')
     expect(JSON.stringify(tool.parameters)).toContain('routineRegressionPercent')
     expect(JSON.stringify(tool.parameters)).toContain('frameBudgetRegressionPercent')
@@ -390,7 +406,15 @@ describe('performance_regression tool metadata and validation', () => {
       { action: 'list', exportPath: 'reports/list.json' },
       { action: 'list', includeReport: true },
       { action: 'delete', baseline: 'demo', exportPath: 'reports/delete.json' },
-      { action: 'delete', baseline: 'demo', includeReport: true }
+      { action: 'delete', baseline: 'demo', includeReport: true },
+      { action: 'compare', name: 'a', format: 'csv' },
+      { action: 'save_baseline', name: 'a', format: 'html' },
+      { action: 'list', format: 'json' },
+      { action: 'delete', baseline: 'demo', format: 'json' },
+      { action: 'compare', name: 'a', format: 'csv', exportPath: 'out/report.json' },
+      { action: 'compare', name: 'a', format: 'html', exportPath: 'out/report.csv' },
+      { action: 'compare', name: 'a', format: 'json', exportPath: 'out/report.csv' },
+      { action: 'compare', name: 'a', format: 'csv', exportPath: 'out/report.txt' }
     ]
     for (const args of badCases) {
       expect(() => tool.parse(args), JSON.stringify(args)).toThrow()
@@ -401,6 +425,37 @@ describe('performance_regression tool metadata and validation', () => {
     expect(() => tool.parse({ action: 'delete', baseline: 'demo', includeReport: true })).toThrow(
       /includeReport.*compare.*save_baseline|includeReport.*save_baseline.*compare/i
     )
+    expect(() => tool.parse({ action: 'compare', name: 'a', format: 'csv' })).toThrow(
+      /format.*exportPath/i
+    )
+    expect(() => tool.parse({ action: 'list', format: 'json' })).toThrow(
+      /format.*compare.*save_baseline|format.*save_baseline.*compare/i
+    )
+    expect(() =>
+      tool.parse({ action: 'compare', name: 'a', format: 'html', exportPath: 'out/report.json' })
+    ).toThrow(/format.*match|match.*extension/i)
+    expect(
+      tool.parse({
+        action: 'compare',
+        name: 'a',
+        format: 'csv',
+        exportPath: 'out/REPORT.CSV'
+      })
+    ).toMatchObject({ format: 'csv', exportPath: 'out/REPORT.CSV' })
+    expect(
+      tool.parse({
+        action: 'compare',
+        name: 'a',
+        exportPath: 'out/report.json'
+      })
+    ).not.toHaveProperty('format')
+    expect(
+      tool.parse({
+        action: 'compare',
+        name: 'a',
+        exportPath: 'out/report.txt'
+      })
+    ).not.toHaveProperty('format')
     expect(
       tool.parse({
         action: 'list',
@@ -592,7 +647,7 @@ describe('performance_regression actions', () => {
       action: 'save_baseline',
       ok: true,
       build: { buildId: h.identity.buildId },
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       baseline: {
         identity: { buildId: h.identity.buildId },
         viceVersion: '3.9.0',
@@ -630,7 +685,7 @@ describe('performance_regression actions', () => {
     })
 
     const listed = await h.invoke({ action: 'list' })
-    expect(listed).toMatchObject({ action: 'list', ok: true, serverVersion: '3.0.0' })
+    expect(listed).toMatchObject({ action: 'list', ok: true, serverVersion: '4.0.0' })
     expect(listed.baselines).toHaveLength(1)
     expect((listed.baselines as Array<Record<string, unknown>>)[0]).toMatchObject({
       name: 'demo',
@@ -847,6 +902,216 @@ describe('performance_regression actions', () => {
     expect(cacheReport.id.startsWith('reports/')).toBe(true)
     expect(existsSync(cacheReport.path)).toBe(true)
     expect(result.reportArtifactPath).toBe(cacheReport.path)
+  })
+
+  test('exports CSV with exact header, deterministic rows, quoting and canonical values', async () => {
+    const h = await makeHarness({
+      measure: async (request) => {
+        const candidate = request.build.createdAt === '2026-01-02T00:00:00.000Z'
+        if (candidate) {
+          return {
+            viceVersion: '3.9.0',
+            warnings: [],
+            framesExecuted: 10,
+            metrics: metrics({
+              totalCycles: 100,
+              frameBudget: {
+                ...(metrics().frameBudget as Extract<
+                  PerformanceMetricsSnapshot['frameBudget'],
+                  { available: true }
+                >),
+                avgWorkCycles: 21_621.6
+              },
+              profile: undefined
+            })
+          }
+        }
+        return {
+          viceVersion: '3.9.0',
+          warnings: [],
+          framesExecuted: 10,
+          metrics: metrics({ totalCycles: 0, profile: undefined })
+        }
+      }
+    })
+    await h.invoke({
+      action: 'save_baseline',
+      name: 'reporting',
+      frames: 10,
+      warmupFrames: 0,
+      metrics: ['frameBudget', 'overruns']
+    })
+    ;(h.context.session as unknown as { lastBuild: BuildResult }).lastBuild = {
+      ok: true,
+      problems: [],
+      artifacts: {
+        prg: join(h.projectDir, 'build', 'main.prg'),
+        labels: LABELS,
+        build: h.identityB as BuildIdentity
+      }
+    }
+    mkdirSync(join(h.projectDir, 'reports'), { recursive: true })
+    writeFileSync(join(h.projectDir, 'reports', 'perf.csv'), 'old\n')
+    writeFileSync(join(h.projectDir, 'reports', 'keep.txt'), 'keep\n')
+    const result = await h.invoke({
+      action: 'compare',
+      baseline: 'reporting',
+      frames: 10,
+      warmupFrames: 0,
+      metrics: ['frameBudget', 'overruns'],
+      thresholds: { routineRegressionPercent: { 'busy,"x"': 10 } },
+      includeReport: true,
+      exportPath: 'reports/perf.csv'
+    })
+    const reportPath = join(h.projectDir, 'reports', 'perf.csv')
+    expect(result.reportPath).toBe(reportPath)
+    const csv = readFileSync(reportPath, 'utf8')
+    expect(csv).toBe(
+      [
+        'metric,baseline,candidate,delta,percent,threshold,severity,note',
+        'totalCycles,0,100,100,,5,warn,"Baseline totalCycles is 0; percent change is undefined, so the absolute delta 100 is reported."',
+        'frameBudget.avgWorkCycles,19656,21621.6,1965.6,10,5,fail,',
+        '"profile.routine.busy,""x"".totalCycles",unavailable,unavailable,,,10,warn,Unavailable metric: baseline profile metric was not measured; candidate profile metric was not measured.'
+      ].join('\n') + '\n'
+    )
+    expect(csv.split('\r')).toHaveLength(1)
+    expect(readFileSync(join(h.projectDir, 'reports', 'keep.txt'), 'utf8')).toBe('keep\n')
+    expect(
+      readdirSync(join(h.projectDir, 'reports')).filter((name) => /\.(tmp|bak|del)-/.test(name))
+    ).toEqual([])
+    const cacheReport = result.reportArtifact as { path: string; bytes: number }
+    expect(JSON.parse(readFileSync(cacheReport.path, 'utf8'))).toMatchObject({
+      schemaVersion: 1,
+      tool: 'performance_regression',
+      action: 'compare'
+    })
+    if (process.platform !== 'win32') {
+      expect(statSync(reportPath).mode & 0o777).toBe(0o600)
+    }
+  })
+
+  test('exports escaped self-contained HTML with build metadata and workload for compare and save_baseline', async () => {
+    const warning = 'warning <script>alert("x")</script> & more'
+    const h = await makeHarness({
+      measure: async (request) => ({
+        viceVersion: '3.9.0',
+        warnings: [warning],
+        framesExecuted: 2,
+        metrics:
+          request.build.createdAt === '2026-01-02T00:00:00.000Z'
+            ? metrics({
+                totalCycles: Math.round(196_560 * 1.1),
+                frameBudget: {
+                  ...(metrics().frameBudget as Extract<
+                    PerformanceMetricsSnapshot['frameBudget'],
+                    { available: true }
+                  >),
+                  avgWorkCycles: 21_621.6
+                }
+              })
+            : metrics()
+      })
+    })
+    const model = 'c64<img src=x onerror=alert(1)>'
+    const saved = await h.invoke({
+      action: 'save_baseline',
+      name: 'xss',
+      model,
+      frames: 2,
+      warmupFrames: 0,
+      metrics: ['frameBudget'],
+      exportPath: 'reports/save.html'
+    })
+    const saveHtml = readFileSync(join(h.projectDir, 'reports', 'save.html'), 'utf8')
+    expect(saveHtml).toContain('<!DOCTYPE html>')
+    expect(saveHtml).toContain('c64&lt;img src=x onerror=alert(1)&gt;')
+    expect(saveHtml).not.toContain('<img src=x')
+    expect(saveHtml).toContain((saved.workload as { hash: string }).hash)
+    expect(saveHtml).toContain(
+      'warning &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; more'
+    )
+    expect(saveHtml).not.toContain('<script')
+    expect(saveHtml).not.toMatch(/https?:\/\//i)
+    expect(saveHtml).toContain('Metric')
+    expect(saveHtml).toContain('Severity')
+
+    ;(h.context.session as unknown as { lastBuild: BuildResult }).lastBuild = {
+      ok: true,
+      problems: [],
+      artifacts: {
+        prg: join(h.projectDir, 'build', 'main.prg'),
+        labels: LABELS,
+        build: h.identityB as BuildIdentity
+      }
+    }
+    const compared = await h.invoke({
+      action: 'compare',
+      baseline: 'xss',
+      model,
+      frames: 2,
+      warmupFrames: 0,
+      metrics: ['frameBudget'],
+      exportPath: 'reports/compare.html'
+    })
+    const compareHtml = readFileSync(join(h.projectDir, 'reports', 'compare.html'), 'utf8')
+    expect(compared.reportPath).toBe(join(h.projectDir, 'reports', 'compare.html'))
+    expect(compareHtml).toContain('<!DOCTYPE html>')
+    expect(compareHtml).toContain(h.identity.buildId)
+    expect(compareHtml).toContain(h.identityB?.buildId as string)
+    expect(compareHtml).toContain('c64&lt;img src=x onerror=alert(1)&gt;')
+    expect(compareHtml).toContain(
+      'warning &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; more'
+    )
+    expect(compareHtml).not.toContain('<script')
+    expect(compareHtml).not.toContain('<img src=x')
+    expect(compareHtml).not.toMatch(/https?:\/\//i)
+    expect(compareHtml).toContain('totalCycles')
+    expect(compareHtml).toContain('frames')
+    expect(compareHtml).toContain('workload')
+    expect(compareHtml).toContain('Severity')
+
+    await h.invoke({
+      action: 'save_baseline',
+      name: 'plain',
+      frames: 2,
+      warmupFrames: 0,
+      metrics: ['frameBudget'],
+      exportPath: 'reports/plain.txt'
+    })
+    const plain = JSON.parse(
+      readFileSync(join(h.projectDir, 'reports', 'plain.txt'), 'utf8')
+    ) as Record<string, unknown>
+    expect(plain).toMatchObject({
+      schemaVersion: 1,
+      tool: 'performance_regression',
+      action: 'save_baseline'
+    })
+  })
+
+  test('format export preflights symlinks before measurement and preserves existing targets', async () => {
+    const h = await makeHarness()
+    await h.invoke({
+      action: 'save_baseline',
+      name: 'demo',
+      metrics: ['frameBudget', 'overruns']
+    })
+    h.measure.mockClear()
+    mkdirSync(join(h.projectDir, 'reports'), { recursive: true })
+    const realTarget = join(h.projectDir, 'reports', 'real.csv')
+    writeFileSync(realTarget, 'keep\n')
+    symlinkSync(realTarget, join(h.projectDir, 'reports', 'link.csv'))
+    await expect(
+      h.invoke({
+        action: 'compare',
+        baseline: 'demo',
+        metrics: ['frameBudget', 'overruns'],
+        exportPath: 'reports/link.csv',
+        includeReport: true
+      })
+    ).rejects.toThrow(/symlink/i)
+    expect(h.measure).not.toHaveBeenCalled()
+    expect(readFileSync(realTarget, 'utf8')).toBe('keep\n')
+    expect(existsSync(join(h.store.root, 'reports'))).toBe(false)
   })
 
   test('compare preflights export targets before measurement or cache report writes', async () => {

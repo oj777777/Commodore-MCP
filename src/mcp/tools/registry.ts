@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { assertMemoryTool, batchExecuteTool, waitForConditionTool } from './agent'
 import { projectAnalyzeTool } from './analysis'
+import { artifactTool } from './artifact'
 import { sidAudioRecordTool } from './audio'
 import { buildTools } from './build'
 import {
@@ -15,14 +16,19 @@ import { fileTools } from './file'
 import { frameBudgetTool } from './frameBudget'
 import { gameplayTestTool } from './gameplay'
 import { keyboardMatrixTool } from './keyboardMatrix'
+import { memoryChecksumTool, memoryCompareTool } from './memory'
 import { palNtscTestTool } from './palNtsc'
 import { performanceRegressionTool } from './performanceRegression'
 import { projectTools } from './project'
 import { rasterHeatmapTool } from './rasterHeatmap'
 import { hotReloadTool } from './reload'
 import { inputReplayTool } from './replay'
+import { runFramesTool } from './runFrames'
 import { sidAnalyzerTool } from './sidAnalyzer'
+import { sidCompareTool } from './sidCompare'
+import { snapshotForkTool } from './snapshotFork'
 import { spriteConflictTool } from './spriteConflicts'
+import { spriteMuxTool } from './spriteMux'
 import { testReportTool } from './testReport'
 import { visualRegressionTool } from './visualRegression'
 import { snapshotLoadTool, snapshotSaveTool } from './snapshot'
@@ -45,11 +51,16 @@ import type { McpToolDef } from './types'
 import { charsetViewerTool, spriteViewerTool } from './viewers'
 
 /**
- * Build the complete 3.0.0 tool surface (19 v1, 26 v2 and 10 v3 tools) from the
- * per-area factories. Every call returns fresh tool instances so no mutable
+ * Build the complete 62-tool surface (19 v1, 26 v2, 10 v3 and 7 v4 tools) from
+ * the per-area factories. Every call returns fresh tool instances so no mutable
  * state is shared between servers.
  */
-export function buildToolRegistry(): McpToolDef[] {
+export interface BuildToolRegistryOptions {
+  /** Internal test/sample harness override for deterministic report run ids. */
+  reportNewId?: () => string
+}
+
+export function buildToolRegistry(options: BuildToolRegistryOptions = {}): McpToolDef[] {
   const tools = [
     ...projectTools(),
     ...fileTools(),
@@ -91,7 +102,14 @@ export function buildToolRegistry(): McpToolDef[] {
     visualRegressionTool(),
     performanceRegressionTool(),
     keyboardMatrixTool(),
-    testReportTool()
+    testReportTool(options.reportNewId !== undefined ? { newId: options.reportNewId } : {}),
+    memoryChecksumTool(),
+    memoryCompareTool(),
+    runFramesTool(),
+    snapshotForkTool(),
+    spriteMuxTool(),
+    sidCompareTool(),
+    artifactTool()
   ]
   return tools as unknown as McpToolDef[]
 }

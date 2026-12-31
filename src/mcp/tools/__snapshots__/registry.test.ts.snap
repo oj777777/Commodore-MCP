@@ -10,6 +10,7 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
         "assertions": {
           "description": "Assertions evaluated in order against main RAM.",
           "items": {
+            "$comment": "Runtime validation resolves numeric expected values 256-65535 as two-byte little-endian words (length 2), rejects mask with words or sequences, and enforces address + resolved length - 1 <= $ffff (65535); JSON Schema cannot compare these fields.",
             "properties": {
               "address": {
                 "description": "First address, 0-65535.",
@@ -28,7 +29,7 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
               "expected": {
                 "anyOf": [
                   {
-                    "maximum": 255,
+                    "maximum": 65535,
                     "minimum": 0,
                     "type": "number",
                   },
@@ -43,10 +44,10 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
                     "type": "array",
                   },
                 ],
-                "description": "One byte or a byte sequence starting at the address.",
+                "description": "One byte (0-255), a little-endian two-byte word (256-65535) at the address, or a byte sequence.",
               },
               "mask": {
-                "description": "Optional bit mask for a single numeric expected byte; affects comparison only, results show raw bytes.",
+                "description": "Optional bit mask for a single-byte numeric expected value (0-255) only; forbidden with words or sequences. Affects comparison only; results show raw bytes.",
                 "maximum": 255,
                 "minimum": 0,
                 "type": "integer",
@@ -155,11 +156,41 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
     "name": "capture_region",
     "parameters": {
       "properties": {
+        "crop": {
+          "description": "Display crop mode the region coordinates are relative to; defaults to standard for C64/C128.",
+          "enum": [
+            "standard",
+            "legacy",
+            "full",
+            "active",
+            "native",
+          ],
+          "type": "string",
+        },
+        "export": {
+          "default": false,
+          "description": "Store the PNG and sidecar under cache frames/ (default false).",
+          "type": "boolean",
+        },
+        "exportPath": {
+          "description": "Optional project-relative .png path; needs write permission.",
+          "type": "string",
+        },
         "height": {
-          "description": "Region height in display pixels, 1-200; y + height must be at most 200.",
-          "maximum": 200,
+          "description": "Region height in the selected crop view pixels.",
+          "maximum": 4096,
           "minimum": 1,
           "type": "integer",
+        },
+        "includeImage": {
+          "default": true,
+          "description": "Inline the PNG; may be false only with export or exportPath (default true).",
+          "type": "boolean",
+        },
+        "overwrite": {
+          "default": false,
+          "description": "Replace an existing exportPath PNG and sidecar (default false).",
+          "type": "boolean",
         },
         "scale": {
           "default": 1,
@@ -169,20 +200,20 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
           "type": "integer",
         },
         "width": {
-          "description": "Region width in display pixels, 1-320; x + width must be at most 320.",
-          "maximum": 320,
+          "description": "Region width in the selected crop view pixels.",
+          "maximum": 4096,
           "minimum": 1,
           "type": "integer",
         },
         "x": {
-          "description": "Left edge in display pixels, 0-319.",
-          "maximum": 319,
+          "description": "Left edge in the selected crop view pixels.",
+          "maximum": 4095,
           "minimum": 0,
           "type": "integer",
         },
         "y": {
-          "description": "Top edge in display pixels, 0-199.",
-          "maximum": 199,
+          "description": "Top edge in the selected crop view pixels.",
+          "maximum": 4095,
           "minimum": 0,
           "type": "integer",
         },
@@ -255,20 +286,94 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
     "name": "cpu_profile",
     "parameters": {
       "properties": {
+        "buildId": {
+          "description": "Verified build ID for source "build_id" (required iff build_id, rejected otherwise).",
+          "type": "string",
+        },
         "frames": {
           "description": "Number of whole frames to profile, 1-1000 (default 1).",
           "type": "number",
         },
+        "irqRanges": {
+          "description": "1-8 inclusive IRQ address ranges (label 1-48) used for PC-range separation; XOR irqSymbols.",
+          "items": {
+            "properties": {
+              "end": {
+                "description": "Inclusive end address 0-65535 (>= start).",
+                "type": "number",
+              },
+              "label": {
+                "description": "Range label, 1-48 characters.",
+                "type": "string",
+              },
+              "start": {
+                "description": "Inclusive start address 0-65535.",
+                "type": "number",
+              },
+            },
+            "required": [
+              "start",
+              "end",
+              "label",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+        "irqSymbols": {
+          "description": "1-8 verified build symbols resolved to PC ranges; XOR irqRanges.",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "method": {
+          "description": "Sampling method: auto prefers chis with vice fallback, chis never falls back, vice uses legacy profile flat.",
+          "enum": [
+            "auto",
+            "chis",
+            "vice",
+          ],
+          "type": "string",
+        },
         "perFrame": {
-          "description": "Return one profile per frame instead of one aggregate sample.",
+          "description": "Return one profile per frame instead of one aggregate sample (max 32 frames).",
           "type": "boolean",
         },
         "resume": {
-          "description": "Resume the CPU after successful profiling instead of leaving it stopped.",
+          "description": "Resume the primary CPU after successful profiling instead of leaving it stopped.",
           "type": "boolean",
+        },
+        "snapshot": {
+          "description": "Isolated-only snapshot cache name or permitted .vsf path; restores initialized state and skips entry wait.",
+          "type": "string",
+        },
+        "source": {
+          "description": "Isolated build source (default last_build); primary rejects source.",
+          "enum": [
+            "last_build",
+            "build_id",
+          ],
+          "type": "string",
+        },
+        "target": {
+          "description": "Profile the live primary session or an isolated temporary VICE from the verified build.",
+          "enum": [
+            "primary",
+            "isolated",
+          ],
+          "type": "string",
+        },
+        "timeoutMs": {
+          "description": "Wall deadline in milliseconds, 1000-300000 (default 120000).",
+          "type": "number",
         },
         "top": {
           "description": "Number of routines to report, 1-500 (default 50).",
+          "type": "number",
+        },
+        "warmupFrames": {
+          "description": "Complete frames to advance after alignment before profiling, 0-120 (default 0).",
           "type": "number",
         },
       },
@@ -981,7 +1086,59 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
   {
     "name": "project_list",
     "parameters": {
-      "properties": {},
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque base64url cursor from nextCursor; mutually exclusive with offset.",
+          "type": "string",
+        },
+        "exclude": {
+          "description": "Directory component names or project-relative prefixes to exclude (1-32).",
+          "items": {
+            "minLength": 1,
+            "type": "string",
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array",
+        },
+        "extensions": {
+          "description": "Extension allowlist (1-16 items, optional leading dot, case-insensitive).",
+          "items": {
+            "maxLength": 16,
+            "minLength": 1,
+            "pattern": "^\\.?[A-Za-z0-9]+$",
+            "type": "string",
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array",
+        },
+        "limit": {
+          "default": 500,
+          "description": "Maximum entries per page (1-500, default 500).",
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "maxDepth": {
+          "default": 4,
+          "description": "Maximum directory depth below path (1-32, default 4).",
+          "maximum": 32,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "offset": {
+          "default": 0,
+          "description": "Zero-based file offset; mutually exclusive with cursor (default 0).",
+          "minimum": 0,
+          "type": "integer",
+        },
+        "path": {
+          "description": "Project-relative POSIX directory prefix to list (default project root).",
+          "type": "string",
+        },
+      },
       "required": [],
       "type": "object",
     },
@@ -1099,7 +1256,35 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
   {
     "name": "screen_text",
     "parameters": {
-      "properties": {},
+      "properties": {
+        "base": {
+          "description": "Static screen base address override (not with source vic).",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "cols": {
+          "description": "Static screen columns override, 1-64.",
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "rows": {
+          "description": "Static screen rows override, 1-32.",
+          "maximum": 32,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "source": {
+          "description": "Decode source: auto uses live VIC-II when available, else static defaults.",
+          "enum": [
+            "auto",
+            "vic",
+            "static",
+          ],
+          "type": "string",
+        },
+      },
       "required": [],
       "type": "object",
     },
@@ -1108,7 +1293,38 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
   {
     "name": "screenshot",
     "parameters": {
-      "properties": {},
+      "properties": {
+        "crop": {
+          "description": "Display crop mode; defaults to standard for C64/C128 and native for other machines.",
+          "enum": [
+            "standard",
+            "legacy",
+            "full",
+            "active",
+            "native",
+          ],
+          "type": "string",
+        },
+        "export": {
+          "default": false,
+          "description": "Store the PNG and sidecar under cache frames/ (default false).",
+          "type": "boolean",
+        },
+        "exportPath": {
+          "description": "Optional project-relative .png path; needs write permission.",
+          "type": "string",
+        },
+        "includeImage": {
+          "default": true,
+          "description": "Inline the PNG; may be false only with export or exportPath (default true).",
+          "type": "boolean",
+        },
+        "overwrite": {
+          "default": false,
+          "description": "Replace an existing exportPath PNG and sidecar (default false).",
+          "type": "boolean",
+        },
+      },
       "required": [],
       "type": "object",
     },
@@ -1235,6 +1451,10 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
     "name": "snapshot_save",
     "parameters": {
       "properties": {
+        "base": {
+          "description": "Optional base name recorded in the snapshot manifest.",
+          "type": "string",
+        },
         "name": {
           "description": "Snapshot base name, at most 115 characters; a trailing .vsf or .json is stripped. Generated when omitted.",
           "type": "string",
@@ -1393,7 +1613,24 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
   {
     "name": "wait_for_condition",
     "parameters": {
+      "anyOf": [
+        {
+          "required": [
+            "condition",
+          ],
+        },
+        {
+          "required": [
+            "conditions",
+          ],
+        },
+      ],
       "properties": {
+        "afterFrame": {
+          "description": "Absolute server frame floor for success.",
+          "minimum": 0,
+          "type": "integer",
+        },
         "condition": {
           "description": "Structured condition to wait for.",
           "oneOf": [
@@ -1402,6 +1639,14 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
                 "address": {
                   "description": "Address, 0-65535.",
                   "type": "number",
+                },
+                "bank": {
+                  "description": "VICE memory bank name.",
+                  "type": "string",
+                },
+                "colorRam": {
+                  "const": true,
+                  "description": "Read color RAM (C64/C128).",
                 },
                 "compare": {
                   "description": "Comparison operator; changed records the current value first.",
@@ -1415,6 +1660,18 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
                     "changed",
                   ],
                   "type": "string",
+                },
+                "edge": {
+                  "description": "Edge default rising.",
+                  "enum": [
+                    "rising",
+                    "level",
+                  ],
+                  "type": "string",
+                },
+                "io": {
+                  "const": true,
+                  "description": "Read the I/O memory space.",
                 },
                 "size": {
                   "description": "Bytes, little-endian.",
@@ -1452,6 +1709,14 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
                     "gt",
                     "gte",
                     "changed",
+                  ],
+                  "type": "string",
+                },
+                "edge": {
+                  "description": "Edge default rising.",
+                  "enum": [
+                    "rising",
+                    "level",
                   ],
                   "type": "string",
                 },
@@ -1533,20 +1798,358 @@ exports[`buildToolRegistry > preserves the original 45 tool schemas and permissi
               ],
               "type": "object",
             },
+            {
+              "properties": {
+                "address": {
+                  "description": "First address, 0-65535.",
+                  "type": "number",
+                },
+                "algorithm": {
+                  "enum": [
+                    "fnv1a32",
+                    "crc32",
+                    "crc16ccitt",
+                    "sha256",
+                  ],
+                  "type": "string",
+                },
+                "bank": {
+                  "description": "VICE memory bank name.",
+                  "type": "string",
+                },
+                "colorRam": {
+                  "const": true,
+                  "description": "Read color RAM (C64/C128).",
+                },
+                "compare": {
+                  "description": "Compare digest; changed records the initial digest.",
+                  "enum": [
+                    "eq",
+                    "ne",
+                    "changed",
+                  ],
+                  "type": "string",
+                },
+                "edge": {
+                  "description": "Edge default rising.",
+                  "enum": [
+                    "rising",
+                    "level",
+                  ],
+                  "type": "string",
+                },
+                "expected": {
+                  "description": "Expected digest for eq/ne.",
+                  "type": "string",
+                },
+                "io": {
+                  "const": true,
+                  "description": "Read the I/O memory space.",
+                },
+                "length": {
+                  "description": "Bytes to hash, 1-4096.",
+                  "type": "integer",
+                },
+                "type": {
+                  "const": "memoryHash",
+                },
+              },
+              "required": [
+                "type",
+                "address",
+                "length",
+                "compare",
+              ],
+              "type": "object",
+            },
           ],
+        },
+        "conditions": {
+          "description": "One to eight conditions evaluated together; mode all/any.",
+          "items": {
+            "description": "Structured condition to wait for.",
+            "oneOf": [
+              {
+                "properties": {
+                  "address": {
+                    "description": "Address, 0-65535.",
+                    "type": "number",
+                  },
+                  "bank": {
+                    "description": "VICE memory bank name.",
+                    "type": "string",
+                  },
+                  "colorRam": {
+                    "const": true,
+                    "description": "Read color RAM (C64/C128).",
+                  },
+                  "compare": {
+                    "description": "Comparison operator; changed records the current value first.",
+                    "enum": [
+                      "eq",
+                      "ne",
+                      "lt",
+                      "lte",
+                      "gt",
+                      "gte",
+                      "changed",
+                    ],
+                    "type": "string",
+                  },
+                  "edge": {
+                    "description": "Edge default rising.",
+                    "enum": [
+                      "rising",
+                      "level",
+                    ],
+                    "type": "string",
+                  },
+                  "io": {
+                    "const": true,
+                    "description": "Read the I/O memory space.",
+                  },
+                  "size": {
+                    "description": "Bytes, little-endian.",
+                    "enum": [
+                      1,
+                      2,
+                    ],
+                    "type": "integer",
+                  },
+                  "type": {
+                    "const": "memory",
+                  },
+                  "value": {
+                    "description": "Comparison value unless changed.",
+                    "type": "number",
+                  },
+                },
+                "required": [
+                  "type",
+                  "address",
+                  "size",
+                  "compare",
+                ],
+                "type": "object",
+              },
+              {
+                "properties": {
+                  "compare": {
+                    "description": "Comparison operator; changed records the current value first.",
+                    "enum": [
+                      "eq",
+                      "ne",
+                      "lt",
+                      "lte",
+                      "gt",
+                      "gte",
+                      "changed",
+                    ],
+                    "type": "string",
+                  },
+                  "edge": {
+                    "description": "Edge default rising.",
+                    "enum": [
+                      "rising",
+                      "level",
+                    ],
+                    "type": "string",
+                  },
+                  "register": {
+                    "enum": [
+                      "A",
+                      "X",
+                      "Y",
+                      "SP",
+                      "PC",
+                      "FL",
+                    ],
+                    "type": "string",
+                  },
+                  "type": {
+                    "const": "register",
+                  },
+                  "value": {
+                    "description": "Comparison value unless changed.",
+                    "type": "number",
+                  },
+                },
+                "required": [
+                  "type",
+                  "register",
+                  "compare",
+                ],
+                "type": "object",
+              },
+              {
+                "properties": {
+                  "cycle": {
+                    "description": "Optional raster cycle, 0-65535.",
+                    "type": "number",
+                  },
+                  "line": {
+                    "description": "Raster line, 0-65535.",
+                    "type": "number",
+                  },
+                  "type": {
+                    "const": "raster",
+                  },
+                },
+                "required": [
+                  "type",
+                  "line",
+                ],
+                "type": "object",
+              },
+              {
+                "properties": {
+                  "frame": {
+                    "description": "Server frame number to reach.",
+                    "type": "number",
+                  },
+                  "type": {
+                    "const": "frame",
+                  },
+                },
+                "required": [
+                  "type",
+                  "frame",
+                ],
+                "type": "object",
+              },
+              {
+                "properties": {
+                  "expression": {
+                    "description": "Raw VICE monitor condition (at most 255 bytes).",
+                    "type": "string",
+                  },
+                  "type": {
+                    "const": "expression",
+                  },
+                },
+                "required": [
+                  "type",
+                  "expression",
+                ],
+                "type": "object",
+              },
+              {
+                "properties": {
+                  "address": {
+                    "description": "First address, 0-65535.",
+                    "type": "number",
+                  },
+                  "algorithm": {
+                    "enum": [
+                      "fnv1a32",
+                      "crc32",
+                      "crc16ccitt",
+                      "sha256",
+                    ],
+                    "type": "string",
+                  },
+                  "bank": {
+                    "description": "VICE memory bank name.",
+                    "type": "string",
+                  },
+                  "colorRam": {
+                    "const": true,
+                    "description": "Read color RAM (C64/C128).",
+                  },
+                  "compare": {
+                    "description": "Compare digest; changed records the initial digest.",
+                    "enum": [
+                      "eq",
+                      "ne",
+                      "changed",
+                    ],
+                    "type": "string",
+                  },
+                  "edge": {
+                    "description": "Edge default rising.",
+                    "enum": [
+                      "rising",
+                      "level",
+                    ],
+                    "type": "string",
+                  },
+                  "expected": {
+                    "description": "Expected digest for eq/ne.",
+                    "type": "string",
+                  },
+                  "io": {
+                    "const": true,
+                    "description": "Read the I/O memory space.",
+                  },
+                  "length": {
+                    "description": "Bytes to hash, 1-4096.",
+                    "type": "integer",
+                  },
+                  "type": {
+                    "const": "memoryHash",
+                  },
+                },
+                "required": [
+                  "type",
+                  "address",
+                  "length",
+                  "compare",
+                ],
+                "type": "object",
+              },
+            ],
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array",
+        },
+        "maxFrames": {
+          "description": "Maximum deterministic frames to advance before failing.",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "minFrames": {
+          "description": "Minimum deterministic frames to advance before success (default 0).",
+          "maximum": 3600,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "mode": {
+          "description": "Combine multi conditions with all (default) or any.",
+          "enum": [
+            "all",
+            "any",
+          ],
+          "type": "string",
         },
         "resume": {
           "description": "Resume after a successful wait or a timeout (default false).",
           "type": "boolean",
+        },
+        "retry": {
+          "description": "Bounded transient and false-stop retry policy.",
+          "properties": {
+            "falseStopRetries": {
+              "description": "Host-verified false-stop retries (default 2).",
+              "maximum": 5,
+              "minimum": 0,
+              "type": "integer",
+            },
+            "maxAttempts": {
+              "description": "Total attempts including initial (default 3).",
+              "maximum": 5,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+          "type": "object",
         },
         "timeoutMs": {
           "description": "Overall timeout in milliseconds, 1-300000 (default 10000).",
           "type": "number",
         },
       },
-      "required": [
-        "condition",
-      ],
       "type": "object",
     },
     "permission": "emulator-control",

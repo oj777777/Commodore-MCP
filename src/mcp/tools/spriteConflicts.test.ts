@@ -173,7 +173,10 @@ class ToolSession implements SpriteConflictSession {
       pending.resolve({
         pc: this.entryAddress,
         checkpoint: this.entryCheckpoint,
-        registers: { PC: this.entryAddress, LIN: 0, CYC: 0 }
+        registers: { PC: this.entryAddress, LIN: 0, CYC: 0 },
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'entry'
       })
       return Promise.resolve()
     }
@@ -186,7 +189,10 @@ class ToolSession implements SpriteConflictSession {
     pending.resolve({
       pc: next.pc,
       checkpoint: 100,
-      registers: { PC: next.pc, LIN: next.line, CYC: next.cycle }
+      registers: { PC: next.pc, LIN: next.line, CYC: next.cycle },
+      seq: 0,
+      cause: 'checkpoint',
+      source: 'target-checkpoint'
     })
     return Promise.resolve()
   }
@@ -235,7 +241,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels,
     entryAddress: 0x0810,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '3.0.0'
+    serverVersion: '4.0.0'
   })
   const store = new ArtifactStore({
     projectDir,
@@ -255,7 +261,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       labels,
       entryAddress: 0x0810,
       createdAt: '2026-01-02T00:00:00.000Z',
-      serverVersion: '3.0.0'
+      serverVersion: '4.0.0'
     })
     await storeBuild(store, secondIdentity, secondPrg, labels)
   }
@@ -433,7 +439,7 @@ describe('sprite_conflicts tool execution', () => {
     })
     expect(result).toMatchObject({
       build: h.identity,
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       machine: 'c64',
       frames: 1,
       resolution: {

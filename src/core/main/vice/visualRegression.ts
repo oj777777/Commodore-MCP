@@ -1,28 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
-import {
-  chmod,
-  link,
-  lstat,
-  mkdir,
-  open,
-  readFile,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  unlink,
-  writeFile
-} from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { PNG } from 'pngjs'
 import type { BuildIdentity, MachineId } from '../../shared/types'
 import type { ArtifactRef, ArtifactStore } from './artifacts'
 import { DISPLAY_HEIGHT, DISPLAY_WIDTH, type Region } from './capture'
 import { diffPng, type DiffResult } from './diff'
 import { machineProfile, type VideoStandard } from './machineProfiles'
+import {
+  artifactTempName,
+  preflightProjectPath,
+  writeConfinedDirectoryExport
+} from './projectExport'
 
 export const VISUAL_DIRECTORY = 'tests/visual'
 export const DEFAULT_VISUAL_REGION: VisualRegion = {
@@ -38,7 +30,6 @@ export const MAX_VISUAL_CHANGED_PIXELS = DISPLAY_WIDTH * DISPLAY_HEIGHT
 export const MAX_VISUAL_INLINE_IMAGES = 2
 export const MAX_VISUAL_INLINE_IMAGE_BYTES = 1024 * 1024
 
-const FILE_MODE = 0o600
 const DIRECTORY_MODE = 0o700
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
 const SAFE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -53,6 +44,7 @@ const MANIFEST_KEYS = new Set([
   'region',
   'machine',
   'videoStandard',
+  'cropMode',
   'createdWithBuild',
   'tolerance',
   'masks',
@@ -101,6 +93,7 @@ export interface VisualBaselineManifest {
   region: VisualRegion
   machine: MachineId
   videoStandard: VideoStandard
+  cropMode: 'legacy' | 'standard'
   createdWithBuild: VisualBuildProvenance
   tolerance: VisualTolerance
   masks: VisualMask[]
@@ -122,7 +115,10 @@ export interface VisualCaptureSession {
     framesAdvanced: number
     breakpoint?: { checkpoint: number; pc: number }
   }>
-  captureRegion(region: Region): Promise<{ png: Buffer; width: number; height: number }>
+  captureRegion(
+    region: Region,
+    options?: { crop?: 'legacy' | 'standard' }
+  ): Promise<{ png: Buffer; width: number; height: number }>
 }
 
 export interface VisualDiffStore {
@@ -137,6 +133,7 @@ export interface VisualApproveRequest {
   masks?: VisualMask[]
   after?: { frames?: number; align?: boolean }
   force?: boolean
+  crop?: 'standard' | 'legacy'
 }
 
 export interface VisualApproveDeps {
@@ -157,6 +154,7 @@ export interface VisualApproveResult {
   serverVersion: string
   machine: MachineId
   videoStandard: VideoStandard
+  cropMode: 'legacy' | 'standard'
   name: string
   baseline: VisualBaselineView
   overwritten: boolean
@@ -177,6 +175,43 @@ export interface VisualCompareRequest {
   force?: boolean
   requireSameBuild?: boolean
   includeDiff?: boolean
+  exportPath?: string
+  exportCurrent?: boolean
+  overwrite?: boolean
+}
+
+export interface VisualExportedFile {
+  path: string
+  bytes: number
+  sha256: string
+}
+
+export interface VisualMaskDiagnostic {
+  index: number
+  x: number
+  y: number
+  width: number
+  height: number
+  excludedPixels: number
+  changedPixelsInsideMask: number
+  maxChannelDelta: number
+}
+
+export interface VisualDiffResult extends DiffResult {
+  maskDiagnostics: VisualMaskDiagnostic[]
+}
+
+export interface VisualExportOptions {
+  exportPath?: string
+  exportCurrent?: boolean
+  overwrite?: boolean
+}
+
+export interface VisualExportPlan {
+  relativeDirectory: string
+  absoluteDirectory: string
+  files: Array<'difference.png' | 'current.png'>
+  overwrite: boolean
 }
 
 export interface VisualCompareDeps {
@@ -196,6 +231,8 @@ export interface VisualCompareMetrics {
   maxChannelDelta: number
   bbox: VisualRegion | null
   rows: number[]
+  region: VisualRegion
+  masks: VisualMaskDiagnostic[]
 }
 
 export interface VisualDiffInfo {
@@ -215,6 +252,7 @@ export interface VisualCompareResult {
   serverVersion: string
   machine: MachineId
   videoStandard: VideoStandard
+  cropMode: 'legacy' | 'standard'
   name: string
   baseline: VisualBaselineView
   baselineBuild: VisualBuildProvenance
@@ -228,6 +266,7 @@ export interface VisualCompareResult {
   thresholds: VisualTolerance
   masks: VisualMask[]
   diff?: VisualDiffInfo
+  exportedFiles: VisualExportedFile[]
   warnings: string[]
 }
 
@@ -640,6 +679,16 @@ export function parseVisualManifest(raw: unknown, expectedName: string): VisualB
       `Baseline manifest "${name}.json" videoStandard must be PAL or NTSC; re-approve the baseline.`
     )
   }
+  let cropMode: 'legacy' | 'standard'
+  if (raw.cropMode === undefined) {
+    cropMode = 'legacy'
+  } else if (raw.cropMode === 'legacy' || raw.cropMode === 'standard') {
+    cropMode = raw.cropMode
+  } else {
+    throw new Error(
+      `Baseline manifest "${name}.json" cropMode must be legacy or standard; re-approve the baseline.`
+    )
+  }
   const createdWithBuild = validateManifestBuild(raw.createdWithBuild, name)
   const tolerance = validateManifestTolerance(raw.tolerance, name)
   let masks: VisualMask[]
@@ -675,6 +724,7 @@ export function parseVisualManifest(raw: unknown, expectedName: string): VisualB
     region,
     machine: raw.machine as MachineId,
     videoStandard: raw.videoStandard,
+    cropMode,
     createdWithBuild,
     tolerance,
     masks,
@@ -876,7 +926,7 @@ export async function diffVisualPng(
   before: Buffer,
   after: Buffer,
   options: { channelDelta: number; masks: VisualMask[]; includeDiff: boolean }
-): Promise<DiffResult> {
+): Promise<VisualDiffResult> {
   if (
     typeof options.channelDelta !== 'number' ||
     !Number.isInteger(options.channelDelta) ||
@@ -889,7 +939,8 @@ export async function diffVisualPng(
     throw new Error('Visual regression masks must be an array of {x,y,width,height} rectangles.')
   }
   if (options.masks.length === 0) {
-    return diffPng(before, after, options.channelDelta, options.includeDiff)
+    const result = await diffPng(before, after, options.channelDelta, options.includeDiff)
+    return { ...result, maskDiagnostics: [] }
   }
 
   let beforePng: PNG
@@ -911,6 +962,32 @@ export async function diffVisualPng(
     )
   }
   const masks = validateVisualMasks(options.masks, afterPng.width, afterPng.height)
+  const maskDiagnostics: VisualMaskDiagnostic[] = masks.map((mask, index) => {
+    let changedPixelsInsideMask = 0
+    let maxChannelDelta = 0
+    for (let y = mask.y; y < mask.y + mask.height; y += 1) {
+      for (let x = mask.x; x < mask.x + mask.width; x += 1) {
+        const offset = (y * afterPng.width + x) * 4
+        const delta = Math.max(
+          Math.abs((beforePng.data[offset] ?? 0) - (afterPng.data[offset] ?? 0)),
+          Math.abs((beforePng.data[offset + 1] ?? 0) - (afterPng.data[offset + 1] ?? 0)),
+          Math.abs((beforePng.data[offset + 2] ?? 0) - (afterPng.data[offset + 2] ?? 0))
+        )
+        if (delta > maxChannelDelta) maxChannelDelta = delta
+        if (delta > options.channelDelta) changedPixelsInsideMask += 1
+      }
+    }
+    return {
+      index,
+      x: mask.x,
+      y: mask.y,
+      width: mask.width,
+      height: mask.height,
+      excludedPixels: mask.width * mask.height,
+      changedPixelsInsideMask,
+      maxChannelDelta
+    }
+  })
   const maskedAfter = Buffer.from(afterPng.data)
   for (const mask of masks) {
     for (let y = mask.y; y < mask.y + mask.height; y += 1) {
@@ -925,7 +1002,13 @@ export async function diffVisualPng(
   }
   const sanitized = new PNG({ width: afterPng.width, height: afterPng.height })
   maskedAfter.copy(sanitized.data)
-  return diffPng(before, PNG.sync.write(sanitized), options.channelDelta, options.includeDiff)
+  const diff = await diffPng(
+    before,
+    PNG.sync.write(sanitized),
+    options.channelDelta,
+    options.includeDiff
+  )
+  return { ...diff, maskDiagnostics }
 }
 
 /** Pass only when both changed-pixel and changed-percent limits are respected. */
@@ -948,10 +1031,86 @@ export function assertVisualCaptureSupported(machine: MachineId): void {
   }
 }
 
+async function assertSafeExistingExportTree(
+  directory: string,
+  relativeLabel: string
+): Promise<void> {
+  const entries = await readdir(directory, { withFileTypes: true })
+  for (const entry of entries) {
+    const path = join(directory, entry.name)
+    const info = await lstatIfExists(path)
+    if (!info) continue
+    if (info.isSymbolicLink()) {
+      throw new Error(
+        `Visual regression export directory "${relativeLabel}" contains a symlink ("${entry.name}"), which is not allowed; remove the symlink and retry.`
+      )
+    }
+    if (info.isDirectory()) {
+      await assertSafeExistingExportTree(path, `${relativeLabel}/${entry.name}`)
+      continue
+    }
+    if (!info.isFile()) {
+      throw new Error(
+        `Visual regression export directory "${relativeLabel}" contains a non-regular entry ("${entry.name}"), which is not allowed; remove it and retry.`
+      )
+    }
+  }
+}
+
+/**
+ * Validate and preflight a project-relative compare export directory before
+ * any capture or artifact side effect. Returns null when no export is requested.
+ */
+export async function preflightVisualExport(
+  projectDir: string,
+  options: VisualExportOptions
+): Promise<VisualExportPlan | null> {
+  if (options.exportCurrent !== undefined && typeof options.exportCurrent !== 'boolean') {
+    throw new Error('Visual regression exportCurrent must be a boolean.')
+  }
+  if (options.overwrite !== undefined && typeof options.overwrite !== 'boolean') {
+    throw new Error('Visual regression overwrite must be a boolean.')
+  }
+  const exportCurrent = options.exportCurrent === true
+  const overwrite = options.overwrite === true
+  if (options.exportPath === undefined) {
+    if (exportCurrent) throw new Error('Visual regression exportCurrent requires exportPath.')
+    if (overwrite) throw new Error('Visual regression overwrite requires exportPath.')
+    return null
+  }
+  if (typeof options.exportPath !== 'string' || options.exportPath.length === 0) {
+    throw new Error('Visual regression exportPath must be a non-empty relative directory path.')
+  }
+  const directory = await preflightProjectPath(projectDir, options.exportPath, {
+    expected: 'directory',
+    allowExisting: true
+  })
+  const files: Array<'difference.png' | 'current.png'> = [
+    'difference.png',
+    ...(exportCurrent ? (['current.png'] as const) : [])
+  ]
+  for (const file of files) {
+    await preflightProjectPath(projectDir, `${directory.relative}/${file}`, {
+      expected: 'file',
+      allowExisting: overwrite
+    })
+  }
+  if ((await lstatIfExists(directory.absolute)) !== null) {
+    await assertSafeExistingExportTree(directory.absolute, directory.relative)
+  }
+  return {
+    relativeDirectory: directory.relative,
+    absoluteDirectory: directory.absolute,
+    files,
+    overwrite
+  }
+}
+
 async function captureDeterministicFrame(
   capture: VisualCaptureSession,
   after: VisualAfter | undefined,
-  region: VisualRegion
+  region: VisualRegion,
+  cropMode: 'legacy' | 'standard'
 ): Promise<{ png: Buffer; width: number; height: number }> {
   const wasRunning = capture.isRunning()
   let paused = false
@@ -999,7 +1158,7 @@ async function captureDeterministicFrame(
         }
       }
     }
-    const captured = await capture.captureRegion({ ...region, scale: 1 })
+    const captured = await capture.captureRegion({ ...region, scale: 1 }, { crop: cropMode })
     if (captured.width !== region.width || captured.height !== region.height) {
       throw new Error(
         `Visual regression captured PNG dimensions ${captured.width}x${captured.height} do not match the region ${region.width}x${region.height}; retry the capture.`
@@ -1014,46 +1173,6 @@ async function captureDeterministicFrame(
       if (failed) await capture.resume().catch(() => undefined)
       else await capture.resume()
     }
-  }
-}
-
-async function writeTemporaryFile(path: string, data: Buffer, created: Set<string>): Promise<void> {
-  await writeFile(path, data, { mode: FILE_MODE, flag: 'wx' })
-  created.add(path)
-  await chmod(path, FILE_MODE).catch(() => undefined)
-}
-
-async function installExclusiveFile(
-  temporary: string,
-  target: string,
-  data: Buffer
-): Promise<'linked' | 'written'> {
-  try {
-    await link(temporary, target)
-    await chmod(target, FILE_MODE).catch(() => undefined)
-    return 'linked'
-  } catch (error) {
-    const code = errorCode(error)
-    if (code !== 'EPERM' && code !== 'EACCES' && code !== 'ENOSYS' && code !== 'EXDEV') {
-      throw error
-    }
-  }
-  const handle = await open(target, 'wx', FILE_MODE)
-  try {
-    await handle.writeFile(data)
-    await handle.chmod(FILE_MODE).catch(() => undefined)
-  } catch (error) {
-    await handle.close().catch(() => undefined)
-    await unlink(target).catch(() => undefined)
-    throw error
-  }
-  await handle.close().catch(() => undefined)
-  return 'written'
-}
-
-async function cleanupFiles(paths: Iterable<string>): Promise<void> {
-  for (const path of paths) {
-    await unlink(path).catch(() => undefined)
   }
 }
 
@@ -1073,6 +1192,10 @@ export async function approveVisualRegression(
       ? []
       : validateVisualMasks(request.masks, region.width, region.height)
   const after = normalizeVisualAfter(request.after)
+  const cropMode = request.crop ?? 'standard'
+  if (cropMode !== 'standard' && cropMode !== 'legacy') {
+    throw new Error('Visual regression approve crop must be standard or legacy.')
+  }
   assertVisualCaptureSupported(deps.build.machine)
 
   const pngLabel = baselineLabel(name, 'png')
@@ -1094,7 +1217,7 @@ export async function approveVisualRegression(
     }
   }
 
-  const captured = await captureDeterministicFrame(deps.capture, after, region)
+  const captured = await captureDeterministicFrame(deps.capture, after, region, cropMode)
   let decoded: PNG
   try {
     decoded = PNG.sync.read(captured.png)
@@ -1120,6 +1243,7 @@ export async function approveVisualRegression(
     region,
     machine: deps.build.machine,
     videoStandard: deps.videoStandard,
+    cropMode,
     createdWithBuild: {
       buildId: deps.build.buildId,
       prgSha256: deps.build.prgSha256
@@ -1147,63 +1271,23 @@ export async function approveVisualRegression(
     )
   }
   const overwritten = Boolean(existingPng || existingManifest)
-  const newId = deps.newId ?? (() => randomUUID())
-  const tempPng = join(dirInfo.dirPath, `.${name}.png.tmp-${newId()}`)
-  const tempManifest = join(dirInfo.dirPath, `.${name}.json.tmp-${newId()}`)
-  const created = new Set<string>()
-  const backups: Array<{ target: string; backup: string }> = []
-  const installed: string[] = []
-
   try {
-    await writeTemporaryFile(tempPng, captured.png, created)
-    await writeTemporaryFile(tempManifest, manifestData, created)
-
-    if (request.force === true) {
-      const existingTargets = [
-        ...(existingPng ? [pngPath] : []),
-        ...(existingManifest ? [manifestPath] : [])
-      ]
-      try {
-        for (const target of existingTargets) {
-          const backup = join(dirInfo.dirPath, `.${basename(target)}.bak-${newId()}`)
-          if (await lstatIfExists(backup)) {
-            throw new Error(
-              `Could not prepare a backup for the existing visual baseline "${name}"; retry the approve.`
-            )
-          }
-          await rename(target, backup)
-          backups.push({ target, backup })
-        }
-        await rename(tempPng, pngPath)
-        installed.push(pngPath)
-        await rename(tempManifest, manifestPath)
-        installed.push(manifestPath)
-      } catch (error) {
-        await cleanupFiles(installed)
-        for (const entry of [...backups].reverse()) {
-          await rename(entry.backup, entry.target).catch(() => undefined)
-        }
-        throw error
-      }
-      await cleanupFiles(backups.map((entry) => entry.backup))
-    } else {
-      try {
-        await installExclusiveFile(tempPng, pngPath, captured.png)
-        installed.push(pngPath)
-        await installExclusiveFile(tempManifest, manifestPath, manifestData)
-        installed.push(manifestPath)
-      } catch (error) {
-        await cleanupFiles(installed)
-        if (errorCode(error) === 'EEXIST') {
-          throw new Error(
-            `Visual baseline "${name}" already exists in tests/visual; pass force:true to overwrite it.`,
-            { cause: error }
-          )
-        }
-        throw error
-      }
-    }
+    await writeConfinedDirectoryExport(
+      deps.projectDir,
+      VISUAL_DIRECTORY,
+      [
+        { path: `${name}.png`, bytes: captured.png },
+        { path: `${name}.json`, bytes: manifestData }
+      ],
+      { overwrite: request.force === true }
+    )
   } catch (error) {
+    if (error instanceof Error && /already exists/i.test(error.message) && request.force !== true) {
+      throw new Error(
+        `Visual baseline "${name}" already exists in tests/visual; pass force:true to overwrite it.`,
+        { cause: error }
+      )
+    }
     if (
       error instanceof Error &&
       /^(?:Visual baseline|Baseline path|Baseline file|Baseline )/.test(error.message)
@@ -1214,8 +1298,6 @@ export async function approveVisualRegression(
       `Could not write visual baseline "${name}" (${inlineErrorMessage(error)}); check permissions and retry.`,
       { cause: error }
     )
-  } finally {
-    await cleanupFiles(created)
   }
 
   const view: VisualBaselineView = { ...manifest, pngPath, manifestPath }
@@ -1227,6 +1309,7 @@ export async function approveVisualRegression(
       serverVersion: deps.serverVersion,
       machine: deps.build.machine,
       videoStandard: deps.videoStandard,
+      cropMode,
       name,
       baseline: view,
       overwritten,
@@ -1241,6 +1324,11 @@ export async function compareVisualRegression(
   request: VisualCompareRequest,
   deps: VisualCompareDeps
 ): Promise<VisualCompareOutcome> {
+  if (Object.prototype.hasOwnProperty.call(request as unknown as Record<string, unknown>, 'crop')) {
+    throw new Error(
+      'Visual regression compare has no crop override; the baseline cropMode is always used. Re-approve with crop if needed.'
+    )
+  }
   const name = validateVisualName(request.name)
   const requestedRegion =
     request.region === undefined ? undefined : validateVisualRegion(request.region)
@@ -1251,6 +1339,11 @@ export async function compareVisualRegression(
     validateVisualMasks(request.masks, DISPLAY_WIDTH, DISPLAY_HEIGHT)
   }
   assertVisualCaptureSupported(deps.build.machine)
+  const exportPlan = await preflightVisualExport(deps.projectDir, {
+    ...(request.exportPath !== undefined ? { exportPath: request.exportPath } : {}),
+    ...(request.exportCurrent !== undefined ? { exportCurrent: request.exportCurrent } : {}),
+    ...(request.overwrite !== undefined ? { overwrite: request.overwrite } : {})
+  })
 
   const dirInfo = await locateVisualDirectory(deps.projectDir, false)
   if (!dirInfo) {
@@ -1312,7 +1405,13 @@ export async function compareVisualRegression(
   }
 
   const includeDiff = request.includeDiff !== false
-  const captured = await captureDeterministicFrame(deps.capture, after, manifest.region)
+  const renderDiff = includeDiff || exportPlan !== null
+  const captured = await captureDeterministicFrame(
+    deps.capture,
+    after,
+    manifest.region,
+    manifest.cropMode
+  )
   if (captured.width !== manifest.width || captured.height !== manifest.height) {
     throw new Error(
       `Visual regression captured PNG dimensions ${captured.width}x${captured.height} do not match baseline "${name}" manifest dimensions ${manifest.width}x${manifest.height}; retry the capture.`
@@ -1321,7 +1420,7 @@ export async function compareVisualRegression(
   const diff = await diffVisualPng(baselinePng, captured.png, {
     channelDelta: thresholds.channelDelta,
     masks,
-    includeDiff
+    includeDiff: renderDiff
   })
   const metrics: VisualCompareMetrics = {
     changedPixels: diff.changedPixels,
@@ -1329,9 +1428,50 @@ export async function compareVisualRegression(
     totalPixels: diff.totalPixels,
     maxChannelDelta: diff.maxChannelDelta,
     bbox: diff.boundingBox,
-    rows: diff.rows
+    rows: diff.rows,
+    region: { ...manifest.region },
+    masks: diff.maskDiagnostics
   }
   const pass = visualDiffPass(metrics, thresholds)
+
+  let exportedFiles: VisualExportedFile[] = []
+  if (exportPlan !== null) {
+    if (!diff.diffPng) {
+      throw new Error(
+        `Visual regression did not render a diff image for baseline "${name}"; retry the compare.`
+      )
+    }
+    const exportFiles: Array<{ path: 'difference.png' | 'current.png'; bytes: Buffer }> = [
+      { path: 'difference.png', bytes: diff.diffPng }
+    ]
+    if (exportPlan.files.includes('current.png')) {
+      exportFiles.push({ path: 'current.png', bytes: captured.png })
+    }
+    const written = await writeConfinedDirectoryExport(
+      deps.projectDir,
+      exportPlan.relativeDirectory,
+      exportFiles,
+      { overwrite: exportPlan.overwrite }
+    )
+    if (written.length !== exportFiles.length) {
+      throw new Error(
+        `Visual regression export for baseline "${name}" returned an unexpected file count; retry the compare.`
+      )
+    }
+    exportedFiles = exportFiles.map((file, index) => {
+      const entry = written[index]
+      if (!entry) {
+        throw new Error(
+          `Visual regression export for baseline "${name}" is missing metadata for "${file.path}"; retry the compare.`
+        )
+      }
+      return {
+        path: `${exportPlan.relativeDirectory}/${file.path}`,
+        bytes: entry.bytes,
+        sha256: entry.sha256
+      }
+    })
+  }
 
   let diffInfo: VisualDiffInfo | undefined
   if (includeDiff) {
@@ -1367,6 +1507,7 @@ export async function compareVisualRegression(
     serverVersion: deps.serverVersion,
     machine: deps.build.machine,
     videoStandard: deps.videoStandard,
+    cropMode: manifest.cropMode,
     name,
     baseline: view,
     baselineBuild: manifest.createdWithBuild,
@@ -1380,6 +1521,7 @@ export async function compareVisualRegression(
     thresholds,
     masks,
     ...(diffInfo !== undefined ? { diff: diffInfo } : {}),
+    exportedFiles,
     warnings
   }
   return {
@@ -1481,7 +1623,7 @@ export async function deleteVisualBaseline(
   const moved: Array<{ target: string; temporary: string }> = []
   try {
     for (const target of targets) {
-      const temporary = join(dirInfo.dirPath, `.${basename(target)}.del-${randomUUID()}`)
+      const temporary = join(dirInfo.dirPath, artifactTempName('del'))
       await rename(target, temporary)
       moved.push({ target, temporary })
     }

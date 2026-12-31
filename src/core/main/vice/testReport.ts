@@ -2,20 +2,22 @@
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
-import {
-  chmod,
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  writeFile
-} from 'node:fs/promises'
+import { lstat, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { PNG } from 'pngjs'
 import type { ArtifactStore } from './artifacts'
+import {
+  assertDiskSpaceForWrite,
+  preflightProjectPath,
+  writeConfinedDirectoryExport
+} from './projectExport'
+import {
+  REPORT_KINDS,
+  classifyReportManifest,
+  isPrunableReportKind,
+  validateRunId
+} from './reportManifest'
+import type { ReportKind, ReportStatus } from './reportManifest'
 import type { BuildIdentity, MachineId } from '../../shared/types'
 
 export const TEST_REPORT_SCHEMA_VERSION = 1
@@ -24,6 +26,7 @@ export const DEFAULT_MAX_ARTIFACT_BYTES = 25 * 1024 * 1024
 export const MAX_MAX_ARTIFACT_BYTES = 100 * 1024 * 1024
 export const MAX_REPORT_RESULTS = 500
 export const MAX_REPORT_TITLE_LENGTH = 300
+export const MAX_REPORT_TITLE_LENGTH_NEW = 200
 export const MAX_REPORT_NAME_LENGTH = 300
 export const MAX_REPORT_SUMMARY_LENGTH = 2000
 export const MAX_REPORT_DETAILS_BYTES = 64 * 1024
@@ -31,6 +34,7 @@ export const MAX_REPORT_WARNINGS = 100
 export const MAX_REPORT_EVIDENCE_REFS = 100
 export const MAX_EVIDENCE_IMAGE_BYTES = 16 * 1024 * 1024
 export const MAX_REPORT_JSON_BYTES = 2 * 1024 * 1024
+export const MAX_REPORT_JSON_COMPACT_BYTES = 5 * 1024 * 1024
 
 export const REPORT_HTML_NAME = 'report.html'
 export const REPORT_JSON_NAME = 'report.json'
@@ -52,6 +56,12 @@ export const COLLECTED_REPORT_TOOLS: ReadonlySet<string> = new Set([
   'visual_regression',
   'performance_regression',
   'input_replay',
+  'memory_checksum',
+  'memory_compare',
+  'run_frames',
+  'snapshot_fork',
+  'sprite_mux_check',
+  'sid_compare',
   'batch_execute'
 ])
 
@@ -115,18 +125,20 @@ export interface TestReportArtifacts {
 
 export interface TestReportManifest {
   schemaVersion: 1
+  kind: 'test_report'
+  tool: 'test_report'
   runId: string
   title: string
   createdAt: string
   serverVersion: string
-  build: {
-    primary: ReportBuildIdentity | null
-    list: ReportBuildIdentity[]
-  }
+  build: ReportBuildIdentity | null
   machine: MachineId
   videoStandard: ReportVideoStandard
-  results: TestReportResultEntry[]
+  status: ReportStatus
+  ok: boolean
   summary: TestReportSummary
+  warnings: string[]
+  results: TestReportResultEntry[]
   artifacts: TestReportArtifacts
 }
 
@@ -157,21 +169,61 @@ export interface PrepareTestReportOptions {
 
 export interface StoredTestReportSummary {
   id: string
+  kind: ReportKind
+  tool: string
   runId: string
   title: string
+  status: ReportStatus
+  ok: boolean
   createdAt: string
   serverVersion: string
+  build: BuildIdentity | null
   machine: string
   videoStandard: string
-  summary: TestReportSummary
+  summary: Record<string, unknown>
   reportDir: string
   reportHtmlPath: string
   reportJsonPath: string
   assetsDir: string
 }
 
+export interface ListTestReportsOptions {
+  kind?: ReportKind | readonly ReportKind[]
+}
+
 export interface ListTestReportsResult {
   reports: StoredTestReportSummary[]
+  warnings: string[]
+}
+
+export interface ExportReportBundleOptions {
+  runId: string
+  exportPath: string
+  includeEvidence?: boolean
+  overwrite?: boolean
+  maxArtifactBytes?: number
+}
+
+export interface ExportReportBundleFile {
+  path: string
+  bytes: number
+  sha256: string
+}
+
+export interface ExportReportBundleOmitted {
+  path: string
+  bytes: number
+  reason: string
+}
+
+export interface ExportReportBundleResult {
+  action: 'export'
+  ok: true
+  runId: string
+  kind: ReportKind
+  exportPath: string
+  files: ExportReportBundleFile[]
+  omitted: ExportReportBundleOmitted[]
   warnings: string[]
 }
 
@@ -284,13 +336,15 @@ export function generateReportRunId(
 function copyBuildIdentity(value: unknown): ReportBuildIdentity | null {
   if (!isRecord(value)) return null
   if (typeof value.buildId !== 'string' || value.buildId.length === 0) return null
-  const copy: Record<string, unknown> = {}
+  const copy: Record<string, unknown> = { schemaVersion: 1 }
   for (const field of BUILD_FIELDS) {
+    if (field === 'schemaVersion') {
+      if (value.schemaVersion !== undefined && value.schemaVersion !== 1) continue
+      continue
+    }
     const entry = value[field]
     if (entry === undefined) continue
-    if (field === 'schemaVersion') {
-      if (entry !== 1) continue
-    } else if (typeof entry !== 'string' && typeof entry !== 'number') {
+    if (typeof entry !== 'string' && typeof entry !== 'number') {
       continue
     }
     copy[field] = entry
@@ -303,10 +357,6 @@ function cloneBuild(value: unknown): ReportBuildIdentity | null {
   const build = copyBuildIdentity(value)
   if (!build) return null
   return build
-}
-
-function buildKey(build: ReportBuildIdentity): string {
-  return `${build.buildId}|${typeof build.prgSha256 === 'string' ? build.prgSha256 : ''}`
 }
 
 function dedupeStrings(values: readonly string[]): string[] {
@@ -362,6 +412,7 @@ function actionOf(args: unknown, result: unknown): string | undefined {
 
 function isCollectedAction(tool: string, action: string | undefined): boolean {
   if (tool === 'input_replay') return action === 'verify'
+  if (tool === 'sid_compare') return action === 'compare' || action === 'save_baseline'
   if (tool === 'visual_regression' || tool === 'performance_regression') {
     return action !== 'list' && action !== 'delete'
   }
@@ -412,17 +463,29 @@ function fitDetails(value: unknown): Record<string, unknown> | undefined {
 }
 
 function collectEvidenceFromGeneric(value: unknown, refs: string[], depth: number): void {
-  if (depth > 5) return
+  if (depth > 6) return
+  if (typeof value === 'string') {
+    if (!value.startsWith('data:')) pushRef(refs, value)
+    return
+  }
   if (Array.isArray(value)) {
-    for (const entry of value.slice(0, 200)) collectEvidenceFromGeneric(entry, refs, depth + 1)
+    for (const entry of value.slice(0, 200)) {
+      if (typeof entry === 'string') {
+        if (!entry.startsWith('data:')) pushRef(refs, entry)
+      } else if (isRecord(entry)) {
+        if (typeof entry.path === 'string') pushRef(refs, entry.path)
+        else if (typeof entry.id === 'string') pushRef(refs, entry.id)
+        collectEvidenceFromGeneric(entry, refs, depth + 1)
+      } else {
+        collectEvidenceFromGeneric(entry, refs, depth + 1)
+      }
+    }
     return
   }
   if (!isRecord(value)) return
   for (const [key, entry] of Object.entries(value)) {
-    if (
-      ['__mcpImage', '__mcpImages', 'screenshot', 'screenshots', 'diffs', 'traces'].includes(key)
-    ) {
-      if (key === 'screenshot' && typeof entry === 'string' && entry.startsWith('data:')) continue
+    if (key === '__mcpImage' || key === '__mcpImages' || key === 'screenshot') {
+      continue
     }
     if (IMAGE_PATH_KEYS.has(key) || key === 'evidenceRefs') {
       if (typeof entry === 'string') {
@@ -437,11 +500,21 @@ function collectEvidenceFromGeneric(value: unknown, refs: string[], depth: numbe
         continue
       }
     }
-    if (key === 'evidence' || key === 'captures' || key === 'screenshots' || key === 'diffs') {
+    if (
+      key === 'evidence' ||
+      key === 'captures' ||
+      key === 'screenshots' ||
+      key === 'diffs' ||
+      key === 'traces' ||
+      key === 'memoryDumps' ||
+      key === 'artifacts'
+    ) {
       collectEvidenceFromGeneric(entry, refs, depth + 1)
       continue
     }
-    if (isRecord(entry)) collectEvidenceFromGeneric(entry, refs, depth + 1)
+    if (isRecord(entry)) {
+      collectEvidenceFromGeneric(entry, refs, depth + 1)
+    }
   }
 }
 
@@ -707,6 +780,206 @@ function normalizeProgressResult(
       }
       break
     }
+    case 'memory_checksum': {
+      const matches = typeof record.matches === 'boolean' ? record.matches : undefined
+      ok = matches ?? true
+      const algorithm = typeof record.algorithm === 'string' ? record.algorithm : 'checksum'
+      const address = typeof record.address === 'number' ? record.address : 0
+      const end = typeof record.end === 'number' ? record.end : address
+      const digest = typeof record.digest === 'string' ? record.digest : ''
+      summary =
+        `${algorithm} checksum ${address}-${end}: ${digest}` +
+        (matches === undefined
+          ? '.'
+          : matches
+            ? ' matched expected digest.'
+            : ' did not match expected digest.')
+      details = fitDetails({
+        address: record.address,
+        end: record.end,
+        length: record.length,
+        algorithm: record.algorithm,
+        digest: record.digest,
+        bytesRead: record.bytesRead,
+        space: record.space,
+        bank: record.bank,
+        io: record.io,
+        colorRam: record.colorRam,
+        normalized: record.normalized,
+        expected: record.expected,
+        compare: record.compare,
+        matches: record.matches
+      })
+      break
+    }
+    case 'memory_compare': {
+      ok = typeof record.identical === 'boolean' ? record.identical : true
+      const mismatches =
+        typeof record.mismatchCount === 'number'
+          ? record.mismatchCount
+          : Array.isArray(record.mismatches)
+            ? record.mismatches.length
+            : 0
+      const compared = typeof record.comparedBytes === 'number' ? record.comparedBytes : 0
+      summary = `Memory compare ${ok ? 'identical' : 'differed'}: ${mismatches} mismatch${mismatches === 1 ? '' : 'es'} over ${compared} bytes.`
+      details = fitDetails({
+        identical: record.identical,
+        lengthA: record.lengthA,
+        lengthB: record.lengthB,
+        comparedBytes: record.comparedBytes,
+        lengthEqual: record.lengthEqual,
+        lengthMismatch: record.lengthMismatch,
+        mismatchCount: record.mismatchCount,
+        firstMismatch: record.firstMismatch,
+        mismatches: record.mismatches,
+        mismatchesTruncated: record.mismatchesTruncated,
+        maxMismatches: record.maxMismatches,
+        includeValues: record.includeValues,
+        a: record.a,
+        b: record.b
+      })
+      break
+    }
+    case 'run_frames': {
+      ok = typeof record.ok === 'boolean' ? record.ok : true
+      const requested = typeof record.framesRequested === 'number' ? record.framesRequested : 0
+      const advanced = typeof record.framesAdvanced === 'number' ? record.framesAdvanced : 0
+      const failures = Array.isArray(record.failures) ? record.failures.length : 0
+      summary = `Run frames: ${advanced}/${requested} frames advanced, ${failures} failure${failures === 1 ? '' : 's'}.`
+      pushRef(refs, record.reportPath)
+      pushRef(refs, record.progressPath)
+      const timing = isRecord(record.timing) ? record.timing : {}
+      details = fitDetails({
+        status: record.status,
+        target: record.target,
+        framesRequested: record.framesRequested,
+        framesAdvanced: record.framesAdvanced,
+        aligned: record.aligned,
+        cyclesDelta: timing.cyclesDelta,
+        cyclesPerFrame: timing.cyclesPerFrame,
+        cycleDrift: timing.cycleDrift,
+        checksSummary: record.checksSummary,
+        invariantsSummary: record.invariantsSummary,
+        failures: record.failures,
+        warnings: record.warnings,
+        reportPath: record.reportPath,
+        progressPath: record.progressPath
+      })
+      break
+    }
+    case 'snapshot_fork': {
+      ok = typeof record.ok === 'boolean' ? record.ok : true
+      const forkSummary = isRecord(record.summary) ? record.summary : {}
+      const total =
+        typeof forkSummary.total === 'number'
+          ? forkSummary.total
+          : typeof forkSummary.trials === 'number'
+            ? forkSummary.trials
+            : Array.isArray(record.trials)
+              ? record.trials.length
+              : 0
+      const completed = typeof forkSummary.completed === 'number' ? forkSummary.completed : 0
+      const failed = typeof forkSummary.failed === 'number' ? forkSummary.failed : 0
+      summary = `Snapshot fork: ${completed}/${total} trial${total === 1 ? '' : 's'} completed, ${failed} failed.`
+      pushRef(refs, record.reportPath)
+      pushRef(refs, record.progressPath)
+      const trials = Array.isArray(record.trials)
+        ? record.trials.slice(0, 200).map((trial) =>
+            isRecord(trial)
+              ? {
+                  index: trial.index,
+                  id: trial.id,
+                  ok: trial.ok,
+                  status: trial.status,
+                  framesRequested: trial.framesRequested,
+                  framesAdvanced: trial.framesAdvanced,
+                  error: trial.error
+                }
+              : trial
+          )
+        : undefined
+      details = fitDetails({
+        status: record.status,
+        source: record.source,
+        summary: record.summary,
+        concurrencyRequested: record.concurrencyRequested,
+        effectiveConcurrency: record.effectiveConcurrency,
+        workerMode: record.workerMode,
+        framesSummary: record.framesSummary,
+        trials,
+        warnings: record.warnings,
+        reportPath: record.reportPath,
+        progressPath: record.progressPath
+      })
+      break
+    }
+    case 'sid_compare': {
+      ok =
+        typeof record.ok === 'boolean'
+          ? record.ok
+          : typeof record.pass === 'boolean'
+            ? record.pass
+            : true
+      const action = typeof record.action === 'string' ? record.action : 'compare'
+      const decision = typeof record.decision === 'string' ? record.decision : ''
+      summary =
+        decision.length > 0
+          ? `SID compare ${action}: ${decision}.`
+          : `SID compare ${action} ${ok ? 'passed' : 'failed'}.`
+      pushRef(refs, record.reportPath)
+      collectEvidenceFromGeneric(record, refs, 0)
+      details = fitDetails({
+        action: record.action,
+        ok: record.ok,
+        decision: record.decision,
+        status: record.status,
+        partial: record.partial,
+        build: record.build,
+        serverVersion: record.serverVersion,
+        machine: record.machine,
+        videoStandard: record.videoStandard,
+        frames: record.frames,
+        source: record.source,
+        totals: record.totals,
+        summary: record.summary,
+        comparisons: Array.isArray(record.comparisons)
+          ? record.comparisons.slice(0, 50)
+          : record.comparisons,
+        violations: record.violations,
+        warnings: record.warnings,
+        reportPath: record.reportPath
+      })
+      break
+    }
+    case 'sprite_mux_check': {
+      ok = typeof record.ok === 'boolean' ? record.ok : true
+      const decision = typeof record.decision === 'string' ? record.decision : ''
+      const supported = typeof record.supported === 'boolean' ? record.supported : undefined
+      summary =
+        supported === false
+          ? 'Sprite multiplexer check was not supported on this machine.'
+          : `Sprite multiplexer check: ${decision.length > 0 ? decision : ok ? 'completed' : 'failed'}.`
+      pushRef(refs, record.reportPath)
+      collectEvidenceFromGeneric(record, refs, 0)
+      details = fitDetails({
+        supported: record.supported,
+        decision: record.decision,
+        policy: record.policy,
+        scope: record.scope,
+        roleCoverage: record.roleCoverage,
+        target: record.target,
+        frames: record.frames,
+        measurement: record.measurement,
+        summary: record.summary,
+        limits: record.limits,
+        fallback: record.fallback,
+        totals: record.totals,
+        artifacts: record.artifacts,
+        warnings: record.warnings,
+        reportPath: record.reportPath
+      })
+      break
+    }
     default: {
       ok =
         typeof record.ok === 'boolean'
@@ -778,7 +1051,7 @@ export class TestReportRun {
   }) {
     this.runId = validateReportRunId(options.runId)
     this.name = options.name
-    this.title = options.title
+    this.title = options.title.slice(0, MAX_REPORT_TITLE_LENGTH_NEW)
     this.now = options.now ?? (() => new Date())
     this.startedAt = this.now().toISOString()
     this.includeImages = options.includeImages ?? true
@@ -788,10 +1061,17 @@ export class TestReportRun {
     )
   }
 
+  private addWarning(warning: string): void {
+    if (this.warnings.includes(warning)) return
+    if (this.warnings.length >= MAX_REPORT_WARNINGS) return
+    this.warnings.push(warning)
+  }
+
   private append(entry: TestReportResultEntry): void {
     if (this.results.length >= MAX_REPORT_RESULTS) {
-      const warning = `Result limit of ${MAX_REPORT_RESULTS} was reached; further tool results were not recorded.`
-      if (!this.warnings.includes(warning)) this.warnings.push(warning)
+      this.addWarning(
+        `Result limit of ${MAX_REPORT_RESULTS} was reached; further tool results were not recorded.`
+      )
       return
     }
     this.results.push(entry)
@@ -805,26 +1085,39 @@ export class TestReportRun {
 
       if (tool === 'batch_execute') {
         if (!isRecord(value) || !Array.isArray(value.steps)) {
-          this.append(
-            makeEntry(
-              tool,
-              this.now().toISOString(),
-              extractBuild(value),
-              true,
-              'Batch execution completed with no collected child results.'
-            )
+          this.addWarning(
+            'Batch execution result had no steps array; no child results were collected.'
           )
           return
         }
+        const skippedTools = new Set<string>()
+        const missingTools: string[] = []
+        let malformedSteps = 0
         for (const step of value.steps) {
-          if (!isRecord(step) || typeof step.tool !== 'string') continue
+          if (!isRecord(step) || typeof step.tool !== 'string') {
+            malformedSteps += 1
+            continue
+          }
           const childTool = step.tool
-          if (childTool === 'batch_execute' || childTool === 'test_report') continue
-          if (!COLLECTED_REPORT_TOOLS.has(childTool)) continue
+          if (
+            childTool === 'batch_execute' ||
+            childTool === 'test_report' ||
+            childTool === 'gameplay_test'
+          ) {
+            skippedTools.add(childTool)
+            continue
+          }
+          if (!COLLECTED_REPORT_TOOLS.has(childTool)) {
+            skippedTools.add(childTool)
+            continue
+          }
           const childResult = step.result
           const childAction = actionOf(undefined, childResult)
-          if (!isCollectedAction(childTool, childAction)) continue
-          if (step.ok === false || childResult === undefined) {
+          if (!isCollectedAction(childTool, childAction)) {
+            skippedTools.add(childTool)
+            continue
+          }
+          if (step.ok === false) {
             const message =
               typeof step.error === 'string' && step.error.length > 0
                 ? step.error
@@ -834,18 +1127,49 @@ export class TestReportRun {
             )
             continue
           }
-          const normalized = normalizeProgressResult(childTool, childResult)
-          this.append(
-            makeEntry(
-              childTool,
-              this.now().toISOString(),
-              extractBuild(childResult),
-              normalized.ok,
-              normalized.summary,
-              extractWarnings(childResult),
-              normalized.evidenceRefs,
-              normalized.details
+          if (childResult === undefined) {
+            missingTools.push(childTool)
+            continue
+          }
+          try {
+            const normalized = normalizeProgressResult(childTool, childResult)
+            this.append(
+              makeEntry(
+                childTool,
+                this.now().toISOString(),
+                extractBuild(childResult),
+                normalized.ok,
+                normalized.summary,
+                extractWarnings(childResult),
+                normalized.evidenceRefs,
+                normalized.details
+              )
             )
+          } catch (error) {
+            this.append(
+              makeEntry(
+                childTool,
+                this.now().toISOString(),
+                null,
+                false,
+                sentence(`Could not collect ${childTool} result: ${errorMessage(error)}`)
+              )
+            )
+          }
+        }
+        if (skippedTools.size > 0) {
+          this.addWarning(
+            `Batch execution skipped ${skippedTools.size} non-collected child tool result${skippedTools.size === 1 ? '' : 's'}: ${[...skippedTools].sort().join(', ')}.`
+          )
+        }
+        if (missingTools.length > 0) {
+          this.addWarning(
+            `Batch execution was missing child result${missingTools.length === 1 ? '' : 's'} for ${missingTools.length} collected step${missingTools.length === 1 ? '' : 's'}: ${missingTools.sort().join(', ')}.`
+          )
+        }
+        if (malformedSteps > 0) {
+          this.addWarning(
+            `Batch execution skipped ${malformedSteps} malformed child step${malformedSteps === 1 ? '' : 's'}.`
           )
         }
         return
@@ -895,7 +1219,7 @@ export function createTestReportRun(options: {
   return new TestReportRun({
     runId,
     ...(options.name !== undefined ? { name: options.name } : {}),
-    title: title.slice(0, MAX_REPORT_TITLE_LENGTH),
+    title: title.slice(0, MAX_REPORT_TITLE_LENGTH_NEW),
     ...(options.includeImages !== undefined ? { includeImages: options.includeImages } : {}),
     ...(options.maxArtifactBytes !== undefined
       ? { maxArtifactBytes: options.maxArtifactBytes }
@@ -1096,17 +1420,6 @@ export async function prepareTestReport(
   })
 
   const primary = validateBuildInput(options.build, 'Test report build')
-  const builds: ReportBuildIdentity[] = []
-  const seenBuilds = new Set<string>()
-  const addBuild = (build: ReportBuildIdentity | null): void => {
-    if (!build) return
-    const key = buildKey(build)
-    if (seenBuilds.has(key)) return
-    seenBuilds.add(key)
-    builds.push(build)
-  }
-  addBuild(primary)
-  for (const result of results) addBuild(result.build)
 
   const images: ReportImageArtifact[] = []
   const assets: Array<{ name: string; data: Buffer }> = []
@@ -1236,17 +1549,23 @@ export async function prepareTestReport(
   }
 
   const startedAt = options.startedAt ?? options.createdAt
+  const summary = summarizeCounts(results)
   const manifest: TestReportManifest = {
     schemaVersion: TEST_REPORT_SCHEMA_VERSION,
+    kind: 'test_report',
+    tool: 'test_report',
     runId,
-    title: options.title,
+    title: options.title.slice(0, MAX_REPORT_TITLE_LENGTH_NEW),
     createdAt: options.createdAt,
     serverVersion: options.serverVersion,
-    build: { primary, list: builds },
+    build: primary,
     machine: options.machine,
     videoStandard: options.videoStandard,
+    status: 'completed',
+    ok: summary.fail === 0,
+    summary,
+    warnings: [...warnings],
     results,
-    summary: summarizeCounts(results),
     artifacts: {
       html: `reports/${runId}/${REPORT_HTML_NAME}`,
       json: `reports/${runId}/${REPORT_JSON_NAME}`,
@@ -1258,6 +1577,11 @@ export async function prepareTestReport(
   }
 
   const json = `${JSON.stringify(manifest, null, 2)}\n`
+  if (Buffer.byteLength(json, 'utf8') > MAX_REPORT_JSON_COMPACT_BYTES) {
+    throw new Error(
+      `Test report report.json exceeds the ${MAX_REPORT_JSON_COMPACT_BYTES}-byte compact manifest cap.`
+    )
+  }
   const html = renderTestReportHtml(manifest, embeddedData)
   return { manifest, html, json, assets, warnings: [...warnings] }
 }
@@ -1437,6 +1761,21 @@ function aggregateActivity(manifest: TestReportManifest): { frames: number; cycl
   return { frames: hasFrames ? frames : 0, cycles: hasCycles ? cycles : 0 }
 }
 
+function collectManifestBuilds(manifest: TestReportManifest): ReportBuildIdentity[] {
+  const builds: ReportBuildIdentity[] = []
+  const seen = new Set<string>()
+  const add = (build: ReportBuildIdentity | null): void => {
+    if (!build) return
+    const key = `${build.buildId}|${typeof build.prgSha256 === 'string' ? build.prgSha256 : ''}`
+    if (seen.has(key)) return
+    seen.add(key)
+    builds.push(build)
+  }
+  add(manifest.build)
+  for (const result of manifest.results) add(result.build)
+  return builds
+}
+
 export function renderTestReportHtml(
   manifest: TestReportManifest,
   embeddedImages?: ReadonlyMap<string, string>
@@ -1455,7 +1794,7 @@ export function renderTestReportHtml(
 
   const parts: string[] = []
   parts.push('<!DOCTYPE html>')
-  parts.push('<html lang="en">')
+  parts.push(`<html lang="en" data-kind="${e(manifest.kind)}">`)
   parts.push('<head>')
   parts.push('<meta charset="utf-8">')
   parts.push(
@@ -1468,6 +1807,9 @@ export function renderTestReportHtml(
   parts.push('<body>')
   parts.push('<main>')
   parts.push(`<h1>${e(manifest.title)}</h1>`)
+  parts.push(
+    `<p class="meta">Kind <code>${e(manifest.kind)}</code> | Tool <code>${e(manifest.tool)}</code> | Status <code>${e(manifest.status)}</code> | OK <code>${e(String(manifest.ok))}</code></p>`
+  )
   parts.push(
     `<p class="meta">Run <code>${e(manifest.runId)}</code> | Server <code>${e(manifest.serverVersion)}</code> | Machine <code>${e(manifest.machine)}</code> | Video <code>${e(manifest.videoStandard)}</code></p>`
   )
@@ -1495,12 +1837,19 @@ export function renderTestReportHtml(
   )
   parts.push('<h3>Builds</h3>')
   parts.push(
-    `<p class="meta">Primary build: <code>${e(manifest.build.primary?.buildId ?? 'none')}</code> | PRG SHA-256: <code>${e(manifest.build.primary?.prgSha256 ?? 'none')}</code></p>`
+    `<p class="meta">Primary build: <code>${e(manifest.build?.buildId ?? 'none')}</code> | PRG SHA-256: <code>${e(manifest.build?.prgSha256 ?? 'none')}</code></p>`
   )
-  parts.push(renderBuildTable(manifest.build.list))
-  if (manifest.artifacts.warnings.length > 0) {
+  const builds = collectManifestBuilds(manifest)
+  parts.push(renderBuildTable(builds))
+  const reportWarnings =
+    manifest.warnings.length > 0
+      ? manifest.warnings
+      : manifest.artifacts.warnings.length > 0
+        ? manifest.artifacts.warnings
+        : []
+  if (reportWarnings.length > 0) {
     parts.push('<h3>Report warnings</h3><ul class="warnings">')
-    for (const warning of manifest.artifacts.warnings) {
+    for (const warning of reportWarnings) {
       parts.push(`<li>${e(warning)}</li>`)
     }
     parts.push('</ul>')
@@ -1578,6 +1927,142 @@ export function renderTestReportHtml(
   return `${parts.join('\n')}\n`
 }
 
+/** Render any recognized flat report manifest as a self-contained HTML document. */
+export function renderReportHtml(value: unknown): string {
+  const manifest = isRecord(value) ? value : {}
+  const e = escapeHtml
+  const kind = typeof manifest.kind === 'string' ? manifest.kind : 'unknown'
+  const payload = isRecord(manifest.payload) ? manifest.payload : {}
+  const pick = (key: string): unknown =>
+    manifest[key] !== undefined ? manifest[key] : payload[key]
+  const title = typeof manifest.title === 'string' ? manifest.title : 'Report'
+  const build = isRecord(manifest.build) ? manifest.build : null
+  const warnings = Array.isArray(manifest.warnings)
+    ? manifest.warnings.filter((warning): warning is string => typeof warning === 'string')
+    : []
+
+  const parts: string[] = []
+  parts.push('<!DOCTYPE html>')
+  parts.push(`<html lang="en" data-kind="${e(kind)}">`)
+  parts.push('<head>')
+  parts.push('<meta charset="utf-8">')
+  parts.push(
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`
+  )
+  parts.push('<meta name="viewport" content="width=device-width, initial-scale=1">')
+  parts.push(`<title>${e(title)}</title>`)
+  parts.push(`<style>${REPORT_CSS}</style>`)
+  parts.push('</head>')
+  parts.push('<body>')
+  parts.push('<main>')
+  parts.push(`<h1>${e(title)}</h1>`)
+  const metaValue = (key: string, fallback = 'unknown'): string => {
+    const entry = manifest[key]
+    return typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean'
+      ? String(entry)
+      : fallback
+  }
+  parts.push(
+    `<p class="meta">Kind <code>${e(kind)}</code> | Tool <code>${e(metaValue('tool'))}</code> | Status <code>${e(metaValue('status'))}</code> | OK <code>${e(metaValue('ok'))}</code></p>`
+  )
+  parts.push(
+    `<p class="meta">Run <code>${e(metaValue('runId'))}</code> | Server <code>${e(metaValue('serverVersion'))}</code> | Machine <code>${e(metaValue('machine'))}</code> | Video <code>${e(metaValue('videoStandard'))}</code></p>`
+  )
+  parts.push(
+    `<p class="meta">Created <code>${e(metaValue('createdAt'))}</code> | Build <code>${e(build && typeof build.buildId === 'string' ? build.buildId : 'none')}</code> | PRG SHA-256 <code>${e(build && typeof build.prgSha256 === 'string' ? build.prgSha256 : 'none')}</code></p>`
+  )
+  const timing = isRecord(pick('timing')) ? pick('timing') : {}
+  const framesValue =
+    typeof pick('framesAdvanced') === 'number'
+      ? String(pick('framesAdvanced'))
+      : typeof pick('frames') === 'number'
+        ? String(pick('frames'))
+        : typeof pick('framesRequested') === 'number'
+          ? String(pick('framesRequested'))
+          : isRecord(pick('framesSummary'))
+            ? String((pick('framesSummary') as Record<string, unknown>).total ?? '0')
+            : '0'
+  const cyclesValue =
+    typeof (timing as Record<string, unknown>).cyclesDelta === 'number'
+      ? String((timing as Record<string, unknown>).cyclesDelta)
+      : typeof pick('cyclesDelta') === 'number'
+        ? String(pick('cyclesDelta'))
+        : '0'
+  parts.push(
+    `<p class="meta">Frames <code>${e(framesValue)}</code> | Cycles <code>${e(cyclesValue)}</code></p>`
+  )
+  if (warnings.length > 0) {
+    parts.push('<section id="warnings"><h2>Warnings</h2><ul class="warnings">')
+    for (const warning of warnings) parts.push(`<li>${e(warning)}</li>`)
+    parts.push('</ul></section>')
+  }
+  parts.push('<section id="summary"><h2>Summary</h2>')
+  parts.push(
+    manifest.summary === undefined
+      ? '<p class="muted">No summary recorded.</p>'
+      : renderDetailsValue(manifest.summary, 0)
+  )
+  if (payload.summary !== undefined && payload.summary !== manifest.summary) {
+    parts.push('<h3>Detail summary</h3>')
+    parts.push(renderDetailsValue(payload.summary, 0))
+  }
+  parts.push('</section>')
+
+  const renderSection = (id: string, heading: string, content: unknown): void => {
+    parts.push(`<section id="${e(id)}"><h2>${e(heading)}</h2>`)
+    parts.push(
+      content === undefined
+        ? `<p class="muted">No ${e(heading.toLowerCase())} recorded.</p>`
+        : renderDetailsValue(content, 0)
+    )
+    parts.push('</section>')
+  }
+
+  switch (kind) {
+    case 'gameplay_test':
+      renderSection('scenario', 'Scenario', pick('scenario'))
+      renderSection('evidence', 'Evidence', pick('evidence'))
+      if (pick('metrics') !== undefined) renderSection('metrics', 'Metrics', pick('metrics'))
+      if (pick('failure') !== undefined) renderSection('failure', 'Failure', pick('failure'))
+      if (pick('failures') !== undefined) renderSection('failures', 'Failures', pick('failures'))
+      break
+    case 'run_frames':
+      renderSection('timing', 'Timing', pick('timing'))
+      renderSection('checks', 'Checks', {
+        checksSummary: pick('checksSummary'),
+        invariantsSummary: pick('invariantsSummary'),
+        failures: pick('failures')
+      })
+      if (pick('snapshot') !== undefined) renderSection('snapshot', 'Snapshot', pick('snapshot'))
+      break
+    case 'snapshot_fork':
+      renderSection('trials', 'Trials', pick('trials'))
+      renderSection('frames', 'Frames', pick('framesSummary'))
+      break
+    case 'sid_compare':
+      renderSection('models', 'Models', pick('models'))
+      renderSection('comparisons', 'Comparisons', pick('comparisons'))
+      renderSection('violations', 'Violations', pick('violations'))
+      renderSection('totals', 'Totals', pick('totals'))
+      break
+    case 'sprite_mux_check':
+      renderSection('measurement', 'Measurement', pick('measurement'))
+      renderSection('limits', 'Limits', pick('limits'))
+      renderSection('fallback', 'Fallback', pick('fallback'))
+      renderSection('totals', 'Totals', pick('totals'))
+      break
+    case 'test_report':
+      renderSection('results', 'Results', manifest.results)
+      break
+    default:
+      break
+  }
+  parts.push('</main>')
+  parts.push('</body>')
+  parts.push('</html>')
+  return `${parts.join('\n')}\n`
+}
+
 async function lstatIfPresent(path: string): Promise<Stats | null> {
   try {
     return await lstat(path)
@@ -1612,42 +2097,6 @@ async function realInside(base: string, candidate: string): Promise<boolean> {
   }
 }
 
-async function ensureSafeArtifactDirectory(
-  root: string,
-  directory: string,
-  label: string
-): Promise<void> {
-  const rootResolved = resolve(root)
-  const target = resolve(directory)
-  if (!lexicalInside(rootResolved, target)) {
-    throw new Error(`${label} is outside the artifact root.`)
-  }
-  const rel = relative(rootResolved, target)
-  let current = rootResolved
-  for (const part of rel.split(sep).filter((entry) => entry.length > 0)) {
-    current = join(current, part)
-    const existing = await lstatIfPresent(current)
-    if (!existing) {
-      try {
-        await mkdir(current, { mode: 0o700 })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
-      await chmod(current, 0o700).catch(() => undefined)
-    } else {
-      if (existing.isSymbolicLink()) {
-        throw new Error(`${label} uses a symlink in its path, which is not allowed.`)
-      }
-      if (!existing.isDirectory()) {
-        throw new Error(`${label} has a parent that is not a directory.`)
-      }
-    }
-  }
-  if (!(await realInside(rootResolved, target))) {
-    throw new Error(`${label} resolves outside the artifact root.`)
-  }
-}
-
 function validatePreparedAssetNames(assets: ReadonlyArray<{ name: string }>): string[] {
   const names: string[] = []
   const seen = new Set<string>()
@@ -1669,49 +2118,70 @@ export async function writeTestReportBundle(
   store: Pick<ArtifactStore, 'root'>
 ): Promise<{ reportDir: string; htmlPath: string; jsonPath: string; assetsDir: string }> {
   const runId = validateReportRunId(prepared.manifest.runId)
+  if (
+    typeof prepared.manifest.title !== 'string' ||
+    prepared.manifest.title.length > MAX_REPORT_TITLE_LENGTH_NEW
+  ) {
+    throw new Error(
+      `Test report title must be a string of at most ${MAX_REPORT_TITLE_LENGTH_NEW} characters.`
+    )
+  }
+  if (Buffer.byteLength(prepared.json, 'utf8') > MAX_REPORT_JSON_COMPACT_BYTES) {
+    throw new Error(
+      `Test report report.json exceeds the ${MAX_REPORT_JSON_COMPACT_BYTES}-byte compact manifest cap.`
+    )
+  }
   const root = resolve(store.root)
   const reportsDir = join(root, 'reports')
-  try {
-    await ensureSafeArtifactDirectory(root, reportsDir, 'Artifact reports directory')
-  } catch (error) {
-    throw new Error(sentence(errorMessage(error)), { cause: error })
-  }
   const reportDir = join(reportsDir, runId)
   if (!lexicalInside(reportsDir, reportDir)) {
     throw new Error('Test report directory is outside the reports directory.')
   }
-  if (await lstatIfPresent(reportDir)) {
+  const reportsInfo = await lstatIfPresent(reportsDir)
+  if (reportsInfo) {
+    if (reportsInfo.isSymbolicLink()) {
+      throw new Error(
+        `Test report reports path "${reportsDir}" is a symlink, which is not allowed.`
+      )
+    }
+    if (!reportsInfo.isDirectory()) {
+      throw new Error(
+        `Test report reports path "${reportsDir}" exists but is not a directory; remove or rename the conflicting path and retry.`
+      )
+    }
+  }
+  const existing = await lstatIfPresent(reportDir)
+  if (existing) {
+    if (existing.isSymbolicLink()) {
+      throw new Error(
+        `Test report "${runId}" already exists in the artifact reports directory as a symlink, which is not allowed.`
+      )
+    }
     throw new Error(`Test report "${runId}" already exists in the artifact reports directory.`)
   }
   const assetNames = validatePreparedAssetNames(prepared.assets)
-  const temporary = join(reportsDir, `.tmp-${runId}-${randomUUID()}`)
-  await mkdir(temporary, { mode: 0o700 })
-  await chmod(temporary, 0o700).catch(() => undefined)
+  const html = Buffer.from(prepared.html, 'utf8')
+  const json = Buffer.from(prepared.json, 'utf8')
+  const files = [
+    { path: REPORT_HTML_NAME, bytes: html },
+    { path: REPORT_JSON_NAME, bytes: json },
+    ...prepared.assets.map((asset, index) => ({
+      path: `${REPORT_ASSETS_DIR}/${assetNames[index]}`,
+      bytes: asset.data
+    }))
+  ]
+  const totalBytes = files.reduce((sum, file) => sum + file.bytes.byteLength, 0)
+  await assertDiskSpaceForWrite(totalBytes, root)
   try {
-    const assetsDir = join(temporary, REPORT_ASSETS_DIR)
-    await mkdir(assetsDir, { mode: 0o700 })
-    await chmod(assetsDir, 0o700).catch(() => undefined)
-    for (const [assetIndex, asset] of prepared.assets.entries()) {
-      const assetName = assetNames[assetIndex]
-      await writeFile(join(assetsDir, assetName), asset.data, { mode: 0o600 })
-      await chmod(join(assetsDir, assetName), 0o600).catch(() => undefined)
-    }
-    await writeFile(join(temporary, REPORT_HTML_NAME), Buffer.from(prepared.html, 'utf8'), {
-      mode: 0o600
+    await writeConfinedDirectoryExport(root, `reports/${runId}`, files, {
+      overwrite: false,
+      directories: [REPORT_ASSETS_DIR]
     })
-    await writeFile(join(temporary, REPORT_JSON_NAME), Buffer.from(prepared.json, 'utf8'), {
-      mode: 0o600
-    })
-    await chmod(join(temporary, REPORT_HTML_NAME), 0o600).catch(() => undefined)
-    await chmod(join(temporary, REPORT_JSON_NAME), 0o600).catch(() => undefined)
-    if (await lstatIfPresent(reportDir)) {
-      throw new Error(`Test report "${runId}" already exists in the artifact reports directory.`)
-    }
-    await rename(temporary, reportDir)
-    await chmod(reportDir, 0o700).catch(() => undefined)
   } catch (error) {
-    await rm(temporary, { recursive: true, force: true }).catch(() => undefined)
-    if (error instanceof Error && /already exists|safe flat|duplicated/.test(error.message)) {
+    if (
+      error instanceof Error &&
+      /already exists|symlink|safe flat|duplicated|outside/i.test(error.message)
+    ) {
       throw error
     }
     throw new Error(`Could not write test report "${runId}": ${sentence(errorMessage(error))}`, {
@@ -1738,76 +2208,13 @@ export async function removeTestReportBundle(
   await rm(target, { recursive: true, force: true })
 }
 
-async function ensureSafeProjectDirectory(
-  projectDir: string,
-  target: string,
-  label: string,
-  requireExistingDirectory: boolean
-): Promise<void> {
+function relativeProjectTarget(projectDir: string, target: string, label: string): string {
   const root = resolve(projectDir)
   const targetPath = resolve(target)
-  if (!lexicalInside(root, targetPath)) {
+  if (!lexicalInside(root, targetPath) || targetPath === root) {
     throw new Error(`Test report export path "${label}" is outside the project directory.`)
   }
-  const existingTarget = await lstatIfPresent(targetPath)
-  if (existingTarget) {
-    if (existingTarget.isSymbolicLink()) {
-      throw new Error(`Test report export path "${label}" is a symlink, which is not allowed.`)
-    }
-    if (!existingTarget.isDirectory()) {
-      throw new Error(`Test report export path "${label}" exists but is not a directory.`)
-    }
-  } else if (requireExistingDirectory) {
-    throw new Error(`Test report export path "${label}" does not exist.`)
-  }
-  const rel = relative(root, targetPath)
-  if (rel.length > 0) {
-    let current = root
-    for (const part of rel.split(sep)) {
-      current = join(current, part)
-      const info = await lstatIfPresent(current)
-      if (!info) break
-      if (info.isSymbolicLink()) {
-        throw new Error(
-          `Test report export path "${label}" uses a symlink in its parent directory, which is not allowed.`
-        )
-      }
-      if (!info.isDirectory()) {
-        throw new Error(`Test report export path "${label}" has a parent that is not a directory.`)
-      }
-    }
-  }
-  const rootReal = await realpath(root)
-  let nearest = targetPath
-  while (!(await lstatIfPresent(nearest))) {
-    const parent = dirname(nearest)
-    if (parent === nearest) break
-    nearest = parent
-  }
-  const nearestReal = await realpath(nearest)
-  const realRel = relative(rootReal, nearestReal)
-  if (realRel === '..' || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
-    throw new Error(`Test report export path "${label}" resolves outside the project directory.`)
-  }
-}
-
-async function preflightReportFile(
-  projectDir: string,
-  filePath: string,
-  label: string
-): Promise<void> {
-  await ensureSafeProjectDirectory(projectDir, dirname(filePath), label, true)
-  const existing = await lstatIfPresent(filePath)
-  if (!existing) return
-  if (existing.isSymbolicLink()) {
-    throw new Error(`Test report export path "${label}" is a symlink, which is not allowed.`)
-  }
-  if (!existing.isFile()) {
-    throw new Error(`Test report export path "${label}" exists but is not a regular file.`)
-  }
-  if (!(await realInside(resolve(projectDir), filePath))) {
-    throw new Error(`Test report export path "${label}" resolves outside the project directory.`)
-  }
+  return relative(root, targetPath).split(sep).join('/')
 }
 
 export async function preflightReportExport(
@@ -1817,172 +2224,794 @@ export async function preflightReportExport(
   prepared?: Pick<PreparedTestReport, 'assets'>
 ): Promise<void> {
   const assetNames = prepared === undefined ? [] : validatePreparedAssetNames(prepared.assets)
-  await ensureSafeProjectDirectory(projectDir, target, label, false)
-  const targetPath = resolve(target)
-  const existing = await lstatIfPresent(targetPath)
-  if (!existing) return
-  for (const name of [REPORT_HTML_NAME, REPORT_JSON_NAME]) {
-    await preflightReportFile(projectDir, join(targetPath, name), `${label}/${name}`)
+  const relativeTarget = relativeProjectTarget(projectDir, target, label)
+  await preflightProjectPath(projectDir, relativeTarget, {
+    expected: 'directory',
+    allowExisting: true
+  })
+  const filePaths = [
+    `${relativeTarget}/${REPORT_HTML_NAME}`,
+    `${relativeTarget}/${REPORT_JSON_NAME}`,
+    ...assetNames.map((name) => `${relativeTarget}/${REPORT_ASSETS_DIR}/${name}`)
+  ]
+  for (const filePath of filePaths) {
+    await preflightProjectPath(projectDir, filePath, {
+      expected: 'file',
+      allowExisting: true,
+      overwrite: true
+    })
   }
-  const assetsDir = join(targetPath, REPORT_ASSETS_DIR)
-  const assetsInfo = await lstatIfPresent(assetsDir)
-  if (assetsInfo) {
-    if (assetsInfo.isSymbolicLink()) {
-      throw new Error(
-        `Test report export path "${label}/${REPORT_ASSETS_DIR}" is a symlink, which is not allowed.`
-      )
-    }
-    if (!assetsInfo.isDirectory()) {
-      throw new Error(
-        `Test report export path "${label}/${REPORT_ASSETS_DIR}" exists but is not a directory.`
-      )
-    }
-    if (!(await realInside(resolve(projectDir), assetsDir))) {
-      throw new Error(
-        `Test report export path "${label}/${REPORT_ASSETS_DIR}" resolves outside the project directory.`
-      )
-    }
-    for (const name of assetNames) {
-      await preflightReportFile(
-        projectDir,
-        join(assetsDir, name),
-        `${label}/${REPORT_ASSETS_DIR}/${name}`
-      )
-    }
-  }
-}
-
-async function createSafeProjectDirectory(
-  projectDir: string,
-  target: string,
-  label: string
-): Promise<void> {
-  await ensureSafeProjectDirectory(projectDir, target, label, false)
-  const root = resolve(projectDir)
-  const targetPath = resolve(target)
-  const rel = relative(root, targetPath)
-  let current = root
-  for (const part of rel.split(sep).filter((entry) => entry.length > 0)) {
-    current = join(current, part)
-    const existing = await lstatIfPresent(current)
-    if (!existing) {
-      try {
-        await mkdir(current, { mode: 0o700 })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
-      await chmod(current, 0o700).catch(() => undefined)
-    }
-  }
-}
-
-interface PlannedReportExportFile {
-  type: 'asset' | 'json' | 'html'
-  relativePath: string
-  path: string
-  data: Buffer
-}
-
-function planReportExportFiles(
-  targetPath: string,
-  prepared: PreparedTestReport
-): {
-  htmlPath: string
-  jsonPath: string
-  assetsDir: string
-  files: PlannedReportExportFile[]
-} {
-  const assetNames = validatePreparedAssetNames(prepared.assets)
-  const htmlPath = join(targetPath, REPORT_HTML_NAME)
-  const jsonPath = join(targetPath, REPORT_JSON_NAME)
-  const assetsDir = join(targetPath, REPORT_ASSETS_DIR)
-  return {
-    htmlPath,
-    jsonPath,
-    assetsDir,
-    files: [
-      {
-        type: 'html',
-        relativePath: REPORT_HTML_NAME,
-        path: htmlPath,
-        data: Buffer.from(prepared.html, 'utf8')
-      },
-      {
-        type: 'json',
-        relativePath: REPORT_JSON_NAME,
-        path: jsonPath,
-        data: Buffer.from(prepared.json, 'utf8')
-      },
-      ...prepared.assets.map((asset, index) => ({
-        type: 'asset' as const,
-        relativePath: `${REPORT_ASSETS_DIR}/${assetNames[index]}`,
-        path: join(assetsDir, assetNames[index]),
-        data: asset.data
-      }))
-    ]
-  }
+  await preflightProjectPath(projectDir, `${relativeTarget}/${REPORT_ASSETS_DIR}`, {
+    expected: 'directory',
+    allowExisting: true
+  })
 }
 
 export async function writeReportExport(
   projectDir: string,
   target: string,
   label: string,
-  prepared: PreparedTestReport
+  prepared: PreparedTestReport,
+  options: { overwrite?: boolean } = {}
 ): Promise<void> {
-  const targetPath = resolve(target)
-  const planned = planReportExportFiles(targetPath, prepared)
-  await preflightReportExport(targetPath, projectDir, label, prepared)
-  await createSafeProjectDirectory(projectDir, targetPath, label)
-  await createSafeProjectDirectory(projectDir, planned.assetsDir, `${label}/${REPORT_ASSETS_DIR}`)
-  await preflightReportExport(targetPath, projectDir, label, prepared)
+  const assetNames = validatePreparedAssetNames(prepared.assets)
+  const relativeTarget = relativeProjectTarget(projectDir, target, label)
+  await preflightReportExport(target, projectDir, label, prepared)
+  const files = [
+    { path: REPORT_HTML_NAME, bytes: Buffer.from(prepared.html, 'utf8') },
+    { path: REPORT_JSON_NAME, bytes: Buffer.from(prepared.json, 'utf8') },
+    ...prepared.assets.map((asset, index) => ({
+      path: `${REPORT_ASSETS_DIR}/${assetNames[index]}`,
+      bytes: asset.data
+    }))
+  ]
+  const totalBytes = files.reduce((sum, file) => sum + file.bytes.byteLength, 0)
+  await assertDiskSpaceForWrite(totalBytes, resolve(projectDir))
+  await writeConfinedDirectoryExport(projectDir, relativeTarget, files, {
+    overwrite: options.overwrite === true,
+    directories: [REPORT_ASSETS_DIR]
+  })
+}
 
-  const staged: Array<{
-    temporary: string
-    path: string
-    label: string
-    type: PlannedReportExportFile['type']
-  }> = []
+function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+function codePointCompare(left: string, right: string): number {
+  const leftPoints = Array.from(left)
+  const rightPoints = Array.from(right)
+  const length = Math.min(leftPoints.length, rightPoints.length)
+  for (let index = 0; index < length; index += 1) {
+    const a = leftPoints[index]!.codePointAt(0)!
+    const b = rightPoints[index]!.codePointAt(0)!
+    if (a !== b) return a - b
+  }
+  return leftPoints.length - rightPoints.length
+}
+
+function isSafeBundleRunId(runId: string): boolean {
   try {
-    for (const file of planned.files) {
-      const fileLabel = `${label}/${file.relativePath}`
-      await preflightReportFile(projectDir, file.path, fileLabel)
-      const temporary = join(dirname(file.path), `.${basename(file.path)}.tmp-${randomUUID()}`)
-      staged.push({ temporary, path: file.path, label: fileLabel, type: file.type })
-      await writeFile(temporary, file.data, { mode: 0o600, flag: 'wx' })
-      await chmod(temporary, 0o600).catch(() => undefined)
-    }
-    const commitRank = { asset: 0, json: 1, html: 2 } as const
-    const commitOrder = [...staged].sort(
-      (left, right) => commitRank[left.type] - commitRank[right.type]
-    )
-    for (const entry of commitOrder) {
-      await preflightReportFile(projectDir, entry.path, entry.label)
-      await rename(entry.temporary, entry.path)
-      await chmod(entry.path, 0o600).catch(() => undefined)
-    }
-  } catch (error) {
-    await Promise.all(
-      staged.map((entry) => rm(entry.temporary, { force: true }).catch(() => undefined))
-    )
-    throw error
+    validateRunId(runId)
+    return true
+  } catch {
+    return false
   }
 }
 
-function validateStoredSummary(value: unknown): TestReportSummary | null {
-  if (!isRecord(value)) return null
-  const keys = ['total', 'pass', 'fail', 'warn'] as const
-  const summary: Record<string, number> = {}
-  for (const key of keys) {
-    const entry = value[key]
-    if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 0) return null
-    summary[key] = entry
+function normalizeKindFilter(kind: ListTestReportsOptions['kind']): ReadonlySet<ReportKind> | null {
+  if (kind === undefined) return null
+  const raw = typeof kind === 'string' ? [kind] : kind
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > REPORT_KINDS.length) {
+    throw new Error(
+      `Test report kind filter must be a report kind or a non-empty array of 1-${REPORT_KINDS.length} unique report kinds.`
+    )
   }
-  return summary as unknown as TestReportSummary
+  const selected = new Set<ReportKind>()
+  for (const value of raw) {
+    if (typeof value !== 'string' || !(REPORT_KINDS as readonly string[]).includes(value)) {
+      throw new Error(
+        `Unknown test report kind "${String(value)}"; expected one of ${REPORT_KINDS.join(', ')}.`
+      )
+    }
+    const typed = value as ReportKind
+    if (selected.has(typed)) {
+      throw new Error(
+        `Test report kind filter must contain unique report kinds; "${typed}" is duplicated.`
+      )
+    }
+    selected.add(typed)
+  }
+  return selected
+}
+
+interface ExportSourceFile {
+  path: string
+  bytes: Buffer
+  mtimeMs: number
+}
+
+async function readBundleJson(
+  bundleDir: string,
+  runId: string
+): Promise<{ bytes: Buffer; mtimeMs: number }> {
+  const jsonPath = join(bundleDir, REPORT_JSON_NAME)
+  let info: Stats | null
+  try {
+    info = await lstat(jsonPath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error(`Report bundle "${runId}" is missing required file "${REPORT_JSON_NAME}".`, {
+        cause: error
+      })
+    }
+    throw new Error(
+      `Could not inspect report bundle "${runId}" ${REPORT_JSON_NAME}: ${sentence(errorMessage(error))}`,
+      { cause: error }
+    )
+  }
+  if (info.isSymbolicLink()) {
+    throw new Error(
+      `Report bundle "${runId}" file "${REPORT_JSON_NAME}" is a symlink, which is not allowed.`
+    )
+  }
+  if (!info.isFile()) {
+    throw new Error(`Report bundle "${runId}" file "${REPORT_JSON_NAME}" is not a regular file.`)
+  }
+  if (info.size > MAX_REPORT_JSON_COMPACT_BYTES) {
+    throw new Error(
+      `Report bundle "${runId}" report.json exceeds the ${MAX_REPORT_JSON_COMPACT_BYTES}-byte manifest cap.`
+    )
+  }
+  let bytes: Buffer
+  try {
+    bytes = await readFile(jsonPath)
+  } catch (error) {
+    throw new Error(
+      `Could not read report bundle "${runId}" ${REPORT_JSON_NAME}: ${sentence(errorMessage(error))}`,
+      { cause: error }
+    )
+  }
+  return { bytes, mtimeMs: info.mtimeMs }
+}
+
+async function readRequiredBundleFile(
+  bundleDir: string,
+  runId: string,
+  name: string
+): Promise<ExportSourceFile> {
+  const path = join(bundleDir, ...name.split('/'))
+  let info: Stats | null
+  try {
+    info = await lstat(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error(`Report bundle "${runId}" is missing required file "${name}".`, {
+        cause: error
+      })
+    }
+    throw new Error(
+      `Could not inspect report bundle "${runId}" file "${name}": ${sentence(errorMessage(error))}`,
+      { cause: error }
+    )
+  }
+  if (info.isSymbolicLink()) {
+    throw new Error(`Report bundle "${runId}" file "${name}" is a symlink, which is not allowed.`)
+  }
+  if (!info.isFile()) {
+    throw new Error(`Report bundle "${runId}" file "${name}" is not a regular file.`)
+  }
+  let bytes: Buffer
+  try {
+    bytes = await readFile(path)
+  } catch (error) {
+    throw new Error(
+      `Could not read report bundle "${runId}" file "${name}": ${sentence(errorMessage(error))}`,
+      { cause: error }
+    )
+  }
+  return { path: name, bytes, mtimeMs: info.mtimeMs }
+}
+
+async function readOptionalBundleFile(
+  bundleDir: string,
+  runId: string,
+  name: string
+): Promise<ExportSourceFile | null> {
+  const path = join(bundleDir, ...name.split('/'))
+  let info: Stats | null
+  try {
+    info = await lstat(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw new Error(
+      `Could not inspect report bundle "${runId}" file "${name}": ${sentence(errorMessage(error))}`,
+      { cause: error }
+    )
+  }
+  if (info.isSymbolicLink()) {
+    throw new Error(`Report bundle "${runId}" file "${name}" is a symlink, which is not allowed.`)
+  }
+  if (!info.isFile()) {
+    throw new Error(`Report bundle "${runId}" file "${name}" is not a regular file.`)
+  }
+  let bytes: Buffer
+  try {
+    bytes = await readFile(path)
+  } catch (error) {
+    throw new Error(
+      `Could not read report bundle "${runId}" file "${name}": ${sentence(errorMessage(error))}`,
+      { cause: error }
+    )
+  }
+  return { path: name, bytes, mtimeMs: info.mtimeMs }
+}
+
+async function collectBundleAssetFiles(
+  bundleDir: string,
+  runId: string,
+  warnings: string[]
+): Promise<ExportSourceFile[]> {
+  const assetsDir = join(bundleDir, REPORT_ASSETS_DIR)
+  let info: Stats | null
+  try {
+    info = await lstat(assetsDir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    warnings.push(
+      `Could not inspect report bundle "${runId}" assets directory: ${sentence(errorMessage(error))}`
+    )
+    return []
+  }
+  if (info.isSymbolicLink()) {
+    warnings.push(`Report bundle "${runId}" assets path is a symlink and was skipped.`)
+    return []
+  }
+  if (!info.isDirectory()) {
+    warnings.push(`Report bundle "${runId}" assets path is not a directory and was skipped.`)
+    return []
+  }
+  const files: ExportSourceFile[] = []
+  const walk = async (directory: string, prefix: string): Promise<void> => {
+    let entries
+    try {
+      entries = await readdir(directory, { withFileTypes: true })
+    } catch (error) {
+      warnings.push(
+        `Could not read report bundle "${runId}" assets directory: ${sentence(errorMessage(error))}`
+      )
+      return
+    }
+    entries.sort((left, right) => codePointCompare(left.name, right.name))
+    for (const entry of entries) {
+      const absolute = join(directory, entry.name)
+      const relative = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+      let entryInfo: Stats
+      try {
+        entryInfo = await lstat(absolute)
+      } catch (error) {
+        warnings.push(
+          `Could not inspect report asset "${relative}": ${sentence(errorMessage(error))}`
+        )
+        continue
+      }
+      if (entryInfo.isSymbolicLink()) {
+        warnings.push(`Report asset "${relative}" is a symlink and was skipped.`)
+        continue
+      }
+      if (entryInfo.isDirectory()) {
+        await walk(absolute, relative)
+        continue
+      }
+      if (!entryInfo.isFile()) {
+        warnings.push(`Report asset "${relative}" is not a regular file and was skipped.`)
+        continue
+      }
+      let bytes: Buffer
+      try {
+        bytes = await readFile(absolute)
+      } catch (error) {
+        warnings.push(
+          `Report asset "${relative}" could not be read: ${sentence(errorMessage(error))}`
+        )
+        continue
+      }
+      files.push({
+        path: `${REPORT_ASSETS_DIR}/${relative}`,
+        bytes,
+        mtimeMs: entryInfo.mtimeMs
+      })
+    }
+  }
+  await walk(assetsDir, '')
+  return files
+}
+
+const EVIDENCE_COLLECTION_KEYS = new Set([
+  'evidence',
+  'evidenceRefs',
+  'screenshots',
+  'diffs',
+  'traces',
+  'memoryDumps',
+  'captures'
+])
+const EVIDENCE_RECORD_KEYS = new Set([
+  'path',
+  'ref',
+  'evidenceRef',
+  'asset',
+  'reportPath',
+  'progressPath',
+  'manifestPath',
+  'diffPath',
+  'pngPath',
+  'screenshotPath',
+  'replayPath',
+  'tracePath'
+])
+const NON_EVIDENCE_KEYS = new Set([
+  'assetsDir',
+  'reportDir',
+  'html',
+  'json',
+  'deterministicHash',
+  'exportPath'
+])
+const BASE_BUNDLE_FILES = new Set([
+  REPORT_JSON_NAME,
+  REPORT_HTML_NAME,
+  'progress.json',
+  'progress.jsonl'
+])
+const SILENT_EVIDENCE_PREFIXES = ['snapshots/', 'builds/', 'benchmarks/', 'replays/']
+
+function addReferencedString(value: string, output: Set<string>, budget: { count: number }): void {
+  budget.count += 1
+  if (value.length > 0 && value.length <= 4000) output.add(value)
+}
+
+function collectEvidenceValue(
+  value: unknown,
+  output: Set<string>,
+  depth: number,
+  budget: { count: number }
+): void {
+  if (depth > 12 || output.size >= 5000 || budget.count >= 20000) return
+  if (typeof value === 'string') {
+    addReferencedString(value, output, budget)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value.slice(0, 1000)) {
+      collectEvidenceValue(entry, output, depth + 1, budget)
+    }
+    return
+  }
+  if (!isRecord(value)) return
+  for (const [key, entry] of Object.entries(value)) {
+    if (EVIDENCE_RECORD_KEYS.has(key)) {
+      collectEvidenceValue(entry, output, depth + 1, budget)
+    } else if (isRecord(entry) || Array.isArray(entry)) {
+      collectEvidenceValue(entry, output, depth + 1, budget)
+    }
+  }
+}
+
+function collectReferencedStrings(
+  value: unknown,
+  output: Set<string>,
+  depth = 0,
+  budget: { count: number } = { count: 0 }
+): void {
+  if (depth > 12 || output.size >= 5000 || budget.count >= 20000) return
+  if (Array.isArray(value)) {
+    for (const entry of value.slice(0, 1000)) {
+      collectReferencedStrings(entry, output, depth + 1, budget)
+    }
+    return
+  }
+  if (!isRecord(value)) return
+  for (const [key, entry] of Object.entries(value)) {
+    if (NON_EVIDENCE_KEYS.has(key)) continue
+    if (EVIDENCE_COLLECTION_KEYS.has(key) || EVIDENCE_RECORD_KEYS.has(key)) {
+      collectEvidenceValue(entry, output, depth + 1, budget)
+    } else if (isRecord(entry) || Array.isArray(entry)) {
+      collectReferencedStrings(entry, output, depth + 1, budget)
+    }
+  }
+}
+
+function classifyEvidenceRefPath(
+  ref: string,
+  storeRoot: string
+): { normalized: string | null; warning?: string } {
+  if (ref.length === 0) return { normalized: null }
+  if (ref.length > 4000) {
+    return {
+      normalized: null,
+      warning: `Referenced evidence "${ref.slice(0, 64)}..." is too long and was skipped.`
+    }
+  }
+  if (ref.includes('\0')) {
+    return {
+      normalized: null,
+      warning: `Referenced evidence "${ref.replace(/\0/g, '\\0')}" contains a NUL byte and was skipped.`
+    }
+  }
+  if (DANGEROUS_SCHEME.test(ref)) {
+    return {
+      normalized: null,
+      warning: `Referenced evidence "${ref}" uses an unsupported URI scheme and was skipped.`
+    }
+  }
+  const slash = ref.replace(/\\/g, '/')
+  let relativeRef = slash
+  if (isAbsolute(slash) || /^[A-Za-z]:[\\/]/.test(slash)) {
+    if (!isAbsolute(slash)) {
+      return {
+        normalized: null,
+        warning: `Referenced evidence "${ref}" resolves outside the artifact root and was skipped.`
+      }
+    }
+    const candidate = resolve(slash)
+    const rel = relative(resolve(storeRoot), candidate)
+    if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      return {
+        normalized: null,
+        warning: `Referenced evidence "${ref}" resolves outside the artifact root and was skipped.`
+      }
+    }
+    relativeRef = rel.split(sep).join('/')
+  }
+  const rawSegments = relativeRef.split('/')
+  if (rawSegments.some((segment) => segment === '..')) {
+    return {
+      normalized: null,
+      warning: `Referenced evidence "${ref}" uses path traversal and was skipped.`
+    }
+  }
+  if (rawSegments.some((segment) => segment.toLowerCase() === '.git')) {
+    return {
+      normalized: null,
+      warning: `Referenced evidence "${ref}" contains a .git segment and was skipped.`
+    }
+  }
+  const segments = rawSegments.filter((segment) => segment.length > 0 && segment !== '.')
+  if (segments.length === 0) {
+    return {
+      normalized: null,
+      warning: `Referenced evidence "${ref}" does not name a file and was skipped.`
+    }
+  }
+  return { normalized: segments.join('/') }
+}
+
+async function readConfinedEvidenceFile(
+  rootDir: string,
+  sourcePath: string,
+  displayRef: string
+): Promise<{ bytes: Buffer; mtimeMs: number } | { warning: string }> {
+  const root = resolve(rootDir)
+  const target = resolve(sourcePath)
+  const rel = relative(root, target)
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return {
+      warning: `Referenced evidence file "${displayRef}" resolves outside the allowed evidence root and was skipped.`
+    }
+  }
+  const segments = rel.split(sep).filter((segment) => segment.length > 0)
+  let current = root
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]!
+    current = join(current, segment)
+    let info: Stats
+    try {
+      info = await lstat(current)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return {
+          warning: `Referenced evidence file "${displayRef}" is missing and was omitted.`
+        }
+      }
+      return {
+        warning: `Referenced evidence file "${displayRef}" could not be inspected: ${sentence(errorMessage(error))}`
+      }
+    }
+    if (info.isSymbolicLink()) {
+      return {
+        warning: `Referenced evidence file "${displayRef}" uses a symlink component "${segments.slice(0, index + 1).join('/')}" and was skipped.`
+      }
+    }
+    if (index < segments.length - 1) {
+      if (!info.isDirectory()) {
+        return {
+          warning: `Referenced evidence file "${displayRef}" has a parent component "${segments.slice(0, index + 1).join('/')}" that is not a directory and was skipped.`
+        }
+      }
+      continue
+    }
+    if (!info.isFile()) {
+      return {
+        warning: `Referenced evidence file "${displayRef}" is not a regular file and was skipped.`
+      }
+    }
+    if (!(await realInside(root, current))) {
+      return {
+        warning: `Referenced evidence file "${displayRef}" resolves outside the allowed evidence root and was skipped.`
+      }
+    }
+    let bytes: Buffer
+    try {
+      bytes = await readFile(current)
+    } catch (error) {
+      return {
+        warning: `Referenced evidence file "${displayRef}" could not be read: ${sentence(errorMessage(error))}`
+      }
+    }
+    return { bytes, mtimeMs: info.mtimeMs }
+  }
+  return {
+    warning: `Referenced evidence file "${displayRef}" is missing and was omitted.`
+  }
+}
+
+async function collectReferencedEvidence(
+  storeRoot: string,
+  bundleDir: string,
+  runId: string,
+  rawManifest: unknown,
+  corePaths: ReadonlySet<string>,
+  warnings: string[]
+): Promise<ExportSourceFile[]> {
+  const refs = new Set<string>()
+  collectReferencedStrings(rawManifest, refs)
+  const sorted = [...refs].sort(codePointCompare)
+  const files: ExportSourceFile[] = []
+  const warningSet = new Set<string>()
+  const addWarning = (message: string): void => {
+    if (warningSet.has(message)) return
+    warningSet.add(message)
+    warnings.push(message)
+  }
+  const bundlePrefix = `reports/${runId}/`
+  for (const rawRef of sorted) {
+    const check = classifyEvidenceRefPath(rawRef, storeRoot)
+    if (check.warning !== undefined) {
+      addWarning(check.warning)
+      continue
+    }
+    const normalized = check.normalized
+    if (normalized === null) continue
+    let exportPath: string
+    let sourcePath: string
+    let rootDir: string
+    if (normalized.startsWith(bundlePrefix)) {
+      const subpath = normalized.slice(bundlePrefix.length)
+      if (subpath.length === 0) {
+        addWarning(`Referenced evidence file "${normalized}" does not name a file and was skipped.`)
+        continue
+      }
+      const segments = subpath.split('/')
+      const first = segments[0]?.toLowerCase()
+      if (
+        first === 'snapshots' ||
+        first === 'builds' ||
+        first === 'benchmarks' ||
+        first === 'replays'
+      ) {
+        continue
+      }
+      exportPath = first === 'assets' || BASE_BUNDLE_FILES.has(subpath) ? subpath : normalized
+      sourcePath = join(bundleDir, ...segments)
+      rootDir = bundleDir
+    } else if (normalized.startsWith('assets/')) {
+      const segments = normalized.split('/')
+      exportPath = normalized
+      sourcePath = join(bundleDir, ...segments)
+      rootDir = bundleDir
+    } else if (normalized.startsWith('frames/') || normalized.startsWith('diffs/')) {
+      exportPath = normalized
+      sourcePath = join(storeRoot, ...normalized.split('/'))
+      rootDir = storeRoot
+    } else if (SILENT_EVIDENCE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+      continue
+    } else {
+      addWarning(
+        `Referenced evidence file "${normalized}" is outside the allowed evidence paths and was skipped.`
+      )
+      continue
+    }
+    if (corePaths.has(exportPath)) continue
+    const source = await readConfinedEvidenceFile(rootDir, sourcePath, normalized)
+    if ('warning' in source) {
+      addWarning(source.warning)
+      continue
+    }
+    files.push({ path: exportPath, bytes: source.bytes, mtimeMs: source.mtimeMs })
+  }
+  return files
+}
+
+export async function exportReportBundle(
+  store: Pick<ArtifactStore, 'root' | 'projectDir'>,
+  projectDir: string,
+  options: ExportReportBundleOptions
+): Promise<ExportReportBundleResult> {
+  const runId = validateRunId(options.runId)
+  const projectRoot = resolve(projectDir)
+  const target = await preflightProjectPath(projectRoot, options.exportPath, {
+    expected: 'directory',
+    allowExisting: true
+  })
+  const includeEvidence = options.includeEvidence ?? true
+  const overwrite = options.overwrite === true
+  const maxArtifactBytes = Math.min(
+    Math.max(options.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES, 0),
+    MAX_MAX_ARTIFACT_BYTES
+  )
+  const storeRoot = resolve(store.root)
+  const reportsDir = join(storeRoot, 'reports')
+  const reportsInfo = await lstatIfPresent(reportsDir)
+  if (reportsInfo?.isSymbolicLink()) {
+    throw new Error('Artifact reports directory is a symlink and cannot be exported.')
+  }
+  if (reportsInfo && !reportsInfo.isDirectory()) {
+    throw new Error('Artifact reports path is not a directory and cannot be exported.')
+  }
+  const bundleDir = join(reportsDir, runId)
+  let bundleInfo: Stats | null
+  try {
+    bundleInfo = await lstat(bundleDir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error(`Report "${runId}" was not found in the artifact reports directory.`, {
+        cause: error
+      })
+    }
+    throw new Error(
+      `Could not inspect report bundle "${runId}": ${sentence(errorMessage(error))}`,
+      { cause: error }
+    )
+  }
+  if (bundleInfo.isSymbolicLink()) {
+    throw new Error(`Report bundle "${runId}" is a symlink, which is not allowed.`)
+  }
+  if (!bundleInfo.isDirectory()) {
+    throw new Error(`Report bundle "${runId}" is not a directory.`)
+  }
+  const json = await readBundleJson(bundleDir, runId)
+  const jsonText = json.bytes.toString('utf8')
+  const manifestPath = `reports/${runId}/${REPORT_JSON_NAME}`
+  const classified = classifyReportManifest(jsonText, manifestPath)
+  if (classified.kind === null || classified.manifest === null) {
+    const reason = classified.warnings[0]?.reason ?? 'unknown reason'
+    throw new Error(`Report bundle "${manifestPath}" is malformed: ${sentence(reason)}`)
+  }
+  if (classified.manifest.runId !== runId) {
+    throw new Error(
+      `Report bundle "${runId}" has manifest runId "${classified.manifest.runId}" that does not match its directory.`
+    )
+  }
+  const kind = classified.kind
+  const warnings: string[] = classified.warnings.map(
+    (warning) => `${warning.path}: ${warning.reason}`
+  )
+  const rawManifest = JSON.parse(jsonText) as unknown
+  const core = new Map<string, ExportSourceFile>()
+  core.set(REPORT_JSON_NAME, {
+    path: REPORT_JSON_NAME,
+    bytes: json.bytes,
+    mtimeMs: json.mtimeMs
+  })
+  const progressFiles: ExportSourceFile[] = []
+  if (kind === 'test_report') {
+    const html = await readRequiredBundleFile(bundleDir, runId, REPORT_HTML_NAME)
+    core.set(REPORT_HTML_NAME, html)
+  } else if (kind === 'gameplay_test') {
+    const html = await readOptionalBundleFile(bundleDir, runId, REPORT_HTML_NAME)
+    if (html !== null) core.set(REPORT_HTML_NAME, html)
+  } else if (kind === 'run_frames' || kind === 'snapshot_fork') {
+    if (includeEvidence) {
+      for (const name of ['progress.json', 'progress.jsonl']) {
+        progressFiles.push(await readRequiredBundleFile(bundleDir, runId, name))
+      }
+    }
+  }
+
+  const optional = new Map<string, ExportSourceFile>()
+  if (includeEvidence) {
+    for (const file of progressFiles) {
+      if (!core.has(file.path) && !optional.has(file.path)) optional.set(file.path, file)
+    }
+    const assetFiles = await collectBundleAssetFiles(bundleDir, runId, warnings)
+    for (const file of assetFiles) {
+      if (!core.has(file.path) && !optional.has(file.path)) optional.set(file.path, file)
+    }
+    const referenced = await collectReferencedEvidence(
+      storeRoot,
+      bundleDir,
+      runId,
+      rawManifest,
+      new Set(core.keys()),
+      warnings
+    )
+    for (const file of referenced) {
+      if (!core.has(file.path) && !optional.has(file.path)) optional.set(file.path, file)
+    }
+  }
+
+  const coreBytes = [...core.values()].reduce((sum, file) => sum + file.bytes.length, 0)
+  if (coreBytes > maxArtifactBytes) {
+    throw new Error(
+      `Report bundle "${runId}" core files require ${coreBytes} bytes, which exceeds maxArtifactBytes of ${maxArtifactBytes} bytes; increase maxArtifactBytes and retry.`
+    )
+  }
+  const omitted: ExportReportBundleOmitted[] = []
+  let totalBytes =
+    coreBytes + [...optional.values()].reduce((sum, file) => sum + file.bytes.length, 0)
+  if (totalBytes > maxArtifactBytes) {
+    const candidates = [...optional.values()].sort(
+      (left, right) =>
+        left.mtimeMs - right.mtimeMs ||
+        right.bytes.length - left.bytes.length ||
+        codePointCompare(left.path, right.path)
+    )
+    for (const candidate of candidates) {
+      if (totalBytes <= maxArtifactBytes) break
+      if (!optional.delete(candidate.path)) continue
+      totalBytes -= candidate.bytes.length
+      omitted.push({
+        path: candidate.path,
+        bytes: candidate.bytes.length,
+        reason: `exceeds maxArtifactBytes of ${maxArtifactBytes} bytes`
+      })
+    }
+    if (omitted.length > 0) {
+      const omittedBytes = omitted.reduce((sum, entry) => sum + entry.bytes, 0)
+      const paths = omitted.map((entry) => `${entry.path} (${entry.bytes} bytes)`).join(', ')
+      warnings.push(
+        `Omitted ${omitted.length} optional evidence file${omitted.length === 1 ? '' : 's'} (${omittedBytes} bytes) to stay within the ${maxArtifactBytes}-byte export cap: ${paths}.`
+      )
+    }
+  }
+
+  const files = [...core.values(), ...optional.values()].sort((left, right) =>
+    codePointCompare(left.path, right.path)
+  )
+  for (const file of files) {
+    await preflightProjectPath(projectRoot, `${target.relative}/${file.path}`, {
+      expected: 'file',
+      allowExisting: overwrite
+    })
+  }
+  await assertDiskSpaceForWrite(totalBytes, projectRoot)
+  await writeConfinedDirectoryExport(
+    projectRoot,
+    target.relative,
+    files.map((file) => ({ path: file.path, bytes: file.bytes })),
+    { overwrite, preserveExisting: true }
+  )
+  return {
+    action: 'export',
+    ok: true,
+    runId,
+    kind,
+    exportPath: target.absolute,
+    files: files.map((file) => ({
+      path: file.path,
+      bytes: file.bytes.length,
+      sha256: sha256Hex(file.bytes)
+    })),
+    omitted,
+    warnings
+  }
 }
 
 export async function listTestReports(
-  store: Pick<ArtifactStore, 'root'>
+  store: Pick<ArtifactStore, 'root'>,
+  options: ListTestReportsOptions = {}
 ): Promise<ListTestReportsResult> {
+  const kindFilter = normalizeKindFilter(options.kind)
   const reportsDir = join(resolve(store.root), 'reports')
   const warnings: string[] = []
   const reports: StoredTestReportSummary[] = []
@@ -2017,13 +3046,21 @@ export async function listTestReports(
     }
     if (!entry.isDirectory()) continue
     const runId = entry.name
-    if (!SAFE_RUN_ID.test(runId)) {
+    if (!isSafeBundleRunId(runId)) {
       warnings.push(`Report directory "${runId}" has an unsafe name and was skipped.`)
       continue
     }
     const reportDir = join(reportsDir, runId)
     const jsonPath = join(reportDir, REPORT_JSON_NAME)
-    const jsonInfo = await lstatIfPresent(jsonPath).catch(() => null)
+    let jsonInfo: Stats | null
+    try {
+      jsonInfo = await lstatIfPresent(jsonPath)
+    } catch (error) {
+      warnings.push(
+        `Report "${runId}" report.json could not be inspected: ${sentence(errorMessage(error))}`
+      )
+      continue
+    }
     if (!jsonInfo) {
       warnings.push(`Report "${runId}" is missing report.json and was skipped.`)
       continue
@@ -2036,58 +3073,78 @@ export async function listTestReports(
       warnings.push(`Report "${runId}" report.json is not a regular file and was skipped.`)
       continue
     }
-    if (jsonInfo.size > MAX_REPORT_JSON_BYTES) {
+    if (jsonInfo.size > MAX_REPORT_JSON_COMPACT_BYTES) {
       warnings.push(`Report "${runId}" report.json is too large and was skipped.`)
       continue
     }
-    let parsed: unknown
+    let rawText: string
     try {
-      parsed = JSON.parse(await readFile(jsonPath, 'utf8')) as unknown
-    } catch {
-      warnings.push(`Report "${runId}" has invalid JSON in report.json and was skipped.`)
+      rawText = await readFile(jsonPath, 'utf8')
+    } catch (error) {
+      warnings.push(
+        `Report "${runId}" report.json could not be read: ${sentence(errorMessage(error))}`
+      )
       continue
     }
-    if (
-      !isRecord(parsed) ||
-      parsed.schemaVersion !== TEST_REPORT_SCHEMA_VERSION ||
-      parsed.runId !== runId
-    ) {
-      warnings.push(`Report "${runId}" has an unsupported report.json and was skipped.`)
+    const manifestPath = `reports/${runId}/${REPORT_JSON_NAME}`
+    const classified = classifyReportManifest(rawText, manifestPath)
+    if (classified.kind === null || classified.manifest === null) {
+      const warning = classified.warnings[0]
+      warnings.push(
+        `Report "${runId}" at "${warning?.path ?? manifestPath}" is malformed and was skipped: ${warning?.reason ?? 'unknown reason'}.`
+      )
       continue
     }
-    const summary = validateStoredSummary(parsed.summary)
-    if (
-      summary === null ||
-      typeof parsed.title !== 'string' ||
-      typeof parsed.createdAt !== 'string' ||
-      typeof parsed.serverVersion !== 'string' ||
-      typeof parsed.machine !== 'string' ||
-      typeof parsed.videoStandard !== 'string'
-    ) {
-      warnings.push(`Report "${runId}" has a malformed manifest and was skipped.`)
+    if (kindFilter !== null && !kindFilter.has(classified.kind)) continue
+    if (classified.manifest.runId !== runId) {
+      warnings.push(
+        `Report "${runId}" at "${manifestPath}" has manifest runId "${classified.manifest.runId}" that does not match its directory "${runId}" and was skipped.`
+      )
       continue
+    }
+    for (const warning of classified.warnings) {
+      warnings.push(`${warning.path}: ${warning.reason}`)
     }
     const htmlPath = join(reportDir, REPORT_HTML_NAME)
-    const htmlInfo = await lstatIfPresent(htmlPath).catch(() => null)
-    if (!htmlInfo) {
-      warnings.push(`Report "${runId}" is missing report.html.`)
-    } else if (htmlInfo.isSymbolicLink() || !htmlInfo.isFile()) {
-      warnings.push(`Report "${runId}" report.html is not a regular file.`)
+    if (classified.kind === 'test_report') {
+      try {
+        const htmlInfo = await lstatIfPresent(htmlPath)
+        if (!htmlInfo) {
+          warnings.push(`Report "${runId}" is missing report.html.`)
+        } else if (htmlInfo.isSymbolicLink() || !htmlInfo.isFile()) {
+          warnings.push(`Report "${runId}" report.html is not a regular file.`)
+        }
+      } catch (error) {
+        warnings.push(
+          `Report "${runId}" report.html could not be inspected: ${sentence(errorMessage(error))}`
+        )
+      }
     }
     const assetsDir = join(reportDir, REPORT_ASSETS_DIR)
-    const assetsInfo = await lstatIfPresent(assetsDir).catch(() => null)
-    if (assetsInfo && (assetsInfo.isSymbolicLink() || !assetsInfo.isDirectory())) {
-      warnings.push(`Report "${runId}" assets path is not a regular directory.`)
+    try {
+      const assetsInfo = await lstatIfPresent(assetsDir)
+      if (assetsInfo && (assetsInfo.isSymbolicLink() || !assetsInfo.isDirectory())) {
+        warnings.push(`Report "${runId}" assets path is not a regular directory.`)
+      }
+    } catch (error) {
+      warnings.push(
+        `Report "${runId}" assets path could not be inspected: ${sentence(errorMessage(error))}`
+      )
     }
     reports.push({
       id: `reports/${runId}`,
+      kind: classified.kind,
+      tool: classified.manifest.tool,
       runId,
-      title: parsed.title.slice(0, MAX_REPORT_TITLE_LENGTH),
-      createdAt: parsed.createdAt.slice(0, 64),
-      serverVersion: parsed.serverVersion.slice(0, 64),
-      machine: parsed.machine.slice(0, 64),
-      videoStandard: parsed.videoStandard.slice(0, 64),
-      summary,
+      title: classified.manifest.title.slice(0, MAX_REPORT_TITLE_LENGTH),
+      status: classified.manifest.status,
+      ok: classified.manifest.ok,
+      createdAt: classified.manifest.createdAt.slice(0, 64),
+      serverVersion: classified.manifest.serverVersion.slice(0, 64),
+      build: classified.manifest.build,
+      machine: (classified.manifest.machine ?? 'unknown').slice(0, 64),
+      videoStandard: (classified.manifest.videoStandard ?? 'unknown').slice(0, 64),
+      summary: classified.manifest.summary,
       reportDir,
       reportHtmlPath: htmlPath,
       reportJsonPath: jsonPath,
@@ -2144,11 +3201,24 @@ export async function pruneTestReports(
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue
     const runId = entry.name
-    if (!SAFE_RUN_ID.test(runId)) continue
+    if (!isSafeBundleRunId(runId)) continue
     const reportDir = join(reportsDir, runId)
     const jsonPath = join(reportDir, REPORT_JSON_NAME)
-    const info = await lstatIfPresent(jsonPath).catch(() => null)
-    if (!info || info.isSymbolicLink() || !info.isFile() || info.size > MAX_REPORT_JSON_BYTES) {
+    let info: Stats | null
+    try {
+      info = await lstatIfPresent(jsonPath)
+    } catch (error) {
+      result.warnings.push(
+        `Could not inspect report "${runId}" report.json for pruning: ${sentence(errorMessage(error))}`
+      )
+      continue
+    }
+    if (
+      !info ||
+      info.isSymbolicLink() ||
+      !info.isFile() ||
+      info.size > MAX_REPORT_JSON_COMPACT_BYTES
+    ) {
       continue
     }
     let parsed: unknown
@@ -2157,17 +3227,16 @@ export async function pruneTestReports(
     } catch {
       continue
     }
+    const classified = classifyReportManifest(parsed, `reports/${runId}/${REPORT_JSON_NAME}`)
     if (
-      !isRecord(parsed) ||
-      parsed.schemaVersion !== TEST_REPORT_SCHEMA_VERSION ||
-      parsed.runId !== runId ||
-      !isRecord(parsed.artifacts) ||
-      parsed.artifacts.html !== `reports/${runId}/${REPORT_HTML_NAME}` ||
-      parsed.artifacts.json !== `reports/${runId}/${REPORT_JSON_NAME}`
+      classified.kind === null ||
+      classified.manifest === null ||
+      !isPrunableReportKind(classified.kind) ||
+      classified.manifest.runId !== runId
     ) {
       continue
     }
-    const createdMs = typeof parsed.createdAt === 'string' ? Date.parse(parsed.createdAt) : NaN
+    const createdMs = Date.parse(classified.manifest.createdAt)
     recognized.push({
       runId,
       reportDir,
@@ -2183,7 +3252,15 @@ export async function pruneTestReports(
     const beyondCount = index >= maxCount
     if (!tooOld && !beyondCount) continue
     if (!lexicalInside(reportsDir, report.reportDir)) continue
-    const info = await lstatIfPresent(report.reportDir).catch(() => null)
+    let info: Stats | null
+    try {
+      info = await lstatIfPresent(report.reportDir)
+    } catch (error) {
+      result.warnings.push(
+        `Could not inspect report "${report.runId}" for pruning: ${sentence(errorMessage(error))}`
+      )
+      continue
+    }
     if (!info || info.isSymbolicLink() || !info.isDirectory()) continue
     if (!(await realInside(reportsDir, report.reportDir))) {
       result.warnings.push(

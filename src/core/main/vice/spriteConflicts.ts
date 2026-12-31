@@ -7,8 +7,19 @@ import type { ArtifactStore } from './artifacts'
 import { verifyBuildArtifact } from './buildStore'
 import type { CheckpointOptions, ViceRegisterMap } from './client'
 import { rasterCondition } from './conditions'
+import {
+  createOwnedCheckpoint,
+  deleteOwnedCheckpoint,
+  supportsRunToEntry,
+  type InternalCheckpointOwner
+} from './checkpoints'
 import { machineProfile, type VideoStandard } from './machineProfiles'
-import { decodeVicState, type VicState } from './state/vic'
+import {
+  decodeVicState,
+  isVicCharacterRomWindow,
+  vicCharacterRomAddress,
+  type VicState
+} from './state/vic'
 import type { StopInfo, ViceSessionStartOptions } from './session'
 
 export const MIN_SPRITE_CONFLICT_FRAMES = 1
@@ -45,7 +56,6 @@ const VISIBLE_HEIGHT_24_ROW = 192
 const PAL_X_COORDINATE_LIMIT = 504
 const NTSC_X_COORDINATE_LIMIT = 512
 const Y_COORDINATE_LIMIT = 256
-const CHARACTER_ROM_BASE = 0xd000
 
 const SPRITE_CONFLICTS_TIMEOUT_FLOOR_MS = 10_000
 const SPRITE_CONFLICTS_TIMEOUT_MARGIN_MS = 10_000
@@ -364,9 +374,16 @@ export interface SpriteConflictSession {
   readMemory(start: number, end: number, io?: boolean): Promise<number[]>
   readMemoryBank(bank: string, start: number, end: number): Promise<Buffer | number[]>
   setCheckpoint(options: CheckpointOptions): Promise<number>
-  setCondition(checkpoint: number, expression: string): Promise<void>
+  createInternalCheckpoint?(
+    owner: InternalCheckpointOwner,
+    options: CheckpointOptions,
+    options2?: { rearmable?: boolean; meta?: Record<string, unknown> }
+  ): Promise<number>
+  deleteInternalCheckpoint?(checkpoint: number, owner: InternalCheckpointOwner): Promise<void>
   removeBreakpoint(checkpoint: number): Promise<void>
+  setCondition(checkpoint: number, expression: string): Promise<void>
   waitForStop(timeoutMs?: number): Promise<StopInfo>
+  runToEntry?(timeoutMs?: number): Promise<{ pc: number; registers: ViceRegisterMap }>
   run(): Promise<void>
 }
 
@@ -609,20 +626,6 @@ export function spriteVisibleRect(videoStandard: VideoStandard, rsel = true): Sp
 
 function xCoordinateLimit(videoStandard: VideoStandard): number {
   return videoStandard === 'NTSC' ? NTSC_X_COORDINATE_LIMIT : PAL_X_COORDINATE_LIMIT
-}
-
-/**
- * True when a VIC data fetch in bank 0 (`$0000-$3fff`) or bank 2
- * (`$8000-$bfff`) at offset `$1000-$1fff` sees the character ROM instead of
- * underlying RAM. Mirrors the live charset mapping in control.ts.
- */
-function inVicCharacterRomWindow(address: number): boolean {
-  const bankBase = address & 0xc000
-  return (bankBase === 0x0000 || bankBase === 0x8000) && (address & 0x3000) === 0x1000
-}
-
-function characterRomAddress(address: number): number {
-  return CHARACTER_ROM_BASE + (address & 0x0fff)
 }
 
 /** Deterministic raster line sample points for one frame. */
@@ -1952,7 +1955,7 @@ export async function runSpriteConflicts(
   const ownsSession = request.target === 'isolated'
   const alignAfterEntry =
     ownsSession && request.machine === 'c64' && request.runAddress !== undefined
-  const toDelete = new Set<number>()
+  const toDelete = new Map<number, InternalCheckpointOwner>()
   const stopWarnings: string[] = []
   const ddrWarnings = new Set<string>()
   const sampledRsel = { value: true }
@@ -1981,21 +1984,21 @@ export async function runSpriteConflicts(
     try {
       const id = await awaitWithinDeadline(
         () => {
-          pending = session!.setCheckpoint(options)
+          pending = createOwnedCheckpoint(session!, 'sprite', options, { rearmable: true })
           return pending
         },
         deadline,
         budgetMs,
         detail
       )
-      toDelete.add(id)
+      toDelete.set(id, 'sprite')
       return id
     } catch (error) {
       if (pending !== undefined) {
         void pending.then(
           async (lateId) => {
             try {
-              await session?.removeBreakpoint(lateId)
+              await deleteOwnedCheckpoint(session!, 'sprite', lateId)
             } catch {
               // The stopped temporary session drops its checkpoints.
             }
@@ -2027,6 +2030,7 @@ export async function runSpriteConflicts(
             headless: true,
             textMonitor: false,
             videoStandard: request.videoStandard === 'PAL' ? 'pal' : 'ntsc',
+            crop: 'standard',
             build: request.build,
             ...(request.buildStore !== undefined ? { buildStore: request.buildStore } : {}),
             ...(request.runAddress !== undefined ? { runAddress: request.runAddress } : {}),
@@ -2045,15 +2049,29 @@ export async function runSpriteConflicts(
       if (useEntryBreakpoint) {
         const entryCheckpoint = session.checkpoint
         if (entryCheckpoint !== undefined) {
-          toDelete.add(entryCheckpoint)
-          await waitForEntryStop(session, entryCheckpoint, deadline, budgetMs)
-          await awaitWithinDeadline(
-            () => session!.removeBreakpoint(entryCheckpoint),
-            deadline,
-            budgetMs,
-            'removing the program entry checkpoint'
-          )
-          toDelete.delete(entryCheckpoint)
+          toDelete.set(entryCheckpoint, 'entry')
+          if (supportsRunToEntry(session)) {
+            try {
+              await awaitWithinDeadline(
+                () => session!.runToEntry!(Math.max(1, deadline - Date.now())),
+                deadline,
+                budgetMs,
+                'waiting for the program entry'
+              )
+            } finally {
+              // runToEntry owns entry cleanup on both success and failure.
+              toDelete.delete(entryCheckpoint)
+            }
+          } else {
+            await waitForEntryStop(session, entryCheckpoint, deadline, budgetMs)
+            await awaitWithinDeadline(
+              () => deleteOwnedCheckpoint(session!, 'entry', entryCheckpoint),
+              deadline,
+              budgetMs,
+              'removing the program entry checkpoint'
+            )
+            toDelete.delete(entryCheckpoint)
+          }
         }
       }
       await awaitWithinDeadline(
@@ -2266,8 +2284,8 @@ export async function runSpriteConflicts(
         }
         let cached = spriteDataCache.get(dataAddress)
         if (!cached) {
-          const characterRom = inVicCharacterRomWindow(dataAddress)
-          const readAddress = characterRom ? characterRomAddress(dataAddress) : dataAddress
+          const characterRom = isVicCharacterRomWindow(dataAddress)
+          const readAddress = characterRom ? vicCharacterRomAddress(dataAddress) : dataAddress
           const readBank = characterRom ? 'rom' : 'ram'
           try {
             const bytes = await awaitWithinDeadline(
@@ -2427,7 +2445,7 @@ export async function runSpriteConflicts(
     const checkpointDeadline = ownsSession
       ? cleanupDeadline - CLEANUP_STOP_RESERVE_MS
       : cleanupDeadline
-    for (const id of [...toDelete].reverse()) {
+    for (const [id, owner] of [...toDelete].reverse()) {
       const left = checkpointDeadline - Date.now()
       if (left <= 0) {
         if (cleanupFailure === undefined) {
@@ -2436,7 +2454,7 @@ export async function runSpriteConflicts(
         break
       }
       try {
-        await awaitWithinTimeout(left, () => session!.removeBreakpoint(id))
+        await awaitWithinTimeout(left, () => deleteOwnedCheckpoint(session!, owner, id))
       } catch (error) {
         if (error instanceof CleanupTimeoutError) {
           if (cleanupFailure === undefined) {

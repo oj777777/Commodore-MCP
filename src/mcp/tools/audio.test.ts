@@ -8,18 +8,23 @@ import type { AudioRecordResult } from '../../core/main/vice/audio'
 import type { ViceClient } from '../../core/main/vice/client'
 import type { ViceSession } from '../../core/main/vice/session'
 import type { McpSession } from '../session'
+import { NO_VICE_SESSION_MESSAGE } from '../../core/main/vice/sessionErrors'
 import { sidAudioRecordTool, type SidAudioToolDeps } from './audio'
 import type { McpToolContext } from './types'
 
 const RESULT: AudioRecordResult = {
   path: '/artifacts/audio/audio-20261214-120000-abcdef.wav',
-  seconds: 10 / 50.125,
+  seconds: 17640 / 176400,
   frames: 10,
+  nominalSeconds: 10 / 50.125,
   sampleRate: 44100,
   channels: 2,
   bytes: 17640,
+  sampleFrames: 4410,
+  nominalSampleFrames: Math.round((10 * 44100) / 50.125),
+  preambleSamples: 4410 - Math.round((10 * 44100) / 50.125),
   snapshotUsed: '/artifacts/snapshots/demo.vsf',
-  warnings: []
+  warnings: ['actual-duration-differs-from-nominal']
 }
 
 interface Harness {
@@ -161,18 +166,31 @@ describe('sid_audio_record parsing', () => {
 })
 
 describe('sid_audio_record execution', () => {
-  test('requires a live VICE session before doing any work', async () => {
+  test('idle session reports call run first before capability checks', async () => {
     for (const state of ['idle', 'error'] as const) {
       const h = makeHarness({ state })
       try {
         await expect(
           toolFor(h).execute(toolFor(h).parse({ frames: 1 }), h.context)
-        ).rejects.toThrow('No VICE session is running. Call run first.')
+        ).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
         expect(h.dumpSnapshot).not.toHaveBeenCalled()
         expect(h.recordSidAudio).not.toHaveBeenCalled()
       } finally {
         h.cleanup()
       }
+    }
+  })
+
+  test('raw VICE errors never surface', async () => {
+    const h = makeHarness({ state: 'idle' })
+    h.dumpSnapshot.mockRejectedValue(new Error('ERROR -- Wrong syntax'))
+    try {
+      const rejection = toolFor(h).execute(toolFor(h).parse({ frames: 1 }), h.context)
+      await expect(rejection).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+      await expect(rejection).rejects.not.toThrow(/ERROR --/)
+      expect(h.dumpSnapshot).not.toHaveBeenCalled()
+    } finally {
+      h.cleanup()
     }
   })
 

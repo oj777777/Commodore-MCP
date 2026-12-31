@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
 import type { MachineId } from '../../../shared/types'
+import type { SidModel } from '../cpuFlags'
 import type { VideoStandard } from '../machineProfiles'
+
+export type SidStateModel = SidModel | 'unknown'
 
 export interface SidVoice {
   frequency: number
@@ -32,7 +35,7 @@ export interface SidState {
   supported: boolean
   machine: MachineId
   reason?: string
-  model: '6581' | '8580' | 'unknown'
+  model: SidStateModel
   clockHz: number
   voices: SidVoice[]
   filter: {
@@ -153,9 +156,11 @@ export function decodeSidState(
         : (volumeMode & 0x10) !== 0
           ? 'low'
           : 'off'
-  // The 6581 and 8580 use different cutoff ranges; an unknown model deliberately
-  // uses the 6581 approximation so the value stays on a documented curve.
-  const cutoffHz = model === '8580' ? (cutoff / 2047) * 12500 : 30 + 5.8 * cutoff
+  // The 6581 and 8580 use different cutoff ranges; the 8580 digiboost board
+  // keeps the 8580 filter curve, and an unknown model deliberately uses the
+  // 6581 approximation so the value stays on a documented curve.
+  const is8580Family = model === '8580' || model === '8580-digiboost'
+  const cutoffHz = is8580Family ? (cutoff / 2047) * 12500 : 30 + 5.8 * cutoff
 
   const raw: Record<string, number> = {}
   for (let offset = 0; offset < REGISTER_COUNT; offset += 1) {

@@ -2,14 +2,50 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  parseActiveFrameBudgetConfigBlock,
   parseFrameBudgetMarker,
   projectConfigSchema,
+  type ActiveBudgetSpec,
+  type ActiveSubsystemSpec,
   type FrameBudgetMarker,
   type ProjectConfig
 } from '../../shared/types'
 import { ProjectError } from './manager'
 
 export const CONFIG_FILE_NAME = 'commodore-studio.json'
+
+export interface FrameBudgetConfigView {
+  mode?: 'period' | 'active'
+  marker?: FrameBudgetMarker
+  subsystems?: ActiveSubsystemSpec[]
+  budgets?: ActiveBudgetSpec[]
+  includeVicDmaEstimate?: boolean
+}
+
+/**
+ * Return the validated project frame-budget configuration view, keeping the
+ * existing period marker and additive active fields separate for the resolver.
+ */
+export function frameBudgetConfigFromConfig(
+  config: ProjectConfig | null | undefined
+): FrameBudgetConfigView {
+  const frameBudget = config?.testing?.frameBudget
+  if (frameBudget === undefined) return {}
+  const view: FrameBudgetConfigView = {}
+  if (frameBudget.mode !== undefined) view.mode = frameBudget.mode
+  if (frameBudget.marker !== undefined) {
+    view.marker = parseFrameBudgetMarker(frameBudget.marker)
+  }
+  if (frameBudget.active !== undefined) {
+    const active = parseActiveFrameBudgetConfigBlock(frameBudget.active)
+    view.subsystems = active.subsystems
+    view.budgets = active.budgets
+    if (active.includeVicDmaEstimate !== undefined) {
+      view.includeVicDmaEstimate = active.includeVicDmaEstimate
+    }
+  }
+  return view
+}
 
 /**
  * Return the validated project-configured frame-budget marker, if present.

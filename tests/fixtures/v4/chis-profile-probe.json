@@ -1,0 +1,174 @@
+{
+  "viceVersion": "3.9",
+  "observationSource": "VICE 3.9 x64sc real-binary probe observation",
+  "seed": {
+    "program": "* = $0801\n    .word next, 10\n    .byte $9e\n    .text \"2064\"\n    .byte 0\nnext:\n    .word 0\n* = $0810\nstart:\n    sei\n    lda #$00\n    sta $c000\nloop:\n    inc $0400,x\n    lda #$00\n    nop\n    nop\n    bit $00\n    sta $c000\n    jmp loop\n",
+    "asmSha256": "5de1dcb96f83c14924b9cb1a9487826b50488eef58a7836ac944a521b581e133",
+    "prgSha256": "c9c1a735985e064e867e8a513471dee3b7535c94f72be570318e0ebbb1cab8b6",
+    "deterministicSeeds": {
+      "loadAddress": 2049,
+      "entryAddress": 2064,
+      "loopAddress": 2070,
+      "incAddress": 1024,
+      "writeAddress": 49152,
+      "initialX": 0,
+      "viceSeed": 1,
+      "autostartDelaySeconds": 0,
+      "autostartDelayRandom": false,
+      "palCyclesPerLine": 63,
+      "palLinesPerFrame": 312,
+      "palCyclesPerFrame": 19656,
+      "maxInstructionSpanCycles": 7
+    }
+  },
+  "cpuHistoryBinaryCommand": {
+    "command": 134,
+    "commandHex": "0x86",
+    "supported": false,
+    "errorCode": 131,
+    "errorCodeHex": "0x83",
+    "error": "unknown command",
+    "evidence": "VICE 3.9 x64sc binary monitor request 0x86 with an 8-byte zero body returned error code 0x83 (unknown command) with empty body; VICE 3.9 exposes CPU history only through the text-monitor `chis` command.",
+    "rawResponse": "command=0x86 requestBody=[0,0,0,0,0,0,0,0] responseError=131 (0x83) responseBodyLength=0 bodyHex=\"\""
+  },
+  "chisCaps": {
+    "command": "chis <count>",
+    "defaultRows": 8192,
+    "explicitRowsRequestedAboveCap": 100000,
+    "explicitRowsReturned": 22624,
+    "sidecarByteLimit": 1048576,
+    "drainChunkRows": 4096,
+    "evidence": "VICE 3.9 `chis` (no count) returned 8192 rows / 647,167 body bytes (prompt stripped); `chis 4096` returned 4096 rows / 323,583 body bytes; `chis 4097` 4097 rows / 323,662 body bytes; `chis 10000` 10000 rows / 789,999 body bytes; `chis 20000` 20000 rows / 1,579,999 body bytes (> 1 MiB); `chis 100000` and `chis 500000` returned the full available VICE history buffer of 22,624 rows / 1,787,295 body bytes (1,787,306 raw bytes including the trailing prompt; timestamp span 78,617 cycles, about four PAL frames). The 1 MiB (1,048,576 byte) limit is the text-monitor sidecar cap, so drain in chunks of <=4096 rows (observed 323,583 body bytes for 4096 rows; raw including prompt adds 11 bytes).",
+    "defaultBodyBytes": 647167,
+    "maxHistoryRows": 22624,
+    "maxHistoryBodyBytes": 1787295
+  },
+  "rawRows": [
+    ".C:0822  4C 16 08    JMP $0816      A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346377",
+    ".C:0816  FE 00 04    INC $0400,X    A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346380",
+    ".C:0819  A9 00       LDA #$00       A:00 X:00 Y:00 SP:f6 N.-..I..      5346387",
+    ".C:081b  EA          NOP            A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346389",
+    ".C:081c  EA          NOP            A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346391",
+    ".C:081d  24 00       BIT $00        A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346393",
+    ".C:081f  8D 00 C0    STA $C000      A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346396",
+    ".C:0822  4C 16 08    JMP $0816      A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346400",
+    ".C:0816  FE 00 04    INC $0400,X    A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346403",
+    ".C:0819  A9 00       LDA #$00       A:00 X:00 Y:00 SP:f6 N.-..I..      5346410",
+    ".C:081b  EA          NOP            A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346412",
+    ".C:081c  EA          NOP            A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346414",
+    ".C:081d  24 00       BIT $00        A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346416",
+    ".C:081f  8D 00 C0    STA $C000      A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346419",
+    ".C:0822  4C 16 08    JMP $0816      A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346423",
+    ".C:0816  FE 00 04    INC $0400,X    A:00 X:00 Y:00 SP:f6 ..-..IZ.      5346426"
+  ],
+  "instructionStartTimestamps": {
+    "semantics": "instruction-start",
+    "evidence": "Row timestamps are the cycle count at the start of each instruction: INC $0400,X at 5346403 -> LDA #$00 at 5346410 (delta 7 cycles for 7-cycle INC abs,X), LDA 5346410 -> NOP 5346412 (delta 2), NOP 5346412 -> NOP 5346414 (delta 2), STA 5346396 -> JMP 5346400 (delta 4), JMP 5346400 -> INC 5346403 (delta 3). Timestamps align with stopwatch/raster geometry (timestamp mod 19656 = line*63 + cycle); rows are not completion timestamps."
+  },
+  "spanGapSamples": {
+    "maxInstructionSpanCycles": 7,
+    "atCap": {
+      "deltaCycles": 7,
+      "attributed": true,
+      "rawRows": [
+        ".C:0816  FE 00 04    INC $0400,X    A:00 X:00 Y:00 SP:f6 ..-..IZ.      5318059",
+        ".C:0819  A9 00       LDA #$00       A:00 X:00 Y:00 SP:f6 ..-..I..      5318066"
+      ]
+    },
+    "overCap": {
+      "deltaCycles": 50,
+      "attributed": false,
+      "rawRows": [
+        ".C:0816  FE 00 04    INC $0400,X    A:00 X:00 Y:00 SP:f6 ..-..IZ.      5318404",
+        ".C:0819  A9 00       LDA #$00       A:00 X:00 Y:00 SP:f6 ..-..I..      5318454"
+      ]
+    },
+    "boundarySpanningInstruction": {
+      "startPc": 2070,
+      "startLine": 176,
+      "endLine": 177,
+      "deltaCycles": 7,
+      "carriedCycles": 7,
+      "outcome": "bucket-of-start-line",
+      "rawRows": [
+        ".C:0816  FE 00 04    INC $0400,X    A:00 X:00 Y:00 SP:f6 ..-..IZ.      5318266",
+        ".C:0819  A9 00       LDA #$00       A:00 X:00 Y:00 SP:f6 ..-..I..      5318273"
+      ]
+    }
+  },
+  "staleHistoryAfterRestore": {
+    "stale": true,
+    "evidence": "Snapshot saved while stopped in the loop; after redirecting PC to a NOP/JMP loop at $0900/$0901 and running, UNDUMP restored PC $0819 but `chis 6` still returned the six pre-restore $0900/$0901 rows (timestamps 5189169..5189182, e.g. `.C:0901  4C 00 09    JMP $0900 ... 5189169`) instead of snapshot-era rows. VICE 3.9 CPU history is not restored/cleared by UNDUMP; drain or ignore stale history after snapshot restore."
+  },
+  "profileFlat": {
+    "rawRows": {
+      "normalRun": {
+        "fce2": "      282,263  98.5%             0   0.0% fce2",
+        "resetDestination": "      282,263  98.5%             0   0.0% e422",
+        "outOfRangeSelf": "      564,526 197.1%       282,263  98.5% a7ed",
+        "root": "      286,424 100.0%             0   0.0% ROOT"
+      },
+      "jsrRun": {
+        "inRange": "      209,872  70.3%       209,872  70.3% 0817",
+        "outOfRangeSelf": "      597,328 200.0%        88,792  29.7% a7ed",
+        "resetDestination": "      298,664 100.0%             0   0.0% e422",
+        "fce2": "      298,664 100.0%             0   0.0% fce2",
+        "root": "      298,664 100.0%             0   0.0% ROOT"
+      },
+      "resetDuringProfile": {
+        "resetContext": "      336,957 100.0%        21,085   6.3% fce2",
+        "fd50": "      315,718  93.7%       315,718  93.7% fd50",
+        "root": "      336,957 100.0%             0   0.0% ROOT"
+      }
+    },
+    "rangeFilterExcludesFce2AndOutOfRange": true,
+    "profileResetBehavior": "`profile reset` is rejected with `ERROR -- Unexpected token`; `profile on` restarts and flushes profiling data (`profile flat` immediately after `profile on` shows ROOT 0 / -nan%). A reset during profiling attributes RESET context rows `fce2` and destination `e422` (graph: `[2] RST -> fce2`, `[3] e39a -> e422`); range filtering must exclude these out-of-range contexts and `a7ed`.",
+    "evidence": "VICE 3.9 x64sc `profile on` / `profile flat 500` raw rows observed (trailing column padding trimmed): normal loop run had fce2/e422/ROOT contexts plus out-of-range a7ed; reset-during-profile run had resetContext fce2 (self 21,085), fd50 and ROOT; JSR-loop run had in-range context 0817 alongside a7ed/e422/fce2/ROOT. Graph showed `[1] START`, `[2] RST -> fce2`, `[3] e39a -> e422`, `[4] a7e7 -> a7ed`, `[6] IRQ -> ff48`. `profile flat` percentages are call-context percentages, not instruction-PC attribution."
+  },
+  "entryStopAlignment": {
+    "deterministic": true,
+    "evidence": "With deterministic VICE flags `-seed 1 -autostart-delay 0 +autostart-delay-random`, two fresh runs stopped at entry PC $0810 with identical registers and raster phase LIN=69 CYC=47; after line-250 boundary alignment and 2 warmup + 4 measured complete frames both runs produced identical registers, full 64 KiB RAM SHA-256 f8bc84cb45e41aba3a74d6bd8153e8a4fe9410c0cdcdcba3845938579afeb10c and normalized 32-row chis SHA-256 ddf65c69e9262370dc008bf459c03d63d1232733385a57f7a514ca1870c4921b. Without the seed and random-delay flags, VICE 3.9 entry stop raster phase varied (LIN 18..301) and RAM init differed."
+  },
+  "checkpointSemantics": {
+    "nestedConditions": true,
+    "multipleConditionFrames": true,
+    "sameAddressRepeatedHits": true,
+    "observedOrder": [
+      "0x63 resumed",
+      "0x11 checkpoint-info hit frame(s) in checkpoint-ID order",
+      "0x31 registers",
+      "0x62 stopped"
+    ],
+    "evidence": "VICE 3.9 accepted nested condition `(A == $00) && ((X == $00) || (Y == $01))` on checkpoint $081c and stopped at PC $081c. Two stop checkpoints at $0819 with conditions `A == $00` and `X == $00` both emitted 0x11 hit frames in checkpoint-ID/creation order ([#1,#2]) with one 0x62 stopped; raw event order per stop was 0x63 resumed -> 0x11 hit frame(s) -> 0x31 registers -> 0x62 stopped. Same-address exec checkpoint $0810 stopped three times at PC $0810 with hitCount=3. Creation-order rerun saved in task-3-evidence-rerun.json: endCreatedFirst created [end#1,start#2] emitted [{id:1,role:end},{id:2,role:start}]; startCreatedFirst created [start#1,end#2] emitted [{id:1,role:start},{id:2,role:end}]. Therefore VICE emits hit frames in checkpoint-ID/creation order and does NOT guarantee semantic close-before-open; host side must close before open on tied timestamps.",
+    "viceGuaranteesCloseBeforeOpen": false,
+    "hostCloseBeforeOpenRequired": true,
+    "creationOrderProbes": {
+      "endCreatedFirst": {
+        "created": ["end#1", "start#2"],
+        "emitted": ["end#1", "start#2"]
+      },
+      "startCreatedFirst": {
+        "created": ["start#1", "end#2"],
+        "emitted": ["start#1", "end#2"]
+      }
+    }
+  },
+  "markerOverhead": {
+    "measured": {
+      "unmarkedMs": 1980.25,
+      "markedMs": 18858.13,
+      "overheadPercent": 852.31
+    },
+    "evidence": "Measured VICE 3.9 loop throughput over two 1000 ms wall windows each: unmarked 1,012,131 cycles / 1,013.89 ms and 1,003,236 cycles / 1,016.51 ms (992,603.6 cycles/s); with 7 non-stopping exec checkpoints armed on all hot-loop instruction addresses $0810,$0813,$0815,$0816,$0817,$0819,$081c: 110,851 cycles / 1,088.96 ms and 118,390 cycles / 1,109.90 ms (104,230.9 cycles/s). Derived fixed 100-frame times from those measured rates: unmarkedMs 1980.25, markedMs 18858.13 (time increase 852.31%, throughput loss 89.50%). Saved rerun host stop/resume round-trip probe: 100 stops at $0819 took 21.0016 ms total (0.210016 ms/stop); dense hot-loop markers are high overhead and active markers must stay sparse.",
+    "hostStopRoundTrip": {
+      "stops": 100,
+      "totalMs": 21.0016,
+      "msPerStop": 0.210016
+    }
+  },
+  "markerRuling": {
+    "supported": ["pc", "memoryWrite"],
+    "nonGoals": ["raster", "cycle"],
+    "statement": "v4 active-marker engine supports only `pc` and `memoryWrite` markers; raster and cycle boundary markers are explicit non-goals (frame boundary and raster geometry timestamps remain)."
+  }
+}

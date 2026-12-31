@@ -9,6 +9,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,7 +20,8 @@ import { afterEach, describe, expect, test } from 'vitest'
 import { requireViceWhenDemanded } from '../core/tests/helpers/viceCapability'
 import { withViceLock } from '../core/tests/helpers/viceLock'
 import { loadConfig } from '../core/main/project/config'
-import { parseGameplayScenario, type GameplayTestResult } from '../core/main/vice/gameplay'
+import { type GameplayTestResult } from '../core/main/vice/gameplay'
+import { compileGameplayScenario } from '../core/main/vice/scenarioCompiler'
 import {
   parsePerformanceBaselineManifest,
   type PerformanceCompareResult
@@ -28,6 +30,7 @@ import { parseInputReplayJson } from '../core/main/vice/replay'
 import { parseVisualManifest, type VisualBaselineManifest } from '../core/main/vice/visualRegression'
 import type { BuildIdentity } from '../core/shared/types'
 import { McpSession } from './session'
+import { SERVER_VERSION } from './version'
 import { buildToolRegistry } from './tools/registry'
 import type { McpToolContext, McpToolDef } from './tools/types'
 
@@ -90,7 +93,7 @@ function runSampleHelperScript(body: string): {
 
 describe('sample project manifests and artifacts', () => {
   test('report run id extraction is portable across POSIX and Windows report paths', () => {
-    const runId = 'orbit-scoop-sample-20261216-125619-3819372b'
+    const runId = 'orbit-scoop-v4-sample'
     expect(reportRunId(join('/tmp', 'reports', runId))).toBe(runId)
     expect(reportRunId(`C:\\temp\\reports\\${runId}`, win32.basename)).toBe(runId)
   })
@@ -114,22 +117,46 @@ describe('sample project manifests and artifacts', () => {
     expect(source.toLowerCase()).not.toContain('space invaders')
   })
 
-  test('scenario is a valid deterministic gameplay scenario without skipped checks', () => {
-    const scenario = parseGameplayScenario(
-      readJson(join(SAMPLE, 'tests', 'scenarios', 'gameplay.json'))
-    )
-    expect(scenario.schemaVersion).toBe(1)
-    expect(scenario.name).toBe('orbit-scoop-catch')
-    const ops = scenario.steps.map((step) => step.op)
-    for (const required of ['waitFrames', 'assert', 'capture', 'joystick', 'label']) {
+  test('scenario is a valid deterministic v2 gameplay scenario with ready, repeat and memoryHash', () => {
+    const raw = readJson<{
+      schemaVersion: number
+      ready?: { frames?: number }
+      steps: Array<{
+        op: string
+        assertion?: { kind?: string }
+        count?: number
+        body?: Array<{ op: string; assertion?: { kind?: string; expected?: string } }>
+      }>
+    }>(join(SAMPLE, 'tests', 'scenarios', 'gameplay.json'))
+    expect(raw.schemaVersion).toBe(2)
+    expect(raw.ready).toEqual({ frames: 5 })
+    const ops = raw.steps.map((step) => step.op)
+    for (const required of ['assert', 'capture', 'joystick', 'waitFrames', 'label', 'repeat']) {
       expect(ops).toContain(required)
     }
     expect(ops).not.toContain('keyboard')
-    expect(scenario.steps.length).toBeLessThanOrEqual(1000)
     expect(
-      scenario.steps.some((step) => step.op === 'assert' && step.assertion.kind === 'memory')
+      raw.steps.some((step) => step.op === 'assert' && step.assertion?.kind === 'memory')
     ).toBe(true)
-    expect(JSON.stringify(scenario)).toContain('"screenText"')
+    const repeat = raw.steps.find((step) => step.op === 'repeat')
+    expect(repeat?.count).toBe(2)
+    expect(repeat?.body?.[0]).toMatchObject({
+      op: 'assert',
+      assertion: {
+        kind: 'memoryHash',
+        expected: '114dabc2519e749603f1227261017b641ac475ca9d4a1ffaa12ee8176118aea7'
+      }
+    })
+    expect(JSON.stringify(raw)).toContain('"screenText"')
+    const compiled = compileGameplayScenario({
+      scenario: raw,
+      schemaVersion: 2,
+      flags: { maxFrames: 1200 }
+    })
+    expect(compiled.schemaVersion).toBe(2)
+    expect(compiled.ready).toMatchObject({ frames: 5 })
+    expect(compiled.compiledSteps).toBe(13)
+    expect(compiled.steps).toHaveLength(13)
   })
 
   test('replay, visual baseline and pinned performance baseline share one verified build', () => {
@@ -182,7 +209,7 @@ describe('sample project manifests and artifacts', () => {
     )
     expect(benchmark.build.buildId).toBe(replay.build.buildId)
     expect(benchmark.build.prgSha256).toBe(replay.build.prgSha256)
-    expect(benchmark.serverVersion).toBe('3.0.0')
+    expect(benchmark.serverVersion).toBe(SERVER_VERSION)
     expect(benchmark.viceVersion).toBe('3.9.0')
     expect(benchmark.videoStandard).toBe('PAL')
     expect(benchmark.workload).toMatchObject({ kind: 'frames', frames: 120, warmupFrames: 2 })
@@ -198,6 +225,21 @@ describe('sample project manifests and artifacts', () => {
     const pinned = readFileSync(pinnedPath)
     expect(pinned.length).toBe(benchmark.pinnedPrg.bytes)
     expect(sha256(pinned)).toBe(benchmark.pinnedPrg.sha256)
+    expect(benchmark.pinnedPrg.sha256).toBe(
+      '207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153'
+    )
+    expect(baselinePng.length).toBeGreaterThan(0)
+    expect(sha256(baselinePng)).toBe(
+      '6fb2e4ef157ba16b69eb61b0fd183c415e5e6ddf5c382d321f6dc74be15a90a3'
+    )
+    const rawReplay = readJson<Record<string, unknown>>(
+      join(SAMPLE, 'tests', 'replays', 'orbit-demo.json')
+    )
+    expect(rawReplay.cropMode).toBeUndefined()
+    expect(rawReplay.build).toMatchObject({
+      buildId: 'a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750',
+      prgSha256: '207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153'
+    })
   })
 
   test('committed test report is self-contained, JavaScript-free and hash-consistent', () => {
@@ -206,7 +248,7 @@ describe('sample project manifests and artifacts', () => {
       schemaVersion: number
       runId: string
       serverVersion: string
-      build: { primary: { buildId: string; prgSha256: string } | null }
+      build: { buildId: string; prgSha256: string }
       results: Array<{ tool: string; ok: boolean; warnings: string[]; summary: string }>
       summary: { total: number; pass: number; fail: number; warn: number }
       artifacts: {
@@ -228,10 +270,11 @@ describe('sample project manifests and artifacts', () => {
       readFileSync(join(SAMPLE, 'tests', 'replays', 'orbit-demo.json'))
     )
     expect(manifest.schemaVersion).toBe(1)
+    expect(manifest.runId).toBe('orbit-scoop-v4-sample')
     expect(manifest.runId).toBe(reportRunId(reportDir))
     expect(manifest.runId).not.toMatch(/[\\/]/)
-    expect(manifest.serverVersion).toBe('3.0.0')
-    expect(manifest.build.primary).toMatchObject({
+    expect(manifest.serverVersion).toBe(SERVER_VERSION)
+    expect(manifest.build).toMatchObject({
       buildId: replay.build.buildId,
       prgSha256: replay.build.prgSha256
     })
@@ -245,7 +288,7 @@ describe('sample project manifests and artifacts', () => {
     expect(
       manifest.results.find((entry) => entry.tool === 'performance_regression')?.warnings
     ).not.toHaveLength(0)
-    expect(manifest.summary).toMatchObject({ total: 4, pass: 3, fail: 0, warn: 1 })
+    expect(manifest.summary).toMatchObject({ total: 4, pass: 2, fail: 0, warn: 2 })
 
     const htmlPath = join(reportDir, 'report.html')
     expect(existsSync(htmlPath)).toBe(true)
@@ -273,49 +316,60 @@ describe('sample project manifests and artifacts', () => {
     }
   })
 
-  test('run-sample export rewrites summary report paths before writing summary.json', () => {
-    const root = mkdtempSync(join(tmpdir(), 'orbit-scoop-export-'))
+  test('run-sample excludes committed reports and build output and rejects unsafe export targets', () => {
+    const root = mkdtempSync(join(tmpdir(), 'orbit-scoop-filter-'))
     tempDirs.push(root)
-    const reportDir = join(root, 'project', 'reports', 'run-1')
-    const outDir = join(root, 'exported')
+    const project = join(root, 'project')
+    const reportDir = join(project, 'reports', 'run-1')
     mkdirSync(join(reportDir, 'assets'), { recursive: true })
     writeFileSync(join(reportDir, 'report.html'), '<html></html>\n')
     writeFileSync(join(reportDir, 'report.json'), '{}\n')
     writeFileSync(join(reportDir, 'assets', 'image-1.png'), 'png')
-    const summary = {
-      schemaVersion: 1,
-      ok: true,
-      report: {
-        reportHtml: join(reportDir, 'report.html'),
-        reportJson: join(reportDir, 'report.json'),
-        assetsDir: join(reportDir, 'assets')
-      }
-    }
+    const fileTarget = join(root, 'not-a-directory')
+    writeFileSync(fileTarget, 'file\n')
+    const linkTarget = join(root, 'symlink-target')
+    const linkPath = join(root, 'link-dir')
+    mkdirSync(linkTarget)
+    symlinkSync(linkTarget, linkPath, 'dir')
     const scriptUrl = pathToFileURL(join(SAMPLE, 'scripts', 'run-sample.mjs')).href
     const result = runSampleHelperScript(`
-      import { writeExportSummary } from ${JSON.stringify(scriptUrl)}
-      const summary = ${JSON.stringify(summary)}
-      const returned = writeExportSummary(summary, ${JSON.stringify(reportDir)}, ${JSON.stringify(outDir)})
-      if (returned !== summary) process.exit(2)
-      process.stdout.write(JSON.stringify(returned))
+      import { join } from 'node:path'
+      import {
+        SAMPLE_REPORT_RUN_ID,
+        sampleProjectCopyFilter,
+        writeExportSummary
+      } from ${JSON.stringify(scriptUrl)}
+      if (SAMPLE_REPORT_RUN_ID !== 'orbit-scoop-v4-sample') process.exit(2)
+      const project = ${JSON.stringify(project)}
+      const excluded = [
+        join(project, 'reports'),
+        join(project, 'reports', 'run-1', 'report.json'),
+        join(project, 'build'),
+        join(project, 'build', 'main.prg')
+      ]
+      for (const source of excluded) {
+        if (sampleProjectCopyFilter(project, source)) process.exit(3)
+      }
+      for (const source of [
+        join(project, 'main.asm'),
+        join(project, 'tests', 'scenarios', 'gameplay.json')
+      ]) {
+        if (!sampleProjectCopyFilter(project, source)) process.exit(4)
+      }
+      const summary = { schemaVersion: 1, ok: true, report: {} }
+      for (const target of [${JSON.stringify(fileTarget)}, ${JSON.stringify(linkPath)}]) {
+        let failed = false
+        try {
+          writeExportSummary(summary, ${JSON.stringify(reportDir)}, target)
+        } catch (error) {
+          failed = /real directory|symlink|file/i.test(String(error))
+        }
+        if (!failed) process.exit(5)
+      }
+      process.stdout.write('ok')
     `)
     expect(result.status, result.stderr).toBe(0)
-    const printed = JSON.parse(result.stdout) as typeof summary & {
-      report: typeof summary.report & { exportDir?: string }
-    }
-    const written = readJson<typeof printed>(join(outDir, 'summary.json'))
-    expect(written.report).toEqual(printed.report)
-    expect(written.report.exportDir).toBe(outDir)
-    expect(written.report.reportHtml).toBe(join(outDir, 'report.html'))
-    expect(written.report.reportJson).toBe(join(outDir, 'report.json'))
-    expect(written.report.assetsDir).toBe(join(outDir, 'assets'))
-    for (const path of [
-      written.report.reportHtml,
-      written.report.reportJson,
-      written.report.assetsDir
-    ]) {
-      expect(existsSync(path), path).toBe(true)
-    }
+    expect(result.stdout).toBe('ok')
   })
 
   test('capture-showcase normalizes frames from decoded PNG dimensions and preserves 640x400', () => {
@@ -483,8 +537,9 @@ test.skipIf(!hasRealVice)(
         expect(gameplay.ok).toBe(true)
         expect(gameplay.build.buildId).toBe(build.buildId)
         expect(gameplay.scenario).toMatchObject({
-          stepsTotal: 12,
-          stepsPassed: 12,
+          schemaVersion: 2,
+          stepsTotal: 13,
+          stepsPassed: 13,
           stepsFailed: 0,
           stepsSkipped: 0
         })
@@ -545,20 +600,33 @@ test.skipIf(!hasRealVice)(
         expect(finished).toMatchObject({
           ok: true,
           runId,
-          summary: { total: 4, pass: 3, fail: 0, warn: 1 }
+          summary: { total: 4, pass: 2, fail: 0, warn: 2 }
         })
+        const startupBarrierWarning =
+          'Isolated gameplay startup barrier advanced 1 warmup frame to initialize RAM and registers before the scenario timeline; the barrier frame is not counted in framesAdvanced or maxFrames.'
+        expect(gameplay.warnings).toContain(startupBarrierWarning)
         const htmlPath = join(projectDir, 'reports', runId, 'report.html')
         const jsonPath = join(projectDir, 'reports', runId, 'report.json')
         expect(existsSync(htmlPath)).toBe(true)
         expect(existsSync(jsonPath)).toBe(true)
-        const report = readJson<{ runId: string; results: Array<{ tool: string }> }>(jsonPath)
+        const report = readJson<{
+          runId: string
+          summary: { total: number; pass: number; fail: number; warn: number }
+          results: Array<{ tool: string; warnings: string[] }>
+        }>(jsonPath)
         expect(report.runId).toBe(runId)
+        expect(report.summary).toMatchObject({ total: 4, pass: 2, fail: 0, warn: 2 })
         expect(report.results.map((entry) => entry.tool)).toEqual([
           'gameplay_test',
           'visual_regression',
           'input_replay',
           'performance_regression'
         ])
+        const resultsByTool = new Map(report.results.map((entry) => [entry.tool, entry]))
+        expect(resultsByTool.get('gameplay_test')?.warnings).toContain(startupBarrierWarning)
+        expect(resultsByTool.get('performance_regression')?.warnings.length).toBeGreaterThan(0)
+        expect(resultsByTool.get('visual_regression')?.warnings).toEqual([])
+        expect(resultsByTool.get('input_replay')?.warnings).toEqual([])
         const exportedAssets = walk(join(projectDir, 'reports', runId, 'assets'))
         expect(exportedAssets.length).toBeGreaterThanOrEqual(3)
       } finally {

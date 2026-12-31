@@ -1,6 +1,6 @@
 {
   "name": "commodore-studio-mcp",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "license": "GPL-3.0-or-later",
   "type": "commonjs",
   "main": "dist/main.js",

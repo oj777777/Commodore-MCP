@@ -25,10 +25,11 @@ const ASSERTION_LIMIT = 64
 const SEQUENCE_LIMIT = 4096
 
 const BYTE_MAX = 0xff
+const WORD_MAX = 0xffff
 const ADDRESS_MAX = 0xffff
 const DEFAULT_MASK = 0xff
 
-interface NormalisedAssertion {
+export interface NormalisedAssertion {
   address: number
   expected: number[]
   mask: number
@@ -49,14 +50,22 @@ function isIntegerInRange(value: number, min: number, max: number): boolean {
   return Number.isInteger(value) && value >= min && value <= max
 }
 
+/** Resolve the number of raw bytes a memory assertion expected value covers. */
+export function memoryAssertionLength(expected: number | readonly number[]): number {
+  if (Array.isArray(expected)) return expected.length
+  return typeof expected === 'number' && expected > BYTE_MAX ? 2 : 1
+}
+
 /**
  * Validate one assertion and normalise its expected value to a byte sequence.
- * Every failure is one actionable English sentence so the MCP client can show
- * it to the user unchanged.
+ * Numeric values 0..255 are one byte; 256..65535 are little-endian two-byte
+ * words. Every failure is one actionable English sentence so the MCP client
+ * can show it to the user unchanged.
  */
-function normaliseAssertion(assertion: MemoryAssertion, index: number): NormalisedAssertion {
-  const label = `Assertion ${index + 1}`
-
+export function normalizeMemoryAssertion(
+  assertion: MemoryAssertion,
+  label = 'Assertion'
+): NormalisedAssertion {
   if (!isIntegerInRange(assertion.address, 0, ADDRESS_MAX)) {
     throw new Error(`${label} has an invalid address; use an integer from 0 to 65535.`)
   }
@@ -64,6 +73,7 @@ function normaliseAssertion(assertion: MemoryAssertion, index: number): Normalis
   const rawExpected = assertion.expected
   const sequence = Array.isArray(rawExpected)
   let expected: number[]
+  let word = false
   if (sequence) {
     const values = rawExpected
     if (values.length < 1 || values.length > SEQUENCE_LIMIT) {
@@ -76,10 +86,15 @@ function normaliseAssertion(assertion: MemoryAssertion, index: number): Normalis
     }
     expected = [...values]
   } else {
-    if (!isIntegerInRange(rawExpected, 0, BYTE_MAX)) {
-      throw new Error(`${label} expected value must be an integer from 0 to 255.`)
+    if (!isIntegerInRange(rawExpected, 0, WORD_MAX)) {
+      throw new Error(`${label} expected value must be an integer from 0 to 65535.`)
     }
-    expected = [rawExpected]
+    if (rawExpected > BYTE_MAX) {
+      word = true
+      expected = [rawExpected & BYTE_MAX, (rawExpected >> 8) & BYTE_MAX]
+    } else {
+      expected = [rawExpected]
+    }
   }
 
   const last = assertion.address + expected.length - 1
@@ -87,7 +102,7 @@ function normaliseAssertion(assertion: MemoryAssertion, index: number): Normalis
     throw new Error(
       `${label} at $${assertion.address.toString(16).padStart(4, '0')} with ` +
         `${expected.length} expected byte${expected.length === 1 ? '' : 's'} exceeds $ffff; ` +
-        'move the address or shorten the sequence.'
+        'move the address or shorten the value or sequence.'
     )
   }
 
@@ -97,6 +112,11 @@ function normaliseAssertion(assertion: MemoryAssertion, index: number): Normalis
   }
   if (sequence && assertion.mask !== undefined) {
     throw new Error(`${label} cannot use mask with an expected sequence; mask one byte at a time.`)
+  }
+  if (word && assertion.mask !== undefined) {
+    throw new Error(
+      `${label} cannot use mask with a two-byte little-endian word; mask a single byte (0-255) only.`
+    )
   }
 
   const compare = assertion.compare ?? 'eq'
@@ -124,7 +144,10 @@ export async function evaluateAssertions(
 
   const results: AssertionResult[] = []
   for (const [index, assertion] of assertions.entries()) {
-    const { address, expected, mask, compare } = normaliseAssertion(assertion, index)
+    const { address, expected, mask, compare } = normalizeMemoryAssertion(
+      assertion,
+      `Assertion ${index + 1}`
+    )
     const end = address + expected.length - 1
     const bytes = await read(address, end)
     if (bytes.length < expected.length) {

@@ -5,6 +5,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'
 
 permissions:
   contents: read
@@ -13,6 +15,8 @@ jobs:
   verify:
     name: verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -38,6 +42,8 @@ jobs:
   real-vice:
     name: real VICE 3.9 (Linux)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -64,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           toolchain="$GITHUB_WORKSPACE/.ci-toolchain"
-          mkdir -p "$toolchain" /tmp/vice-src /tmp/tass-src "$HOME/.local/share/vice"
+          mkdir -p "$toolchain" /tmp/vice-src /tmp/tass-src "$HOME/.local/share/vice" test-results
           curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 900 -o /tmp/vice-3.9.tar.gz "$VICE_URL"
           printf '%s  %s\n' "$VICE_SHA256" /tmp/vice-3.9.tar.gz | sha256sum -c -
           tar -xzf /tmp/vice-3.9.tar.gz -C /tmp/vice-src --strip-components=1
@@ -81,19 +87,25 @@ jobs:
           cp 64tass "$toolchain/64tass"
           chmod +x "$toolchain/64tass"
           cp -R /tmp/vice-src/data/. "$HOME/.local/share/vice/"
-          "$toolchain/vice/bin/x64sc" --version
-          "$toolchain/64tass" --version
+          "$toolchain/vice/bin/x64sc" --version | tee test-results/vice-version.txt
+          "$toolchain/64tass" --version | tee -a test-results/vice-version.txt
 
-      - name: Verify with REQUIRE_VICE=1 and JUnit output
+      - name: Verify with REQUIRE_VICE=1, JUnit and JSON reporter output
         env:
           REQUIRE_VICE: '1'
           COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
           COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
           COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
           MCP_JUNIT_OUTPUT: test-results/junit.xml
+          MCP_JSON_OUTPUT: test-results/results.json
         run: |
           mkdir -p test-results
           npm run verify
+
+      - name: Check zero skipped required real-VICE tests
+        env:
+          REQUIRE_VICE: '1'
+        run: node scripts/check-required-tests.mjs --junit test-results/junit.xml --json test-results/results.json --root . --require-vice
 
       - name: Run sample game scenario and report on real VICE
         env:
@@ -109,5 +121,80 @@ jobs:
           name: real-vice-results
           if-no-files-found: error
           retention-days: 14
+          path: |
+            test-results/
+
+  heavy-vice:
+    name: nightly real VICE workloads (30k/180k/1e6 frames, 500-trial snapshot_fork, long SID compare, 50-cold waits)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install build dependencies for pinned toolchain
+        run: |
+          sudo apt-get update -o Acquire::Retries=5
+          sudo apt-get install -y --no-install-recommends build-essential flex bison texinfo dos2unix xa65 pkg-config file libpng-dev libpulse-dev libasound2-dev libsdl2-dev libsdl2-image-dev ca-certificates unzip curl -o Acquire::Retries=5
+
+      - name: Build pinned VICE 3.9 and 64tass 1.60.3243 from SHA-256 verified sources
+        env:
+          VICE_URL: https://sourceforge.net/projects/vice-emu/files/releases/vice-3.9.tar.gz/download
+          VICE_SHA256: 40202b63455e26b87ecc63eb5a52322c6fa3f57cab12acf0c227cf9f4daec370
+          TASS_URL: https://sourceforge.net/projects/tass64/files/source/64tass-1.60.3243-src.zip/download
+          TASS_SHA256: 9d83be3d23a2c55e085b7c7a7856c2f96080447ea120a6a8c21a217ed76427f0
+        run: |
+          set -euo pipefail
+          toolchain="$GITHUB_WORKSPACE/.ci-toolchain"
+          mkdir -p "$toolchain" /tmp/vice-src /tmp/tass-src "$HOME/.local/share/vice" test-results
+          curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 900 -o /tmp/vice-3.9.tar.gz "$VICE_URL"
+          printf '%s  %s\n' "$VICE_SHA256" /tmp/vice-3.9.tar.gz | sha256sum -c -
+          tar -xzf /tmp/vice-3.9.tar.gz -C /tmp/vice-src --strip-components=1
+          cd /tmp/vice-src
+          ./configure --prefix="$toolchain/vice" --enable-sdl2ui --disable-pdf-docs --disable-ffmpeg --disable-arch --without-libcurl --without-libieee1284 --disable-catweasel --disable-parsid
+          make -j"$(nproc)"
+          make install
+          curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 300 -o /tmp/64tass-1.60.3243-src.zip "$TASS_URL"
+          printf '%s  %s\n' "$TASS_SHA256" /tmp/64tass-1.60.3243-src.zip | sha256sum -c -
+          unzip -q /tmp/64tass-1.60.3243-src.zip -d /tmp/tass-src
+          cd "$(dirname "$(find /tmp/tass-src -name 64tass.c -print -quit)")"
+          make -j"$(nproc)"
+          strip 64tass
+          cp 64tass "$toolchain/64tass"
+          chmod +x "$toolchain/64tass"
+          cp -R /tmp/vice-src/data/. "$HOME/.local/share/vice/"
+          "$toolchain/vice/bin/x64sc" --version | tee test-results/vice-version-heavy.txt
+          "$toolchain/64tass" --version | tee -a test-results/vice-version-heavy.txt
+
+      - name: Run long real-VICE workloads with RUN_LONG_VICE_TESTS=1
+        env:
+          REQUIRE_VICE: '1'
+          RUN_LONG_VICE_TESTS: '1'
+          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+          MCP_JUNIT_OUTPUT: test-results/junit-heavy.xml
+          MCP_JSON_OUTPUT: test-results/results-heavy.json
+        run: |
+          mkdir -p test-results
+          npx vitest run             src/main/vice/runFrames.integration.test.ts             src/main/vice/snapshotFork.integration.test.ts             src/main/vice/sidCompare.integration.test.ts             src/main/vice/waits.integration.test.ts             --no-file-parallelism
+
+      - name: Upload nightly heavy real-VICE artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: heavy-vice-results
+          if-no-files-found: error
+          retention-days: 30
           path: |
             test-results/

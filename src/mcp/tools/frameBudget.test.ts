@@ -28,7 +28,7 @@ interface MarkerWindow {
 }
 
 type ToolStep =
-  | { kind: 'marker'; line: number; cycle: number; pc?: number }
+  | { kind: 'marker'; line: number; cycle: number; pc?: number; markerAddress?: number }
   | { kind: 'frameBefore' }
   | { kind: 'frameAt' }
   | { kind: 'foreign'; checkpoint: number; pc?: number }
@@ -47,6 +47,8 @@ interface ToolSessionOptions {
   state?: string
   runningBuild?: BuildIdentity
   model?: string
+  readMemory?: (start: number, end: number, io?: boolean) => Promise<number[]>
+  onRun?: () => void
 }
 
 class ToolSession {
@@ -57,6 +59,8 @@ class ToolSession {
   readonly stopCalls: number[] = []
   readonly pauseCalls: number[] = []
   readonly waitTimeouts: Array<number | undefined> = []
+  readonly memoryReads: Array<{ start: number; end: number; io?: boolean }> = []
+  readMemory?: (start: number, end: number, io?: boolean) => Promise<number[]>
   runCalls = 0
   plainRunCalls = 0
   state: string
@@ -95,6 +99,12 @@ class ToolSession {
     this.textAvailable = options.textAvailable ?? false
     if (options.textCommand) {
       this.textCommand = (command) => options.textCommand!(command)
+    }
+    if (options.readMemory) {
+      this.readMemory = (start, end, io) => {
+        this.memoryReads.push({ start, end, ...(io !== undefined ? { io } : {}) })
+        return options.readMemory!(start, end, io)
+      }
     }
     if (options.script) {
       this.script = options.script
@@ -194,6 +204,7 @@ class ToolSession {
 
   async run(): Promise<void> {
     this.runCalls += 1
+    this.options.onRun?.()
     if (!this.pending) {
       this.plainRunCalls += 1
       this.state = 'running'
@@ -207,7 +218,10 @@ class ToolSession {
       pending.resolve({
         registers: { ...this.registersState },
         pc: this.entryAddress,
-        checkpoint: this.entryCheckpoint
+        checkpoint: this.entryCheckpoint,
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'entry'
       })
       return
     }
@@ -220,7 +234,10 @@ class ToolSession {
       pending.resolve({
         registers: { ...this.registersState },
         pc: 0x081f,
-        checkpoint: this.alignmentCheckpoint
+        checkpoint: this.alignmentCheckpoint,
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'target-checkpoint'
       })
       return
     }
@@ -243,12 +260,18 @@ class ToolSession {
       pending.resolve({
         registers: { ...this.registersState },
         pc: step.pc ?? 0x2000,
-        checkpoint: step.checkpoint
+        checkpoint: step.checkpoint,
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'foreign'
       })
       return
     }
     if (step.kind === 'marker') {
-      const markerId = this.findMarkerCheckpoint()
+      const markerId =
+        step.markerAddress !== undefined
+          ? this.findMarkerCheckpointByAddress(step.markerAddress)
+          : this.findMarkerCheckpoint()
       if (markerId === undefined) throw new Error('no marker checkpoint armed')
       const entry = this.checkpoints.get(markerId)
       this.registersState = {
@@ -260,7 +283,10 @@ class ToolSession {
       pending.resolve({
         registers: { ...this.registersState },
         pc: this.registersState.PC ?? 0,
-        checkpoint: markerId
+        checkpoint: markerId,
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'target-checkpoint'
       })
       return
     }
@@ -273,9 +299,25 @@ class ToolSession {
       pending.resolve({
         registers: { ...this.registersState },
         pc: 0x0818,
-        checkpoint: this.frameCheckpoint
+        checkpoint: this.frameCheckpoint,
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'target-checkpoint'
       })
     }
+  }
+
+  private findMarkerCheckpointByAddress(address: number): number | undefined {
+    for (const [id, entry] of this.checkpoints.entries()) {
+      if (
+        id === this.entryCheckpoint ||
+        id === this.alignmentCheckpoint ||
+        id === this.frameCheckpoint
+      )
+        continue
+      if (entry.options.start === address) return id
+    }
+    return undefined
   }
 
   private findMarkerCheckpoint(): number | undefined {
@@ -317,6 +359,7 @@ interface Harness {
   vice: ToolSession
   store: ArtifactStore
   identity: BuildIdentity
+  createSession: ReturnType<typeof vi.fn>
   invoke: (args: unknown) => Promise<Record<string, unknown>>
 }
 
@@ -337,7 +380,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels,
     entryAddress: 0x0810,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '3.0.0'
+    serverVersion: '4.0.0'
   })
   const store = new ArtifactStore({
     projectDir,
@@ -393,7 +436,9 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     ...(options.failStart !== undefined ? { failStart: options.failStart } : {}),
     ...(options.failRemove !== undefined ? { failRemove: options.failRemove } : {}),
     ...(options.textAvailable !== undefined ? { textAvailable: options.textAvailable } : {}),
-    ...(options.textCommand !== undefined ? { textCommand: options.textCommand } : {})
+    ...(options.textCommand !== undefined ? { textCommand: options.textCommand } : {}),
+    ...(options.readMemory !== undefined ? { readMemory: options.readMemory } : {}),
+    ...(options.onRun !== undefined ? { onRun: options.onRun } : {})
   }
   const createSession = vi.fn(() => new ToolSession(tempOptions))
   const tool = frameBudgetTool({ createSession })
@@ -404,7 +449,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
   }
   const invoke = async (args: unknown): Promise<Record<string, unknown>> =>
     (await tool.execute(tool.parse(args), context)) as Record<string, unknown>
-  return { tool, context, session, vice, store, identity, invoke }
+  return { tool, context, session, vice, store, identity, createSession, invoke }
 }
 
 describe('frame_budget tool metadata and schema', () => {
@@ -584,7 +629,7 @@ describe('frame_budget isolated target', () => {
       marker: { kind: 'pc', symbol: 'marker' }
     })
     expect(result.build).toMatchObject({ buildId: h.identity.buildId })
-    expect(result.serverVersion).toBe('3.0.0')
+    expect(result.serverVersion).toBe('4.0.0')
     expect(result.target).toBe('isolated')
     expect(result.framesRequested).toBe(2)
     expect(result.framesMeasured).toBe(2)
@@ -785,7 +830,7 @@ describe('frame_budget primary target', () => {
     })
     expect(result.target).toBe('primary')
     expect(result.build).toMatchObject({ buildId: h.identity.buildId })
-    expect(result.serverVersion).toBe('3.0.0')
+    expect(result.serverVersion).toBe('4.0.0')
     expect(result.framesMeasured).toBe(2)
     expect(h.vice.startOptions).toEqual([])
     expect(h.vice.stopCalls).toEqual([])
@@ -941,9 +986,506 @@ describe('frame_budget documentation', () => {
       'overrunCyclePercent',
       'DMA',
       'includeWorstTrace',
-      'frameBudgetTool'
+      'frameBudgetTool',
+      'mode',
+      'subsystems',
+      'includeVicDmaEstimate',
+      '250,000'
     ]) {
       expect(manual, snippet).toContain(snippet)
+    }
+  })
+})
+
+describe('frame_budget period cancellation', () => {
+  test('pre-aborted signal returns a structured cancelled partial result without spawning', async () => {
+    const h = await makeHarness({ windows: 4 })
+    const controller = new AbortController()
+    controller.abort()
+    const result = (await h.tool.execute(
+      h.tool.parse({
+        target: 'isolated',
+        frames: 2,
+        warmupFrames: 1,
+        marker: { kind: 'pc', symbol: 'marker' }
+      }),
+      { ...h.context, signal: controller.signal }
+    )) as Record<string, unknown>
+    expect(result).toMatchObject({
+      status: 'cancelled',
+      ok: false,
+      partial: true,
+      target: 'isolated',
+      framesRequested: 2
+    })
+    expect(result).not.toHaveProperty('mode')
+    expect(result.markerResolution).toMatchObject({
+      source: 'request',
+      kind: 'pc',
+      symbol: 'marker',
+      address: 0x081f
+    })
+    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.vice.startOptions).toEqual([])
+    expect(h.vice.pauseCalls).toEqual([])
+    expect(h.vice.created).toEqual([])
+  })
+})
+
+const ACTIVE_TOOL_SUBSYSTEMS = [
+  {
+    name: 'main',
+    start: { kind: 'pc' as const, address: 0x0900 },
+    end: { kind: 'pc' as const, address: 0x0903 },
+    budgetCycles: 189,
+    budgetMetric: 'inclusive' as const
+  },
+  {
+    name: 'irq',
+    start: { kind: 'pc' as const, address: 0x0901 },
+    end: { kind: 'pc' as const, address: 0x0902 }
+  }
+]
+
+const ACTIVE_TOOL_MARKERS = [
+  { markerAddress: 0x0900, line: 260, cycle: 0 },
+  { markerAddress: 0x0901, line: 261, cycle: 0 },
+  { markerAddress: 0x0902, line: 262, cycle: 0 },
+  { markerAddress: 0x0903, line: 263, cycle: 0 }
+]
+
+function activeToolSteps(totalWindows: number): ToolStep[] {
+  const steps: ToolStep[] = []
+  for (let window = 0; window < totalWindows; window += 1) {
+    for (const marker of ACTIVE_TOOL_MARKERS) {
+      steps.push({ kind: 'marker', ...marker })
+    }
+    steps.push({ kind: 'frameBefore' })
+    steps.push({ kind: 'frameAt' })
+  }
+  return steps
+}
+
+function toolVicBytes(): number[] {
+  const bytes = new Array<number>(0x20).fill(0)
+  bytes[0x11] = 0x1b
+  bytes[0x12] = 0x80
+  return bytes
+}
+
+const ACTIVE_TOOL_KEYS = [
+  'mode',
+  'status',
+  'ok',
+  'build',
+  'serverVersion',
+  'target',
+  'framesRequested',
+  'framesMeasured',
+  'warmupFrames',
+  'markersFound',
+  'frameCycles',
+  'cyclesPerLine',
+  'linesPerFrame',
+  'videoStandard',
+  'boundaryLine',
+  'measurement',
+  'activeCycles',
+  'idleCycles',
+  'subsystems',
+  'budgets',
+  'pass',
+  'perFrame',
+  'markerPolicy',
+  'anomalies',
+  'excludedFrames',
+  'warnings',
+  'position'
+]
+
+describe('frame_budget active mode tool contract', () => {
+  test('exposes mode and active additions without defaulting mode in parse', () => {
+    const tool = frameBudgetTool()
+    expect(tool.permission).toBe('emulator-control')
+    expect(Object.keys(tool)).not.toContain('permissions')
+    expect(tool.parameters).toMatchObject({
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        mode: { type: 'string', enum: ['period', 'active'] },
+        subsystems: { type: 'array', minItems: 1, maxItems: 16 },
+        budgets: { type: 'array', minItems: 1, maxItems: 8 },
+        includeVicDmaEstimate: { type: 'boolean' },
+        timeoutMs: { type: 'integer', minimum: 1_000, maximum: 300_000 }
+      }
+    })
+    const parsedDefaults = tool.parse({}) as Record<string, unknown>
+    expect(parsedDefaults).not.toHaveProperty('mode')
+    expect(parsedDefaults).not.toHaveProperty('subsystems')
+    expect(parsedDefaults).not.toHaveProperty('budgets')
+    expect(parsedDefaults).not.toHaveProperty('includeVicDmaEstimate')
+    expect(parsedDefaults).not.toHaveProperty('timeoutMs')
+
+    const parsedActive = tool.parse({
+      mode: 'active',
+      subsystems: ACTIVE_TOOL_SUBSYSTEMS,
+      budgets: [{ name: 'frame', cycles: 189 }],
+      includeVicDmaEstimate: true,
+      timeoutMs: 30_000,
+      budgetCycles: 20_000
+    }) as Record<string, unknown>
+    expect(parsedActive).toMatchObject({
+      mode: 'active',
+      budgets: [{ name: 'frame', cycles: 189 }],
+      includeVicDmaEstimate: true,
+      timeoutMs: 30_000,
+      budgetCycles: 20_000
+    })
+    expect(() => tool.parse({ timeoutMs: 999 })).toThrow()
+    expect(() => tool.parse({ timeoutMs: 300_001 })).toThrow()
+    expect(() => tool.parse({ timeoutMs: 1.5 })).toThrow()
+    expect(() => tool.parse({ mode: 'other' })).toThrow()
+    expect(() =>
+      tool.parse({
+        mode: 'active',
+        subsystems: [{ ...ACTIVE_TOOL_SUBSYSTEMS[0], name: '-bad' }]
+      })
+    ).toThrow(/name|pattern|regex/i)
+    expect(() =>
+      tool.parse({
+        subsystems: [
+          {
+            name: 'main',
+            start: { kind: 'pc', address: 1 },
+            end: { kind: 'pc', address: 2 },
+            budgetMetric: 'inclusive'
+          }
+        ]
+      })
+    ).toThrow(/budgetMetric.*budgetCycles|budgetCycles.*budgetMetric/i)
+  })
+
+  test('runs inline active subsystems and budgets with exact result keys and optional DMA estimate', async () => {
+    const h = await makeHarness({
+      script: activeToolSteps(4),
+      readMemory: async () => toolVicBytes()
+    })
+    const result = await h.invoke({
+      target: 'isolated',
+      mode: 'active',
+      frames: 2,
+      warmupFrames: 1,
+      subsystems: ACTIVE_TOOL_SUBSYSTEMS,
+      budgets: [{ name: 'frame', cycles: 189 }],
+      includeVicDmaEstimate: true
+    })
+    const markerPolicyIndex = ACTIVE_TOOL_KEYS.indexOf('markerPolicy')
+    expect(Object.keys(result)).toEqual([
+      ...ACTIVE_TOOL_KEYS.slice(0, markerPolicyIndex),
+      'vicDmaEstimate',
+      ...ACTIVE_TOOL_KEYS.slice(markerPolicyIndex)
+    ])
+    expect(result).toMatchObject({
+      mode: 'active',
+      status: 'completed',
+      ok: true,
+      target: 'isolated',
+      framesRequested: 2,
+      framesMeasured: 2,
+      warmupFrames: 1,
+      markersFound: 16,
+      frameCycles: 19_656,
+      cyclesPerLine: 63,
+      linesPerFrame: 312,
+      videoStandard: 'PAL',
+      boundaryLine: 250,
+      activeCycles: { avg: 189, min: 189, max: 189, peak: 189 },
+      idleCycles: { avg: 19_467, min: 19_467, max: 19_467, peak: 19_467 },
+      pass: true,
+      markerPolicy: 'strict',
+      anomalies: [],
+      excludedFrames: [],
+      position: { frame: 4 }
+    })
+    expect(result).not.toHaveProperty('partial')
+    expect((result.subsystems as Array<Record<string, unknown>>)[0]).toMatchObject({
+      name: 'main',
+      start: { source: 'request', kind: 'pc', address: 0x0900 },
+      end: { source: 'request', kind: 'pc', address: 0x0903 },
+      intervalsMeasured: 2
+    })
+    expect(result.vicDmaEstimate).toMatchObject({
+      available: true,
+      kind: 'estimate',
+      model: 'vic-ii-register-static-frame'
+    })
+    const created = h.createSession.mock.results[0]?.value as ToolSession
+    expect(created.memoryReads).toHaveLength(2)
+    expect(created.stopCalls).toHaveLength(1)
+    expect(created.state).toBe('idle')
+    expect(created.removedCheckpoints).toEqual(
+      expect.arrayContaining(created.created.map((entry) => entry.id))
+    )
+    expect(created.checkpointsSize()).toBe(0)
+    expect(h.vice.startOptions).toEqual([])
+    expect(h.vice.pauseCalls).toEqual([])
+  })
+
+  test('uses config active mode/subsystems/budgets and ignores config marker with a warning', async () => {
+    const h = await makeHarness({
+      script: activeToolSteps(4),
+      testing: {
+        frameBudget: {
+          marker: { kind: 'pc', symbol: 'missing' },
+          mode: 'active',
+          active: {
+            subsystems: ACTIVE_TOOL_SUBSYSTEMS,
+            budgets: [{ name: 'configFrame', cycles: 200 }]
+          }
+        }
+      }
+    })
+    const result = await h.invoke({ target: 'isolated', frames: 2, warmupFrames: 1 })
+    expect(result.mode).toBe('active')
+    expect(result.status).toBe('completed')
+    expect(result.pass).toBe(true)
+    expect((result.budgets as Array<Record<string, unknown>>)[0]).toMatchObject({
+      name: 'configFrame',
+      budgetCycles: 200,
+      pass: true
+    })
+    expect((result.subsystems as Array<Record<string, unknown>>)[0]).toMatchObject({
+      start: { source: 'project-config' }
+    })
+    expect((result.warnings as string[]).join(' ')).toMatch(/ignores testing\.frameBudget\.marker/i)
+
+    const requestOverride = await h.invoke({
+      target: 'isolated',
+      mode: 'active',
+      frames: 2,
+      warmupFrames: 1,
+      subsystems: [
+        {
+          name: 'replacementMain',
+          start: { kind: 'pc', address: 0x0900 },
+          end: { kind: 'pc', address: 0x0903 }
+        },
+        {
+          name: 'replacementIrq',
+          start: { kind: 'pc', address: 0x0901 },
+          end: { kind: 'pc', address: 0x0902 }
+        }
+      ],
+      budgets: [{ name: 'requestFrame', cycles: 189 }]
+    })
+    expect(requestOverride.subsystems).toEqual([
+      expect.objectContaining({
+        name: 'replacementMain',
+        start: expect.objectContaining({ source: 'request' })
+      }),
+      expect.objectContaining({ name: 'replacementIrq' })
+    ])
+    expect((requestOverride.budgets as Array<Record<string, unknown>>)[0]).toMatchObject({
+      name: 'requestFrame'
+    })
+  })
+
+  test('effective mode defaults to period, request period overrides config active, and period success stays byte-compatible', async () => {
+    const h = await makeHarness({
+      windows: 4,
+      testing: {
+        frameBudget: {
+          marker: { kind: 'pc', symbol: 'marker' },
+          mode: 'active',
+          active: {
+            subsystems: ACTIVE_TOOL_SUBSYSTEMS,
+            budgets: [{ name: 'configFrame', cycles: 200 }]
+          }
+        }
+      }
+    })
+    const result = await h.invoke({
+      target: 'isolated',
+      mode: 'period',
+      frames: 2,
+      warmupFrames: 1,
+      marker: { kind: 'pc', symbol: 'marker' }
+    })
+    expect(result).not.toHaveProperty('mode')
+    expect(result).not.toHaveProperty('status')
+    expect(result).not.toHaveProperty('ok')
+    expect(result).not.toHaveProperty('partial')
+    expect(result).not.toHaveProperty('subsystems')
+    expect(result).not.toHaveProperty('budgets')
+    expect(Object.keys(result)).toEqual([
+      'build',
+      'serverVersion',
+      'target',
+      'framesRequested',
+      'framesMeasured',
+      'warmupFrames',
+      'markersFound',
+      'workCycles',
+      'budgetCycles',
+      'budgetModel',
+      'frameCycles',
+      'reservedCycles',
+      'overrunFrames',
+      'overrunPercent',
+      'overrunCyclePercent',
+      'peakOverrunCycles',
+      'worstFrames',
+      'perFrame',
+      'markerPolicy',
+      'markerResolution',
+      'anomalies',
+      'excludedFrames',
+      'warnings',
+      'position'
+    ])
+  })
+
+  test('rejects inline marker, period active-only fields, collisions and caps before spawning', async () => {
+    const h = await makeHarness({ script: activeToolSteps(4) })
+    await expect(
+      h.invoke({
+        target: 'isolated',
+        mode: 'active',
+        frames: 2,
+        warmupFrames: 1,
+        marker: { kind: 'pc', address: 0x081f },
+        subsystems: ACTIVE_TOOL_SUBSYSTEMS
+      })
+    ).rejects.toThrow(/inline marker|remove marker/i)
+
+    await expect(
+      h.invoke({
+        target: 'isolated',
+        mode: 'period',
+        marker: { kind: 'pc', symbol: 'marker' },
+        timeoutMs: 5_000
+      })
+    ).rejects.toThrow(/timeoutMs.*period|active-only|remove timeoutMs/i)
+
+    await expect(
+      h.invoke({
+        target: 'isolated',
+        mode: 'period',
+        marker: { kind: 'pc', symbol: 'marker' },
+        subsystems: ACTIVE_TOOL_SUBSYSTEMS
+      })
+    ).rejects.toThrow(/subsystems.*period|active-only|remove subsystems/i)
+
+    await expect(
+      h.invoke({
+        target: 'isolated',
+        mode: 'active',
+        frames: 2,
+        warmupFrames: 1,
+        subsystems: ACTIVE_TOOL_SUBSYSTEMS,
+        budgets: [{ name: 'budget', cycles: 100 }],
+        budgetCycles: 200
+      })
+    ).rejects.toThrow(/budgetCycles.*budget|budget.*collision|collides/i)
+
+    await expect(
+      h.invoke({
+        target: 'isolated',
+        mode: 'active',
+        frames: 2,
+        warmupFrames: 1,
+        subsystems: [
+          {
+            name: 'wide',
+            start: { kind: 'memoryWrite', address: 0xc000, endAddress: 0xc040 },
+            end: { kind: 'pc', address: 0x0903 }
+          }
+        ]
+      })
+    ).rejects.toThrow(/64.*checkpoint|checkpoint.*64/i)
+
+    await expect(
+      h.invoke({ target: 'isolated', mode: 'active', frames: 2, warmupFrames: 1 })
+    ).rejects.toThrow(/subsystems.*testing\.frameBudget\.active\.subsystems/i)
+
+    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.vice.startOptions).toEqual([])
+    expect(h.vice.pauseCalls).toEqual([])
+    expect(h.vice.created).toEqual([])
+  })
+
+  test('config mode active without active subsystems fails pre-spawn with actionable paths', async () => {
+    const h = await makeHarness({
+      script: activeToolSteps(4),
+      testing: { frameBudget: { mode: 'active' } }
+    })
+    await expect(h.invoke({ target: 'isolated', frames: 2, warmupFrames: 1 })).rejects.toThrow(
+      /subsystems.*testing\.frameBudget\.active\.subsystems/i
+    )
+    expect(h.createSession).not.toHaveBeenCalled()
+    expect(h.vice.created).toEqual([])
+  })
+
+  test('active tool timeout/cancel returns structured partial results and cleans up', async () => {
+    {
+      const h = await makeHarness({ script: [{ kind: 'hangRun' }] })
+      const result = await h.invoke({
+        target: 'isolated',
+        mode: 'active',
+        frames: 2,
+        warmupFrames: 1,
+        timeoutMs: 1_000,
+        subsystems: [
+          {
+            name: 'main',
+            start: { kind: 'pc', address: 0x0900 },
+            end: { kind: 'pc', address: 0x0903 }
+          }
+        ]
+      })
+      expect(Object.keys(result)).toEqual([...ACTIVE_TOOL_KEYS, 'partial'])
+      expect(result).toMatchObject({
+        mode: 'active',
+        status: 'timeout',
+        ok: false,
+        partial: true,
+        framesMeasured: 0,
+        pass: null
+      })
+      const created = h.createSession.mock.results[0]?.value as ToolSession
+      expect(created.stopCalls).toHaveLength(1)
+      expect(created.state).toBe('idle')
+      expect(created.removedCheckpoints).toEqual(
+        expect.arrayContaining(created.created.map((entry) => entry.id))
+      )
+      expect(created.checkpointsSize()).toBe(0)
+
+      const cancelledHarness = await makeHarness({ script: activeToolSteps(4) })
+      const controller = new AbortController()
+      controller.abort()
+      const cancelled = (await cancelledHarness.tool.execute(
+        cancelledHarness.tool.parse({
+          target: 'isolated',
+          mode: 'active',
+          frames: 2,
+          warmupFrames: 1,
+          subsystems: ACTIVE_TOOL_SUBSYSTEMS,
+          budgets: [{ name: 'frame', cycles: 189 }]
+        }),
+        { ...cancelledHarness.context, signal: controller.signal }
+      )) as Record<string, unknown>
+      expect(cancelled).toMatchObject({
+        mode: 'active',
+        status: 'cancelled',
+        ok: false,
+        partial: true,
+        framesMeasured: 0,
+        pass: false
+      })
+      expect(cancelledHarness.createSession).not.toHaveBeenCalled()
+      expect(cancelledHarness.vice.startOptions).toEqual([])
+      expect(cancelledHarness.vice.pauseCalls).toEqual([])
+      expect(cancelledHarness.vice.created).toEqual([])
     }
   })
 })

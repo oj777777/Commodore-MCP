@@ -6,7 +6,7 @@ export interface VicState {
   supported: boolean
   machine: MachineId
   reason?: string
-  mode: { ecm: boolean; bmm: boolean; mcm: boolean; den: boolean; rsel: boolean }
+  mode: { ecm: boolean; bmm: boolean; mcm: boolean; den: boolean; rsel: boolean; csel: boolean }
   scrollX: number
   scrollY: number
   rasterHigh: boolean
@@ -44,6 +44,23 @@ export interface CollisionState {
 }
 
 const VIC_II_MACHINES: ReadonlySet<MachineId> = new Set(['c64', 'c128'])
+/** KERNAL character ROM base address used by VIC-II data fetches. */
+export const VIC_CHARACTER_ROM_BASE = 0xd000
+
+/**
+ * True when an absolute address lies in a VIC character-ROM window: VIC bank
+ * base 0 (`$0000-$3fff`) or 2 (`$8000-$bfff`) with `(address & $3000) = $1000`,
+ * i.e. `$1000-$1fff` or `$9000-$9fff`.
+ */
+export function isVicCharacterRomWindow(address: number): boolean {
+  const bankBase = address & 0xc000
+  return (bankBase === 0x0000 || bankBase === 0x8000) && (address & 0x3000) === 0x1000
+}
+
+/** Map a VIC character-ROM window address onto the KERNAL character ROM. */
+export function vicCharacterRomAddress(address: number): number {
+  return VIC_CHARACTER_ROM_BASE + (address & 0x0fff)
+}
 const SCREEN_RAM_SIZE = 0x400
 const SPRITE_COUNT = 8
 const DDR_OUTPUT_WARNING =
@@ -64,7 +81,7 @@ function unsupportedVicState(machine: MachineId): VicState {
     supported: false,
     machine,
     reason: unsupportedReason(machine),
-    mode: { ecm: false, bmm: false, mcm: false, den: false, rsel: false },
+    mode: { ecm: false, bmm: false, mcm: false, den: false, rsel: false, csel: false },
     scrollX: 0,
     scrollY: 0,
     rasterHigh: false,
@@ -165,7 +182,8 @@ export function decodeVicState(
       bmm: bitmap,
       mcm: (d016 & 0x10) !== 0,
       den: (d011 & 0x10) !== 0,
-      rsel: (d011 & 0x08) !== 0
+      rsel: (d011 & 0x08) !== 0,
+      csel: (d016 & 0x08) !== 0
     },
     scrollX: d016 & 7,
     scrollY: d011 & 7,

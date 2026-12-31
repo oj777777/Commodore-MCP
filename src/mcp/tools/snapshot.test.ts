@@ -60,6 +60,10 @@ describe('snapshot_save tool metadata', () => {
         path: {
           type: 'string',
           description: expect.any(String)
+        },
+        base: {
+          type: 'string',
+          description: expect.any(String)
         }
       },
       required: []
@@ -70,17 +74,22 @@ describe('snapshot_save tool metadata', () => {
 describe('snapshot_save parsing', () => {
   const tool = snapshotSaveTool()
 
-  test('accepts no arguments, a name or a path', () => {
+  test('accepts no arguments, a name, a path or a base name', () => {
     expect(tool.parse({})).toEqual({})
     expect(tool.parse({ name: 'before-boss' })).toEqual({ name: 'before-boss' })
     expect(tool.parse({ path: 'snapshots/before-boss.vsf' })).toEqual({
       path: 'snapshots/before-boss.vsf'
     })
+    expect(tool.parse({ name: 'before-boss', base: 'main' })).toEqual({
+      name: 'before-boss',
+      base: 'main'
+    })
   })
 
-  test('rejects empty names and paths and overlong names', () => {
+  test('rejects empty names, paths and bases and overlong names', () => {
     expect(() => tool.parse({ name: '' })).toThrow()
     expect(() => tool.parse({ path: '' })).toThrow()
+    expect(() => tool.parse({ base: '' })).toThrow()
     expect(() => tool.parse({ name: 'x'.repeat(116) })).toThrow()
   })
 })
@@ -213,16 +222,18 @@ describe('snapshot_load execution', () => {
 })
 
 describe('snapshot_save execution', () => {
-  test('runs through withResume and forwards the label count', async () => {
+  test('runs through withResume and forwards the label count and base', async () => {
     const symbols = new SymbolIndex({ main: 0x0810, loop: 0x0813 })
     const { context, withResume, saveSnapshot } = fakeContext({ symbols })
     const tool = snapshotSaveTool()
 
-    await expect(tool.execute(tool.parse({ name: 'before-boss' }), context)).resolves.toBe(INFO)
+    await expect(
+      tool.execute(tool.parse({ name: 'before-boss', base: 'demo' }), context)
+    ).resolves.toBe(INFO)
 
     expect(withResume).toHaveBeenCalledTimes(1)
     expect(saveSnapshot).toHaveBeenCalledTimes(1)
-    expect(saveSnapshot).toHaveBeenCalledWith({ name: 'before-boss', labels: 2 })
+    expect(saveSnapshot).toHaveBeenCalledWith({ name: 'before-boss', base: 'demo', labels: 2 })
   })
 
   test('omits labels when the session has no symbol index', async () => {

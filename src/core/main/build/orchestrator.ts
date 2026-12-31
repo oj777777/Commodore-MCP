@@ -203,8 +203,9 @@ export async function buildAndRun(
     ...startOptions
   })
 
-  // Assembly builds are resumed by startVice itself (READY + SYS + resume);
-  // BASIC autostart only loads/runs once the CPU is resumed.
+  // Assembly builds are started by `session.start` itself (READY + SYS +
+  // resume) with no hidden entry barrier or runToEntry wait. BASIC starts
+  // stopped and needs runVice() to feed RUN / resume the autostart program.
   if (runAddress === undefined) await deps.runVice()
 
   return result

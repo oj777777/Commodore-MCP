@@ -12,12 +12,13 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { PNG } from 'pngjs'
 import { afterEach, describe, expect, test } from 'vitest'
 import type { ToolPermission } from '../../core/shared/ai'
 import { setActiveProjectDir } from '../../core/main/project/manager'
 import { BATCH_ALLOWLIST } from '../../core/main/vice/batch'
+import { REPORT_EXPORT_PERMISSION_MESSAGE } from '../../core/main/vice/testReport'
 import type { BuildIdentity, BuildResult, ViceSessionState } from '../../core/shared/types'
 import { McpSession } from '../session'
 import { McpServer } from '../server'
@@ -43,7 +44,7 @@ const FIXED_BUILD: BuildIdentity = {
   machine: 'c64',
   toolchain: '64tass',
   createdAt: '2026-01-01T00:00:00.000Z',
-  serverVersion: '3.0.0'
+  serverVersion: '4.0.0'
 }
 
 function makePng(): Buffer {
@@ -228,6 +229,16 @@ function fakeTool(
 }
 
 describe('test_report tool contract', () => {
+  test('keeps the registry at 62 tools while the batch allowlist includes memory checksum and compare', () => {
+    const registry = buildToolRegistry()
+    expect(registry).toHaveLength(62)
+    expect(BATCH_ALLOWLIST.size).toBe(28)
+    expect(BATCH_ALLOWLIST.has('memory_checksum')).toBe(true)
+    expect(BATCH_ALLOWLIST.has('memory_compare')).toBe(true)
+    expect(BATCH_ALLOWLIST.has('snapshot_fork')).toBe(false)
+    expect(BATCH_ALLOWLIST.has('run_frames')).toBe(false)
+  })
+
   test('is registered, read-only, not batch-allowed and has a bounded schema', () => {
     const harness = makeHarness()
     expect(harness.tool.name).toBe('test_report')
@@ -235,10 +246,17 @@ describe('test_report tool contract', () => {
     expect(harness.tool.description.length).toBeLessThanOrEqual(200)
     expect(harness.tool.parameters).toMatchObject({ type: 'object' })
     expect((harness.tool.parameters as { required?: string[] }).required).toContain('action')
+    expect(
+      (
+        harness.tool.parameters as {
+          properties?: { maxArtifactBytes?: { description?: string } }
+        }
+      ).properties?.maxArtifactBytes?.description
+    ).toMatch(/export\s+(?:byte\s+)?cap/i)
     expect(BATCH_ALLOWLIST.has('test_report')).toBe(false)
     expect(BATCH_ALLOWLIST.has('gameplay_test')).toBe(false)
     const registry = buildToolRegistry()
-    expect(registry).toHaveLength(55)
+    expect(registry).toHaveLength(62)
     expect(registry.map((tool) => tool.name)).toContain('test_report')
     expect(harness.tool.parse({ action: 'generate', title: 'x', results: [] })).toMatchObject({
       action: 'generate',
@@ -273,7 +291,7 @@ describe('test_report tool contract', () => {
       active: true,
       runId: 'run-test-1',
       title: 'Smoke Run',
-      serverVersion: '3.0.0'
+      serverVersion: '4.0.0'
     })
     expect(existsSync(reportsDir)).toBe(false)
     await expect(harness.invoke({ action: 'start' })).rejects.toThrow(/already active/i)
@@ -321,7 +339,7 @@ describe('test_report tool contract', () => {
       schemaVersion: 1,
       runId: 'run-test-2',
       title: 'Second Run',
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       machine: 'c64',
       videoStandard: 'PAL',
       summary: { total: 1, pass: 1, fail: 0, warn: 0 }
@@ -472,11 +490,20 @@ describe('test_report generate, export permissions and pruning', () => {
     expect(result.summary).toEqual({ total: 2, pass: 1, fail: 1, warn: 0 })
     const reportDir = join(harness.artifactsDir, 'reports', 'run-test-1')
     const manifest = JSON.parse(readFileSync(join(reportDir, 'report.json'), 'utf8')) as {
-      build: { primary: BuildIdentity; list: BuildIdentity[] }
+      kind: string
+      tool: string
+      status: string
+      ok: boolean
+      build: BuildIdentity | null
       results: Array<{ tool: string; timestamp: string; build: BuildIdentity | null }>
     }
-    expect(manifest.build.primary).toEqual(FIXED_BUILD)
-    expect(manifest.build.list.map((build) => build.buildId)).toEqual([FIXED_BUILD.buildId])
+    expect(manifest).toMatchObject({
+      kind: 'test_report',
+      tool: 'test_report',
+      status: 'completed',
+      ok: false
+    })
+    expect(manifest.build).toEqual(FIXED_BUILD)
     expect(manifest.results[0].timestamp).toBe('2026-06-01T12:00:00.000Z')
     expect(manifest.results[0].build).toEqual(FIXED_BUILD)
     expect(manifest.results[1].build).toBeNull()
@@ -725,7 +752,8 @@ describe('test_report generate, export permissions and pruning', () => {
     async () => {
       const harness = makeHarness({ permissions: ['read', 'write'] })
       const png = writeEvidencePng(harness)
-      const exportDir = join(harness.projectDir, 'out', 'report')
+      const exportParent = join(harness.projectDir, 'out')
+      const exportDir = join(exportParent, 'report')
       const assetsDir = join(exportDir, 'assets')
       const reportsDir = join(harness.artifactsDir, 'reports')
       mkdirSync(assetsDir, { recursive: true })
@@ -739,14 +767,14 @@ describe('test_report generate, export permissions and pruning', () => {
         {},
         { changedPixels: 4, totalPixels: 64000, percent: 0, diffPath: 'diffs/shot.png' }
       )
-      chmodSync(assetsDir, 0o500)
+      chmodSync(exportParent, 0o500)
       let failure: unknown
       try {
         failure = await harness
           .invoke({ action: 'finish', exportPath: 'out/report' })
           .catch((error: unknown) => error)
       } finally {
-        chmodSync(assetsDir, 0o700)
+        chmodSync(exportParent, 0o700)
       }
       expect(failure).toBeInstanceOf(Error)
       expect((failure as Error).message).toMatch(/EACCES|permission|export/i)
@@ -771,7 +799,8 @@ describe('test_report generate, export permissions and pruning', () => {
   )('rolls back cache bundle on late generate export failure and allows retry', async () => {
     const harness = makeHarness({ permissions: ['read', 'write'] })
     const png = writeEvidencePng(harness)
-    const exportDir = join(harness.projectDir, 'out', 'report')
+    const exportParent = join(harness.projectDir, 'out')
+    const exportDir = join(exportParent, 'report')
     const assetsDir = join(exportDir, 'assets')
     const reportsDir = join(harness.artifactsDir, 'reports')
     mkdirSync(assetsDir, { recursive: true })
@@ -780,14 +809,14 @@ describe('test_report generate, export permissions and pruning', () => {
     const results = [
       { tool: 'screen_diff', ok: true, summary: 'diff', evidenceRefs: ['diffs/shot.png'] }
     ]
-    chmodSync(assetsDir, 0o500)
+    chmodSync(exportParent, 0o500)
     let failure: unknown
     try {
       failure = await harness
         .invoke({ action: 'generate', exportPath: 'out/report', results })
         .catch((error: unknown) => error)
     } finally {
-      chmodSync(assetsDir, 0o700)
+      chmodSync(exportParent, 0o700)
     }
     expect(failure).toBeInstanceOf(Error)
     expect((failure as Error).message).toMatch(/EACCES|permission|export/i)
@@ -859,5 +888,393 @@ describe('test_report generate, export permissions and pruning', () => {
     expect(existsSync(replay)).toBe(true)
     expect(existsSync(baseline)).toBe(true)
     expect(existsSync(join(harness.projectDir, 'export', 'latest', 'report.html'))).toBe(true)
+  })
+})
+
+const toolReportFixture = JSON.parse(
+  readFileSync(join(process.cwd(), 'tests', 'fixtures', 'v4', 'report-manifests.json'), 'utf8')
+) as { cases: Array<{ id: string; manifestPath: string; manifest?: Record<string, unknown> }> }
+
+function toolFixtureManifest(id: string): Record<string, unknown> {
+  const entry = toolReportFixture.cases.find((candidate) => candidate.id === id)
+  if (!entry?.manifest) throw new Error(`Missing fixture manifest: ${id}`)
+  return JSON.parse(JSON.stringify(entry.manifest)) as Record<string, unknown>
+}
+
+function writeArtifactFile(harness: Harness, relativePath: string, content: string | Buffer): void {
+  const target = join(harness.artifactsDir, ...relativePath.split('/'))
+  mkdirSync(dirname(target), { recursive: true })
+  writeFileSync(target, content)
+}
+
+function writeToolFixture(harness: Harness, id: string, withHtml = false): string {
+  const manifest = toolFixtureManifest(id)
+  const runId = String(manifest.runId)
+  writeArtifactFile(
+    harness,
+    `reports/${runId}/report.json`,
+    `${JSON.stringify(manifest, null, 2)}\n`
+  )
+  if (withHtml) {
+    writeArtifactFile(harness, `reports/${runId}/report.html`, '<!doctype html><p>fixture</p>\n')
+  }
+  return runId
+}
+
+describe('test_report six-kind list and export tool contract', () => {
+  test('validates list kind filters, title length and export action-specific fields strictly', () => {
+    const harness = makeHarness()
+    expect(harness.tool.parse({ action: 'list', kind: 'test_report' })).toMatchObject({
+      action: 'list',
+      kind: 'test_report'
+    })
+    expect(
+      harness.tool.parse({ action: 'list', kind: ['sid_compare', 'sprite_mux_check'] })
+    ).toMatchObject({ action: 'list', kind: ['sid_compare', 'sprite_mux_check'] })
+    expect(
+      harness.tool.parse({
+        action: 'generate',
+        title: 't'.repeat(200),
+        results: []
+      }).title
+    ).toHaveLength(200)
+    for (const invalid of [
+      { action: 'list', kind: [] },
+      { action: 'list', kind: ['test_report', 'test_report'] },
+      { action: 'list', kind: ['not_a_kind'] },
+      {
+        action: 'list',
+        kind: [
+          'test_report',
+          'gameplay_test',
+          'run_frames',
+          'snapshot_fork',
+          'sid_compare',
+          'sprite_mux_check',
+          'test_report'
+        ]
+      },
+      { action: 'list', kind: 'test_report', runId: 'run-1' },
+      { action: 'list', kind: 'test_report', includeEvidence: true },
+      { action: 'list', kind: 'test_report', overwrite: true },
+      { action: 'generate', title: 't'.repeat(201), results: [] },
+      { action: 'generate', runId: 'run-1', results: [] },
+      { action: 'generate', includeEvidence: true, results: [] },
+      { action: 'generate', overwrite: true, results: [] },
+      { action: 'finish', overwrite: true },
+      { action: 'export' },
+      { action: 'export', runId: 'run-1' },
+      { action: 'export', exportPath: 'out' },
+      { action: 'export', runId: '../escape', exportPath: 'out' },
+      { action: 'export', runId: 'run-1', exportPath: '' },
+      { action: 'export', runId: 'run-1', exportPath: 'out', kind: 'test_report' },
+      { action: 'export', runId: 'run-1', exportPath: 'out', name: 'n' },
+      { action: 'export', runId: 'run-1', exportPath: 'out', title: 't' },
+      { action: 'export', runId: 'run-1', exportPath: 'out', includeImages: true },
+      { action: 'export', runId: 'run-1', exportPath: 'out', maxReports: 2 },
+      { action: 'export', runId: 'run-1', exportPath: '../escape' },
+      { action: 'export', runId: 'run-1', exportPath: '/abs/out' },
+      { action: 'export', runId: 'run-1', exportPath: 'bad\0out' }
+    ]) {
+      expect(() => harness.tool.parse(invalid), JSON.stringify(invalid)).toThrow()
+    }
+    const parsedExport = harness.tool.parse({
+      action: 'export',
+      runId: 'run-1',
+      exportPath: 'out/report',
+      includeEvidence: false,
+      overwrite: true
+    })
+    expect(parsedExport).toMatchObject({
+      action: 'export',
+      runId: 'run-1',
+      exportPath: 'out/report',
+      includeEvidence: false,
+      overwrite: true
+    })
+  })
+
+  test('lists mixed six-kind artifacts with kind filters using static read only', async () => {
+    const harness = makeHarness({ permissions: ['read'] })
+    const testRun = writeToolFixture(harness, 'new-test_report', true)
+    const gameplayRun = writeToolFixture(harness, 'new-gameplay_test')
+    const sidRun = writeToolFixture(harness, 'new-sid_compare')
+    writeArtifactFile(harness, 'reports/malformed-invalid-json/report.json', '{not json')
+
+    const all = await harness.invoke({ action: 'list' })
+    expect(all).toMatchObject({ action: 'list', ok: true, count: 3 })
+    expect(
+      (all.reports as Array<{ runId: string; kind: string }>).map((r) => r.runId).sort()
+    ).toEqual([gameplayRun, sidRun, testRun].sort())
+    const filtered = await harness.invoke({
+      action: 'list',
+      kind: ['gameplay_test', 'sid_compare']
+    })
+    expect(filtered).toMatchObject({ action: 'list', ok: true, count: 2 })
+    expect(
+      (filtered.reports as Array<{ kind: string }>).map((report) => report.kind).sort()
+    ).toEqual(['gameplay_test', 'sid_compare'])
+    expect(
+      (all.reports as Array<{ kind: string; tool: string; status: string; ok: boolean }>)[0]
+    ).toEqual(
+      expect.objectContaining({
+        kind: expect.any(String),
+        tool: expect.any(String),
+        status: expect.any(String),
+        ok: expect.any(Boolean)
+      })
+    )
+    expect(String((all.warnings as string[]).join(' '))).toContain('malformed-invalid-json')
+  })
+
+  test('requires write for export before reads, preflights paths and returns the exact response', async () => {
+    const readOnly = makeHarness({ permissions: ['read'] })
+    writeToolFixture(readOnly, 'new-test_report', true)
+    const denied = await readOnly
+      .invoke({ action: 'export', runId: 'missing-bundle', exportPath: 'out/report' })
+      .catch((error: unknown) => error)
+    expect(denied).toBeInstanceOf(Error)
+    expect((denied as Error).message).toBe(REPORT_EXPORT_PERMISSION_MESSAGE)
+    expect(existsSync(join(readOnly.projectDir, 'out', 'report'))).toBe(false)
+
+    const harness = makeHarness({ permissions: ['read', 'write'] })
+    const preflightBeforeRead = await harness
+      .invoke({ action: 'export', runId: 'missing-bundle', exportPath: '../escape' })
+      .catch((error: unknown) => error)
+    expect(preflightBeforeRead).toBeInstanceOf(Error)
+    expect((preflightBeforeRead as Error).message).toMatch(/outside|traversal|relative|project/i)
+    expect((preflightBeforeRead as Error).message).not.toMatch(/not found/i)
+    mkdirSync(join(harness.root, 'outside'), { recursive: true })
+    symlinkSync(join(harness.root, 'outside'), join(harness.projectDir, 'link-dir'), 'dir')
+    const symlinkBeforeRead = await harness
+      .invoke({ action: 'export', runId: 'missing-bundle', exportPath: 'link-dir/out' })
+      .catch((error: unknown) => error)
+    expect((symlinkBeforeRead as Error).message).toMatch(/symlink/i)
+    expect((symlinkBeforeRead as Error).message).not.toMatch(/not found/i)
+
+    const png = writeEvidencePng(harness)
+    const generated = await harness.invoke({
+      action: 'generate',
+      title: 'Export tool report',
+      results: [
+        {
+          tool: 'screen_diff',
+          ok: true,
+          summary: 'diff',
+          evidenceRefs: ['diffs/shot.png']
+        }
+      ]
+    })
+    const runId = String(generated.runId)
+    const target = join(harness.projectDir, 'export', 'out')
+    mkdirSync(target, { recursive: true })
+    writeFileSync(join(target, 'keep.txt'), 'keep')
+    const bundledJson = readFileSync(join(harness.artifactsDir, 'reports', runId, 'report.json'))
+    const result = await harness.invoke({
+      action: 'export',
+      runId,
+      exportPath: 'export/out'
+    })
+    expect(Object.keys(result).sort()).toEqual([
+      'action',
+      'exportPath',
+      'files',
+      'kind',
+      'ok',
+      'omitted',
+      'runId',
+      'warnings'
+    ])
+    expect(result).toMatchObject({
+      action: 'export',
+      ok: true,
+      runId,
+      kind: 'test_report',
+      exportPath: target,
+      omitted: [],
+      warnings: []
+    })
+    expect((result.files as Array<{ path: string }>).map((file) => file.path)).toEqual([
+      'assets/image-1.png',
+      'diffs/shot.png',
+      'report.html',
+      'report.json'
+    ])
+    expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('keep')
+    expect(readFileSync(join(target, 'report.json'))).toEqual(bundledJson)
+    expect(readFileSync(join(target, 'assets', 'image-1.png'))).toEqual(png)
+    expect(readFileSync(join(target, 'diffs', 'shot.png'))).toEqual(png)
+
+    const conflict = await harness
+      .invoke({ action: 'export', runId, exportPath: 'export/out' })
+      .catch((error: unknown) => error)
+    expect(conflict).toBeInstanceOf(Error)
+    expect((conflict as Error).message).toMatch(/already exists/i)
+    const overwritten = await harness.invoke({
+      action: 'export',
+      runId,
+      exportPath: 'export/out',
+      overwrite: true
+    })
+    expect(overwritten).toMatchObject({ action: 'export', ok: true, kind: 'test_report' })
+
+    const coreOnly = await harness.invoke({
+      action: 'export',
+      runId,
+      exportPath: 'export/core-only',
+      includeEvidence: false
+    })
+    expect((coreOnly.files as Array<{ path: string }>).map((file) => file.path)).toEqual([
+      'report.html',
+      'report.json'
+    ])
+    expect(readdirSync(join(harness.projectDir, 'export', 'core-only')).sort()).toEqual([
+      'report.html',
+      'report.json'
+    ])
+  })
+
+  test('collects new six-kind tools, action filters, batch warnings and compact results through dispatch', async () => {
+    const harness = makeHarness({ permissions: ['read'] })
+    const tools: McpToolDef[] = [
+      fakeTool('memory_checksum', async () => ({
+        address: 0,
+        length: 4,
+        algorithm: 'fnv1a32',
+        digest: 'deadbeef',
+        bytesRead: 4,
+        space: 'ram',
+        expected: 'deadbeef',
+        compare: 'eq',
+        matches: true
+      })),
+      fakeTool('memory_compare', async () => ({
+        identical: false,
+        lengthA: 4,
+        lengthB: 4,
+        comparedBytes: 4,
+        lengthEqual: true,
+        lengthMismatch: false,
+        mismatchCount: 1,
+        firstMismatch: null,
+        mismatches: [],
+        mismatchesTruncated: false,
+        maxMismatches: 64,
+        includeValues: true,
+        a: { address: 0, length: 4, space: 'ram' },
+        b: { address: 0, length: 4, space: 'ram' }
+      })),
+      fakeTool('run_frames', async () => ({
+        ok: true,
+        status: 'completed',
+        framesRequested: 2,
+        framesAdvanced: 2,
+        checksSummary: { samples: 1, passed: true, failures: [] },
+        failures: [],
+        warnings: []
+      })),
+      fakeTool('snapshot_fork', async () => ({
+        ok: false,
+        status: 'completed',
+        source: 'snapshot',
+        summary: { total: 1, passed: 0, failed: 1 },
+        trials: [],
+        warnings: ['trial failed']
+      })),
+      fakeTool('sid_compare', async (args) => ({
+        action: (args as { action?: string }).action ?? 'compare',
+        ok: true,
+        decision: 'PASS',
+        warnings: []
+      })),
+      fakeTool('sprite_mux_check', async () => ({
+        ok: false,
+        supported: true,
+        decision: 'INCONCLUSIVE',
+        warnings: ['partial']
+      })),
+      fakeTool('visual_regression', async (args) => ({
+        action: (args as { action?: string }).action,
+        ok: true
+      })),
+      fakeTool('screenshot_sequence', async () => ({
+        captures: [],
+        __mcpImages: [{ data: 'BBBB', mimeType: 'image/png' }]
+      })),
+      fakeTool('screenshot', async () => ({ path: 'frames/x.png' })),
+      fakeTool('artifact', async () => ({ action: 'list', ok: true })),
+      fakeTool('batch_execute', async () => ({
+        steps: [
+          {
+            tool: 'memory_checksum',
+            ok: true,
+            result: { algorithm: 'crc32', digest: 'abcd', address: 0, length: 2 }
+          },
+          { tool: 'memory_read', ok: true, result: { bytes: [1] } },
+          { tool: 'assert_memory', ok: true },
+          {
+            tool: 'gameplay_test',
+            ok: true,
+            result: { ok: true, scenario: { name: 'nested' }, evidence: {} }
+          },
+          { tool: 'batch_execute', ok: true, result: { steps: [] } }
+        ]
+      })),
+      fakeTool('test_report', async () => ({ ok: true }))
+    ]
+    const { call, rawCall } = makeServer(harness, tools)
+    await call('memory_checksum', { address: 0, length: 4 })
+    await call('test_report', { action: 'start', title: 'Six kind hook' })
+    await call('memory_checksum', { address: 0, length: 4 })
+    await call('memory_compare', { a: {}, b: {} })
+    await call('run_frames', { frames: 2 })
+    await call('snapshot_fork', { trials: [] })
+    await call('sid_compare', { action: 'compare' })
+    await call('sid_compare', { action: 'list' })
+    await call('sprite_mux_check', {})
+    await call('visual_regression', { action: 'list' })
+    await call('visual_regression', { action: 'delete' })
+    await call('screenshot', {})
+    await call('artifact', { action: 'list' })
+    await call('screenshot_sequence', {})
+    await call('batch_execute', { steps: [] })
+    const failed = await rawCall('test_report', { action: 'export', runId: 'x', exportPath: 'out' })
+    expect(failed.isError).toBe(true)
+    const finished = (await call('test_report', { action: 'finish' })) as Record<string, unknown>
+    expect(finished.ok).toBe(true)
+    const reportDir = join(harness.artifactsDir, 'reports', String(finished.runId))
+    const rawManifest = readFileSync(join(reportDir, 'report.json'), 'utf8')
+    expect(rawManifest).not.toContain('__mcpImage')
+    expect(rawManifest).not.toContain('data:image')
+    expect(rawManifest).not.toContain('AAAA')
+    expect(rawManifest).not.toContain('BBBB')
+    const manifest = JSON.parse(rawManifest) as {
+      kind: string
+      results: Array<{ tool: string; ok: boolean; details?: Record<string, unknown> }>
+      warnings: string[]
+      summary: { total: number; pass: number; fail: number; warn: number }
+    }
+    expect(manifest.kind).toBe('test_report')
+    expect(manifest.results.map((entry) => entry.tool)).toEqual([
+      'memory_checksum',
+      'memory_compare',
+      'run_frames',
+      'snapshot_fork',
+      'sid_compare',
+      'sprite_mux_check',
+      'screenshot_sequence',
+      'memory_checksum'
+    ])
+    expect(manifest.results[1].ok).toBe(false)
+    expect(manifest.results[3].ok).toBe(false)
+    expect(manifest.results[5].ok).toBe(false)
+    expect(manifest.results[6].details).not.toHaveProperty('__mcpImages')
+    const warnings = manifest.warnings.join('\n')
+    expect(warnings).toContain('non-collected')
+    expect(warnings).toContain('memory_read')
+    expect(warnings).toContain('missing')
+    expect(warnings).toContain('assert_memory')
+    expect(warnings).toContain('gameplay_test')
+    expect(manifest.results.every((entry) => typeof entry.tool === 'string')).toBe(true)
   })
 })

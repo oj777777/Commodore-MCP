@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, test, vi } from 'vitest'
-import type { TimingSnapshot, ViceControl, WaitForConditionResult } from '../../core/main/vice/control'
+import type { TimingSnapshot, ViceControl } from '../../core/main/vice/control'
+import type { WaitExecutionResult } from '../../core/main/vice/conditions'
+import {
+  NO_VICE_SESSION_MESSAGE,
+  SESSION_NOT_STOPPED_MESSAGE,
+  TEXT_MONITOR_UNAVAILABLE_MESSAGE
+} from '../../core/main/vice/sessionErrors'
 import type { ToolPermission } from '../../core/shared/ai'
 import type { McpSession } from '../session'
 import type { McpToolContext, McpToolDef } from './types'
@@ -18,14 +24,22 @@ const SNAPSHOT: TimingSnapshot = {
   atFrameBoundary: true
 }
 
-const WAIT_RESULT: WaitForConditionResult = {
+const WAIT_RESULT: WaitExecutionResult = {
   conditionMet: true,
   timedOut: false,
   elapsedMs: 12,
   position: SNAPSHOT,
   cycles: SNAPSHOT.cycles,
   pc: 0x1000,
-  checkpoint: 21
+  checkpoint: 21,
+  conditions: [{ index: 0, type: 'memory', met: true }],
+  matchedIndex: 0,
+  granularity: 'stop',
+  framesAdvanced: 0,
+  attempts: 1,
+  retries: [],
+  minFrameSatisfied: true,
+  sessionGeneration: 4
 }
 
 interface FakeContext {
@@ -34,11 +48,15 @@ interface FakeContext {
   withResume: ReturnType<typeof vi.fn>
 }
 
-function fakeContext(result: WaitForConditionResult = WAIT_RESULT): FakeContext {
+function fakeContext(result: WaitExecutionResult = WAIT_RESULT): FakeContext {
   const waitForCondition = vi.fn(async () => result)
   const withResume = vi.fn(async (fn: () => Promise<unknown>) => fn())
   const control = { waitForCondition } as unknown as ViceControl
-  const session = { control, withResume } as unknown as McpSession
+  const session = {
+    vice: { state: 'stopped', live: true, textAvailable: true },
+    control,
+    withResume
+  } as unknown as McpSession
   const context: McpToolContext = {
     session,
     signal: new AbortController().signal,
@@ -48,28 +66,60 @@ function fakeContext(result: WaitForConditionResult = WAIT_RESULT): FakeContext 
 }
 
 describe('wait_for_condition tool metadata', () => {
-  test('is an emulator-control tool with a discriminated condition schema', () => {
+  test('is an emulator-control tool with a discriminated condition and multi-condition schema', () => {
     const tool = waitForConditionTool()
 
     expect(tool.name).toBe('wait_for_condition')
     expect(tool.permission).toBe('emulator-control')
     expect(tool.description.trim().length).toBeGreaterThan(0)
+    expect(tool.description.length).toBeLessThanOrEqual(200)
     expect(tool.parameters).toMatchObject({
       type: 'object',
       properties: {
         condition: {
           oneOf: [
-            { properties: { type: { const: 'memory' } } },
-            { properties: { type: { const: 'register' } } },
+            {
+              properties: {
+                type: { const: 'memory' },
+                edge: { enum: ['rising', 'level'] },
+                bank: { type: 'string' },
+                io: { const: true },
+                colorRam: { const: true }
+              }
+            },
+            { properties: { type: { const: 'register' }, edge: { enum: ['rising', 'level'] } } },
             { properties: { type: { const: 'raster' } } },
             { properties: { type: { const: 'frame' } } },
-            { properties: { type: { const: 'expression' } } }
+            { properties: { type: { const: 'expression' } } },
+            {
+              properties: {
+                type: { const: 'memoryHash' },
+                length: { type: 'integer' },
+                compare: { enum: ['eq', 'ne', 'changed'] },
+                expected: { type: 'string' }
+              }
+            }
           ]
+        },
+        conditions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 8
+        },
+        mode: { enum: ['all', 'any'] },
+        minFrames: { type: 'integer' },
+        afterFrame: { type: 'integer' },
+        maxFrames: { type: 'integer' },
+        retry: {
+          type: 'object',
+          properties: {
+            maxAttempts: { type: 'integer' },
+            falseStopRetries: { type: 'integer' }
+          }
         },
         timeoutMs: { type: 'number' },
         resume: { type: 'boolean' }
-      },
-      required: ['condition']
+      }
     })
   })
 
@@ -114,6 +164,115 @@ describe('wait_for_condition tool metadata', () => {
         condition: { type: 'expression', expression: 'RL == $fa && A == $00' }
       }).condition
     ).toEqual({ type: 'expression', expression: 'RL == $fa && A == $00' })
+    expect(
+      tool.parse({
+        condition: {
+          type: 'memoryHash',
+          address: 4096,
+          length: 16,
+          compare: 'eq',
+          expected: '0XBB86B11C',
+          edge: 'level'
+        }
+      }).condition
+    ).toEqual({
+      type: 'memoryHash',
+      address: 4096,
+      length: 16,
+      compare: 'eq',
+      expected: '0XBB86B11C',
+      edge: 'level'
+    })
+    expect(
+      tool.parse({
+        condition: {
+          type: 'memory',
+          address: 49152,
+          size: 1,
+          compare: 'eq',
+          value: 1,
+          bank: 'ram',
+          edge: 'rising'
+        }
+      }).condition
+    ).toMatchObject({ bank: 'ram', edge: 'rising' })
+  })
+
+  test('parses multi-condition requests, mode, freshness gates and retry policy', () => {
+    const tool = waitForConditionTool()
+    const parsed = tool.parse({
+      conditions: [
+        { type: 'memory', address: 49152, size: 1, compare: 'eq', value: 1, edge: 'level' },
+        { type: 'frame', frame: 2 }
+      ],
+      mode: 'any',
+      minFrames: 2,
+      afterFrame: 10,
+      maxFrames: 20,
+      retry: { maxAttempts: 2, falseStopRetries: 0 }
+    })
+    expect(parsed).toMatchObject({
+      mode: 'any',
+      minFrames: 2,
+      afterFrame: 10,
+      maxFrames: 20,
+      retry: { maxAttempts: 2, falseStopRetries: 0 },
+      timeoutMs: 10_000,
+      resume: false
+    })
+  })
+
+  test('rejects invalid multi-condition, memoryHash, selector and edge requests during parse', () => {
+    const tool = waitForConditionTool()
+    expect(() =>
+      tool.parse({
+        conditions: [
+          { type: 'memory', address: 1, size: 1, compare: 'eq', value: 1 },
+          { type: 'raster', line: 1 }
+        ]
+      })
+    ).toThrow(/sequential/i)
+    expect(() =>
+      tool.parse({
+        condition: { type: 'memory', address: 1, size: 1, compare: 'eq', value: 1 },
+        mode: 'all'
+      })
+    ).toThrow(/mode/i)
+    expect(() =>
+      tool.parse({
+        condition: {
+          type: 'memoryHash',
+          address: 0xffff,
+          length: 2,
+          compare: 'eq',
+          expected: '00000000'
+        }
+      })
+    ).toThrow(/\$ffff|65535|range/i)
+    expect(() =>
+      tool.parse({
+        condition: { type: 'memoryHash', address: 1, length: 1, compare: 'eq', expected: '00' }
+      })
+    ).toThrow(/digest/i)
+    expect(() =>
+      tool.parse({
+        condition: {
+          type: 'memory',
+          address: 1,
+          size: 1,
+          compare: 'eq',
+          value: 1,
+          io: true,
+          bank: 'ram'
+        }
+      })
+    ).toThrow(/selector|bank/i)
+    expect(() =>
+      tool.parse({
+        condition: { type: 'raster', line: 1, edge: 'rising' }
+      })
+    ).toThrow()
+    expect(() => tool.parse({})).toThrow(/condition/i)
   })
 
   test('rejects malformed conditions', () => {
@@ -194,7 +353,8 @@ describe('wait_for_condition tool execution', () => {
     expect(waitForCondition).toHaveBeenCalledWith({
       condition: { type: 'memory', address: 49152, size: 1, compare: 'eq', value: 42 },
       timeoutMs: 10_000,
-      resume: false
+      resume: false,
+      signal: context.signal
     })
     expect(withResume).not.toHaveBeenCalled()
   })
@@ -215,7 +375,40 @@ describe('wait_for_condition tool execution', () => {
     expect(waitForCondition).toHaveBeenCalledWith({
       condition: { type: 'expression', expression: 'A == $00' },
       timeoutMs: 2500,
-      resume: true
+      resume: true,
+      signal: context.signal
+    })
+  })
+
+  test('passes multi-condition, gates and retry fields through and preserves additive result fields', async () => {
+    const { context, waitForCondition } = fakeContext()
+    const tool = waitForConditionTool()
+    const args = tool.parse({
+      conditions: [
+        { type: 'memory', address: 49152, size: 1, compare: 'eq', value: 42, edge: 'level' },
+        { type: 'frame', frame: 3 }
+      ],
+      mode: 'any',
+      minFrames: 1,
+      afterFrame: 5,
+      maxFrames: 10,
+      retry: { maxAttempts: 2, falseStopRetries: 1 }
+    })
+    const result = await tool.execute(args, context)
+    expect(waitForCondition).toHaveBeenCalledWith({
+      ...args,
+      signal: context.signal
+    })
+    expect(result).toBe(WAIT_RESULT)
+    expect(result).toMatchObject({
+      conditions: [{ index: 0, type: 'memory', met: true }],
+      matchedIndex: 0,
+      granularity: 'stop',
+      framesAdvanced: 0,
+      attempts: 1,
+      retries: [],
+      minFrameSatisfied: true,
+      sessionGeneration: 4
     })
   })
 })
@@ -370,6 +563,71 @@ function assertContext(
 }
 
 describe('assert_memory tool metadata', () => {
+  test('documents little-endian word values, mask restrictions and cross-field $comment', () => {
+    const tool = assertMemoryTool()
+    const parameters = tool.parameters as {
+      properties: {
+        assertions: {
+          items: {
+            $comment?: string
+            properties: {
+              expected: {
+                description?: string
+                anyOf: Array<Record<string, unknown>>
+              }
+              mask: { description?: string }
+            }
+          }
+        }
+      }
+    }
+    const item = parameters.properties.assertions.items
+    expect(item.properties.expected.anyOf[0]).toMatchObject({
+      type: 'number',
+      minimum: 0,
+      maximum: 65535
+    })
+    expect(item.properties.expected.description).toMatch(/little-endian|two-byte/i)
+    expect(item.properties.expected.description).toMatch(/255|65535/)
+    expect(item.properties.mask.description).toMatch(/single-byte/i)
+    expect(item.properties.mask.description).toMatch(/word|sequence/i)
+    expect(item.$comment).toMatch(/length|overflow|\$ffff/i)
+    expect(item.$comment).toMatch(/mask/i)
+  })
+
+  test('accepts word values and boundaries while rejecting word masks and overflow', () => {
+    const tool = assertMemoryTool()
+    const assertion = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+      address: 0x1000,
+      expected: 0x00,
+      ...overrides
+    })
+
+    expect(tool.parse({ assertions: [assertion({ expected: 0x1234 })] })).toMatchObject({
+      assertions: [{ address: 0x1000, expected: 0x1234 }]
+    })
+    expect(tool.parse({ assertions: [assertion({ expected: 0xffff })] })).toMatchObject({
+      assertions: [{ expected: 0xffff }]
+    })
+    expect(
+      tool.parse({ assertions: [assertion({ address: 0xffff, expected: 0x42 })] })
+    ).toMatchObject({ assertions: [{ address: 0xffff, expected: 0x42 }] })
+    expect(
+      tool.parse({ assertions: [assertion({ address: 0xfffe, expected: 0xffff })] })
+    ).toMatchObject({ assertions: [{ address: 0xfffe, expected: 0xffff }] })
+
+    expect(() => tool.parse({ assertions: [assertion({ expected: 0x1234, mask: 0x0f })] })).toThrow(
+      /mask/i
+    )
+    expect(() =>
+      tool.parse({ assertions: [assertion({ address: 0xffff, expected: 0x1234 })] })
+    ).toThrow(/\$ffff|exceed/i)
+    expect(() => tool.parse({ assertions: [assertion({ expected: 0x10000 })] })).toThrow()
+    expect(() => tool.parse({ assertions: [assertion({ expected: [0x01], mask: 0x0f })] })).toThrow(
+      /mask/i
+    )
+  })
+
   test('is a read tool with bounded assertion and expected schemas', () => {
     const tool = assertMemoryTool()
 
@@ -390,7 +648,7 @@ describe('assert_memory tool metadata', () => {
               address: { type: 'integer', minimum: 0, maximum: 65535 },
               expected: {
                 anyOf: [
-                  { type: 'number', minimum: 0, maximum: 255 },
+                  { type: 'number', minimum: 0, maximum: 65535 },
                   {
                     type: 'array',
                     minItems: 1,
@@ -453,7 +711,7 @@ describe('assert_memory tool metadata', () => {
     expect(() => tool.parse({ assertions: [assertion({ address: 0x10000 })] })).toThrow()
     expect(() => tool.parse({ assertions: [assertion({ address: -1 })] })).toThrow()
     expect(() => tool.parse({ assertions: [assertion({ address: 1.5 })] })).toThrow()
-    expect(() => tool.parse({ assertions: [assertion({ expected: 256 })] })).toThrow()
+    expect(() => tool.parse({ assertions: [assertion({ expected: 65536 })] })).toThrow()
     expect(() => tool.parse({ assertions: [assertion({ expected: [] })] })).toThrow()
     expect(() =>
       tool.parse({
@@ -489,6 +747,37 @@ describe('assert_memory tool execution', () => {
     })
     expect(withResume).toHaveBeenCalledTimes(1)
     expect(readMemory).toHaveBeenCalledWith(0x1000, 0x1000)
+  })
+
+  test('reads and compares a little-endian word with byte-length offsets', async () => {
+    const passing = assertContext(() => [0x34, 0x12])
+    const tool = assertMemoryTool()
+    const result = await tool.execute(
+      tool.parse({ assertions: [{ address: 0x1000, expected: 0x1234 }] }),
+      passing.context
+    )
+    expect(result).toEqual({
+      assertions: [{ address: 0x1000, expected: '$34 $12', actual: '$34 $12', pass: true }]
+    })
+    expect(passing.readMemory).toHaveBeenCalledWith(0x1000, 0x1001)
+    expect(passing.withResume).toHaveBeenCalledTimes(1)
+
+    const failing = assertContext(() => [0x34, 0x99])
+    const mismatch = await tool.execute(
+      tool.parse({ assertions: [{ address: 0x1000, expected: 0x1234 }] }),
+      failing.context
+    )
+    expect(mismatch).toEqual({
+      assertions: [
+        {
+          address: 0x1000,
+          expected: '$34 $12',
+          actual: '$34 $99',
+          pass: false,
+          offset: 1
+        }
+      ]
+    })
   })
 
   test('reports raw bytes for a masked assertion', async () => {
@@ -558,5 +847,61 @@ describe('assert_memory tool execution', () => {
     expect(result.assertions).toEqual([
       { address: 0x2000, expected: '$01', actual: '$00', pass: false, offset: 0 }
     ])
+  })
+})
+
+describe('wait_for_condition tool liveness precedence', () => {
+  function withVice(
+    context: McpToolContext,
+    vice: { state: string; live: boolean; textAvailable: boolean }
+  ): void {
+    ;(context.session as unknown as { vice: typeof vice }).vice = vice
+  }
+
+  test('idle session reports call run first before capability checks', async () => {
+    const fake = fakeContext()
+    withVice(fake.context, { state: 'idle', live: false, textAvailable: false })
+    const tool = waitForConditionTool()
+
+    await expect(
+      tool.execute(tool.parse({ condition: { type: 'frame', frame: 1 } }), fake.context)
+    ).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    expect(fake.waitForCondition).not.toHaveBeenCalled()
+  })
+
+  test('live stopped textless reports text monitor capability message', async () => {
+    const fake = fakeContext()
+    withVice(fake.context, { state: 'stopped', live: true, textAvailable: false })
+    const tool = waitForConditionTool()
+
+    await expect(
+      tool.execute(tool.parse({ condition: { type: 'frame', frame: 1 } }), fake.context)
+    ).rejects.toThrow(TEXT_MONITOR_UNAVAILABLE_MESSAGE)
+    expect(fake.waitForCondition).not.toHaveBeenCalled()
+  })
+
+  test('stopped-only operation while running reports The emulator is not stopped.', async () => {
+    const fake = fakeContext()
+    withVice(fake.context, { state: 'running', live: true, textAvailable: true })
+    const tool = waitForConditionTool()
+
+    await expect(
+      tool.execute(tool.parse({ condition: { type: 'frame', frame: 1 } }), fake.context)
+    ).rejects.toThrow(SESSION_NOT_STOPPED_MESSAGE)
+    expect(fake.waitForCondition).not.toHaveBeenCalled()
+  })
+
+  test('raw VICE errors never surface', async () => {
+    const fake = fakeContext()
+    withVice(fake.context, { state: 'idle', live: false, textAvailable: false })
+    fake.waitForCondition.mockRejectedValue(new Error('ERROR -- Wrong syntax\n  bogus'))
+
+    const rejection = waitForConditionTool().execute(
+      waitForConditionTool().parse({ condition: { type: 'frame', frame: 1 } }),
+      fake.context
+    )
+    await expect(rejection).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    await expect(rejection).rejects.not.toThrow(/ERROR --/)
+    expect(fake.waitForCondition).not.toHaveBeenCalled()
   })
 })

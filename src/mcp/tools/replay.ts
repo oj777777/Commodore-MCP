@@ -42,6 +42,11 @@ import {
   ViceSession
 } from '../../core/main/vice/session'
 import { NO_PROJECT_MESSAGE } from '../session'
+import {
+  NO_VICE_SESSION_MESSAGE,
+  livenessStateFor,
+  requireLiveness
+} from '../../core/main/vice/sessionErrors'
 import type { McpSession } from '../session'
 import { SERVER_VERSION } from '../version'
 import type { McpToolContext, McpToolDef } from './types'
@@ -98,13 +103,15 @@ const recordStartArgs = z
     name: replayNameSchema.optional(),
     snapshot: snapshotRefSchema.optional(),
     maxFrames: z.number().int().min(1).max(MAX_REPLAY_FRAMES).optional(),
-    maxEvents: z.number().int().min(1).max(MAX_REPLAY_EVENTS).optional()
+    maxEvents: z.number().int().min(1).max(MAX_REPLAY_EVENTS).optional(),
+    target: z.enum(['primary', 'isolated']).optional()
   })
   .strict()
 
 const recordStopArgs = z
   .object({
     action: z.literal('record_stop'),
+    id: replayIdSchema.optional(),
     exportPath: z.string().min(1).max(4096).optional()
   })
   .strict()
@@ -170,6 +177,39 @@ const inputReplayArgs = z
   })
 
 export type InputReplayArgs = z.infer<typeof inputReplayArgs>
+
+const REPLAY_ACTION_FIELDS = new Map<string, readonly string[]>([
+  ['record_start', ['action', 'id', 'name', 'snapshot', 'target', 'maxFrames', 'maxEvents']],
+  ['record_stop', ['action', 'id', 'exportPath']],
+  ['list', ['action']],
+  ['play', ['action', 'id', 'target', 'source', 'buildId', 'resume']],
+  [
+    'verify',
+    ['action', 'id', 'target', 'source', 'buildId', 'force', 'allowDifferentBuild', 'resume']
+  ],
+  ['delete', ['action', 'id']]
+])
+
+function parseInputReplayArgs(args: unknown): InputReplayArgs {
+  if (typeof args === 'object' && args !== null && !Array.isArray(args)) {
+    const record = args as Record<string, unknown>
+    const action = record.action
+    if (typeof action === 'string') {
+      const allowed = REPLAY_ACTION_FIELDS.get(action)
+      if (allowed !== undefined) {
+        const allowedSet = new Set(allowed)
+        for (const key of Object.keys(record)) {
+          if (!allowedSet.has(key)) {
+            throw new Error(
+              `Input replay ${action} does not accept field "${key}"; allowed fields for ${action}: ${allowed.join(', ')}.`
+            )
+          }
+        }
+      }
+    }
+  }
+  return inputReplayArgs.parse(args)
+}
 
 /** Injection seams so tool tests never spawn a real VICE child. */
 export interface ReplayToolDeps {
@@ -250,6 +290,11 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
     ctx: McpToolContext
   ): Promise<unknown> => {
     requireEmulatorControl(ctx, 'record_start')
+    if (args.target === 'isolated') {
+      throw new Error(
+        'Input replay record_start records the live primary session; omit target or use target "primary".'
+      )
+    }
     const existing = activeRecordings.get(ctx.session)
     if (existing) {
       if (existing.recorder.recording) {
@@ -259,6 +304,7 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       activeRecordings.delete(ctx.session)
     }
     const vice = ctx.session.vice
+    requireLiveness(vice, { textMonitor: true })
     if (vice.state !== 'running') {
       throw new Error(
         'Input replay record_start requires a running emulator, not a stopped or idle session; call run first.'
@@ -300,6 +346,7 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
     const boundaryLine = timing.frameBoundaryLine ?? ctx.session.control.boundaryLine
     const model = vice.lastOptions?.model
     let start: InputReplay['start'] = { kind: 'fresh' }
+    const snapshotWarnings: string[] = []
     if (args.snapshot !== undefined) {
       const provisional: InputReplay = {
         schemaVersion: 1,
@@ -317,6 +364,7 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
         checkpoints: []
       }
       const resolved = await resolveReplaySnapshot(store, provisional)
+      snapshotWarnings.push(...(resolved.warnings ?? []))
       const manifest = resolved.manifest
       if (
         manifest.machine !== machine ||
@@ -438,7 +486,8 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       machine,
       videoStandard,
       boundaryLine,
-      startedAt: recorder.recordedAt
+      startedAt: recorder.recordedAt,
+      warnings: snapshotWarnings
     }
   }
 
@@ -450,6 +499,12 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
     const active = activeRecordings.get(ctx.session)
     if (!active) {
       throw new Error('No input replay recording is active; call input_replay record_start first.')
+    }
+    const baseId = active.recorder.baseId
+    if (args.id !== undefined && args.id !== baseId) {
+      throw new Error(
+        `Input replay record_stop id "${args.id}" does not match the active recording base id "${baseId}"; omit id or use the active base id.`
+      )
     }
     let exportTarget: string | undefined
     if (args.exportPath !== undefined) {
@@ -604,7 +659,8 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       prgPath: string
       labels: Record<string, number>
     }> => {
-      if (!vice.live || !vice.runningBuild) {
+      if (!vice.live) throw new Error(NO_VICE_SESSION_MESSAGE)
+      if (!vice.runningBuild) {
         throw new Error(
           'Input replay source "running" requires a live primary session with a verified running build identity; call run or start first.'
         )
@@ -613,7 +669,8 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
     }
 
     if (target === 'primary') {
-      if (!vice.live || !vice.runningBuild) {
+      if (!vice.live) throw new Error(NO_VICE_SESSION_MESSAGE)
+      if (!vice.runningBuild) {
         throw new Error(
           'Input replay target "primary" requires a live primary session with a verified running build identity; call run or start first.'
         )
@@ -680,6 +737,9 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
     ctx: McpToolContext
   ): Promise<unknown> => {
     requireEmulatorControl(ctx, action)
+    if (args.target === 'primary' && !livenessStateFor(ctx.session.vice).live) {
+      throw new Error(NO_VICE_SESSION_MESSAGE)
+    }
     const loaded = await readReplayArtifact(ctx.session.artifacts, args.id)
     const replay = loaded.replay
     if (replay.start.kind === 'snapshot') requireEmulatorWrite(ctx)
@@ -701,9 +761,18 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       )
     }
     let snapshotResolution:
-      { path: string; sha256: string; manifest: ReplaySnapshotManifest } | undefined
+      | {
+          path: string
+          sha256: string
+          manifest: ReplaySnapshotManifest
+          warnings?: string[]
+        }
+      | undefined
     if (replay.start.kind === 'snapshot') {
       snapshotResolution = await resolveReplaySnapshot(store, replay)
+      for (const warning of snapshotResolution.warnings ?? []) {
+        if (!warnings.includes(warning)) warnings.push(warning)
+      }
       const manifest = snapshotResolution.manifest
       const contextProblems: string[] = []
       if (manifest.machine !== replay.machine) {
@@ -831,6 +900,9 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       }
     }
     const target = args.target
+    if (target === 'primary') {
+      requireLiveness(ctx.session.vice, { textMonitor: true })
+    }
     let summary
     if (target === 'isolated') {
       const session = createSession()
@@ -896,6 +968,9 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
           force,
           allowBuildMismatch: buildMismatch
         })
+        for (const warning of loadedSnapshot.warnings) {
+          if (!warnings.includes(warning)) warnings.push(warning)
+        }
         loadedWarnings.push(...loadedSnapshot.warnings)
         executedBuild = loadedSnapshot.manifest.build
       }
@@ -963,7 +1038,8 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
           return Buffer.concat(chunks)
         },
         registers: () => vice.registers(),
-        screenshot: async () => decodeScreenshotDataUrl(await vice.refreshScreenshot()),
+        screenshot: async (crop) =>
+          decodeScreenshotDataUrl(await vice.refreshScreenshot(crop !== undefined ? { crop } : {})),
         releaseInputs: async () => {
           for (const port of [...touched]) {
             await control.joystick({ port, action: 'release' }).catch(() => undefined)
@@ -1028,11 +1104,13 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
         action: {
           type: 'string',
           enum: ['record_start', 'record_stop', 'list', 'play', 'verify', 'delete'],
-          description: 'Replay action to perform.'
+          description:
+            'Replay action to perform; record_start accepts only target "primary", record_stop accepts an optional active base id, and play/verify accept target "isolated" or "primary".'
         },
         id: {
           type: 'string',
-          description: 'Safe flat replay id (up to 80 characters).'
+          description:
+            'Safe flat replay id (up to 80 characters). Required for play/verify/delete; optional requested base id for record_start and optional active base-id guard for record_stop (the record_stop response returns the stored actual id including any collision suffix).'
         },
         name: {
           type: 'string',
@@ -1061,8 +1139,8 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
         target: {
           type: 'string',
           enum: ['isolated', 'primary'],
-          default: 'isolated',
-          description: 'Replay session target: fresh isolated VICE (default) or explicit primary.'
+          description:
+            'Replay session target for play/verify (fresh isolated VICE default, or live primary) and record_start (only "primary"; omit or use "primary", because recording does not support "isolated").'
         },
         source: {
           type: 'string',
@@ -1097,7 +1175,7 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       required: ['action']
     },
     permission: 'read',
-    parse: (args) => inputReplayArgs.parse(args),
+    parse: (args) => parseInputReplayArgs(args),
     execute: async (args, ctx) => {
       if (!ctx.session.projectDir && !ctx.session.artifacts) {
         throw new Error(NO_PROJECT_MESSAGE)

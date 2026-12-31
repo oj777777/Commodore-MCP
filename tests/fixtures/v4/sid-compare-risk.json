@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 1,
+  "fixture": "sid-compare-risk",
+  "license": "GPL-3.0-or-later",
+  "provenance": {
+    "description": "Original tiny voice-1 triangle/saw tone program authored for Commodore Studio V4B sid_compare risk tests; no third-party code, no PAC-MAN dependency.",
+    "source": "tests/fixtures/v4/sid-compare-risk.asm",
+    "assembler": "64tass V1.60.3243",
+    "assemblerInvocation": "64tass --output <file.prg> tests/fixtures/v4/sid-compare-risk.asm",
+    "runtime": "VICE 3.9 x64sc PAL real binary with fresh per-model -model c64 before -sidmodel 0|1|2; fixture bytes are portable and assembly is not required at test time."
+  },
+  "source": "tests/fixtures/v4/sid-compare-risk.asm",
+  "machine": "c64",
+  "videoStandard": "PAL",
+  "refreshHz": 50.125,
+  "loadAddress": 2049,
+  "runAddress": 2064,
+  "labels": { "main": 2064 },
+  "prgBytes": 120,
+  "prgSha256": "7c886f37ef62ff232490258dbf656a58895df0982cac7601301d40100f05cef2",
+  "prgHex": "01080c080a009e2032303634000000000078a9348d00d4a9128d01d4a9008d02d4a9088d03d4a9118d04d4a9008d05d4a9f08d06d4a9008d15d48d16d48d17d4a90f8d18d4ad12d0c900d0f9ad12d0c9fbd0f9a9348d00d4a9138d01d4a9218d04d4ad12d0c900d0f9ad12d0c9fbd0f9a90a8d18d44c7408",
+  "models": [
+    {
+      "model": "6581",
+      "sidModelRaw": 0,
+      "sidEngine": 1,
+      "viceArg": "0",
+      "decoded": "6581"
+    },
+    {
+      "model": "8580",
+      "sidModelRaw": 1,
+      "sidEngine": 1,
+      "viceArg": "1",
+      "decoded": "8580"
+    },
+    {
+      "model": "8580-digiboost",
+      "sidModelRaw": 2,
+      "sidEngine": 1,
+      "viceArg": "2",
+      "decoded": "8580-digiboost"
+    }
+  ],
+  "frames": 3,
+  "trace": {
+    "mode": "writes",
+    "expectedEvents": [
+      { "frame": 0, "register": "$d400", "value": 52 },
+      { "frame": 0, "register": "$d401", "value": 18 },
+      { "frame": 0, "register": "$d402", "value": 0 },
+      { "frame": 0, "register": "$d403", "value": 8 },
+      { "frame": 0, "register": "$d404", "value": 17 },
+      { "frame": 0, "register": "$d405", "value": 0 },
+      { "frame": 0, "register": "$d406", "value": 240 },
+      { "frame": 0, "register": "$d415", "value": 0 },
+      { "frame": 0, "register": "$d416", "value": 0 },
+      { "frame": 0, "register": "$d417", "value": 0 },
+      { "frame": 0, "register": "$d418", "value": 15 },
+      { "frame": 0, "register": "$d400", "value": 52 },
+      { "frame": 0, "register": "$d401", "value": 19 },
+      { "frame": 0, "register": "$d404", "value": 33 },
+      { "frame": 1, "register": "$d418", "value": 10 }
+    ],
+    "expectedRiskFilterActive": false,
+    "expectedCombinedWaveforms": 0
+  },
+  "audio": {
+    "frames": 2,
+    "format": { "sampleRate": 48000, "channels": 1, "bits": 16 },
+    "nominalSampleFrames": 1915,
+    "preambleSamples": 0,
+    "bytes": 3830,
+    "expected": {
+      "6581": {
+        "peak": 0.350311279296875,
+        "rms": 0.13056019907350358,
+        "peakTolerance": 0.02,
+        "rmsTolerance": 0.02
+      },
+      "8580": {
+        "peak": 0.192718505859375,
+        "rms": 0.07134291141407353,
+        "peakTolerance": 0.02,
+        "rmsTolerance": 0.02
+      },
+      "8580-digiboost": {
+        "peak": 0.42730712890625,
+        "rms": 0.15877799066999965,
+        "peakTolerance": 0.02,
+        "rmsTolerance": 0.02
+      }
+    }
+  },
+  "comparisonMatrix": [
+    {
+      "id": "same-model-identical-all-models",
+      "models": ["6581", "8580", "8580-digiboost"],
+      "expected": {
+        "decision": "PASS",
+        "ok": true,
+        "partial": false,
+        "sameModelComparisons": 3,
+        "crossModelComparisons": 3
+      }
+    },
+    {
+      "id": "audio-format-mismatch",
+      "expected": {
+        "decision": "FAIL",
+        "ok": false,
+        "formatMatch": false
+      }
+    },
+    {
+      "id": "audio-negative-preamble-incomplete",
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "ok": false,
+        "partial": true
+      }
+    },
+    {
+      "id": "sid-model-mismatch",
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "ok": false,
+        "errorCode": "sid-model-mismatch"
+      }
+    },
+    {
+      "id": "trace-truncated",
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "ok": false
+      }
+    },
+    {
+      "id": "cross-model-audio-difference-informational",
+      "expected": {
+        "decision": "PASS",
+        "ok": true,
+        "crossInformational": true,
+        "crossWithinTolerance": false
+      }
+    }
+  ],
+  "limitations": [
+    "The fixture captures CPU register writes and finalised ReSID WAV output only; it does not claim analog hardware fidelity.",
+    "WAV expected peak/RMS values are recorded from VICE 3.9 real output with explicit tolerances; exact PCM hashes are not required across different VICE builds, while same-host/new-spawn determinism and the write sequence are exact.",
+    "No snapshot input exists in the sid_compare capture paths; a decoy .vsf file is supplied to audio deps and asserted unused to guard against future cross-load regressions.",
+    "Audio format mismatch is a comparison failure; incomplete/negative preamble or live model mismatch is INCONCLUSIVE per the sid_compare contract."
+  ],
+  "observations": {
+    "viceVersion": "3.9",
+    "recordedAt": "2026-12-31",
+    "source": "REQUIRE_VICE=1 real x64sc V4B risk fixture runs",
+    "modelProof": {
+      "6581": { "sidModelRaw": 0, "sidEngine": 1, "eventCount": 15 },
+      "8580": { "sidModelRaw": 1, "sidEngine": 1, "eventCount": 15 },
+      "8580-digiboost": { "sidModelRaw": 2, "sidEngine": 1, "eventCount": 15 }
+    },
+    "trace": {
+      "eventCount": 15,
+      "frames": [0, 1],
+      "exactRegisterValueOrder": true,
+      "note": "The full trace document SHA-256 includes line/cycle values that can vary slightly with VICE boot timing; tests assert exact frame/register/value sequence and SHA-256 shape, not a cross-run trace hash constant."
+    },
+    "audio": {
+      "allModelsDeterministicAcrossFreshSpawns": true,
+      "format": { "sampleRate": 48000, "channels": 1, "bits": 16 },
+      "sampleFrames": 1915,
+      "preambleSamples": 0,
+      "bytes": 3830,
+      "wavSha256": {
+        "6581": "51fdaccea0d0e6f9dc558ca9ce71147cb2489bbb66a9e118017c5914dfe22e81",
+        "8580": "2df51090006d759db63b72dea48c69ae5525b012857e2d3b845153cbab5d33c0",
+        "8580-digiboost": "663e38ad785a8d5c26a6d0811b012ea5752ab4871b8cfbbd947c8d588eccec8c"
+      },
+      "peak": {
+        "6581": 0.350311279296875,
+        "8580": 0.192718505859375,
+        "8580-digiboost": 0.42730712890625
+      },
+      "rms": {
+        "6581": 0.13056019907350358,
+        "8580": 0.07134291141407353,
+        "8580-digiboost": 0.15877799066999965
+      }
+    },
+    "snapshotDecoy": { "ignored": true, "snapshotUsed": "", "snapshotsDirCreated": false },
+    "verdict": "GO for early portable V4B sid_compare risk gate; no production/model changes required"
+  }
+}

@@ -27,6 +27,10 @@ import {
 } from '../../core/main/vice/session'
 import type { StopInfo, ViceSession, ViceSessionStartOptions } from '../../core/main/vice/session'
 import {
+  NO_VICE_SESSION_MESSAGE,
+  TEXT_MONITOR_UNAVAILABLE_MESSAGE
+} from '../../core/main/vice/sessionErrors'
+import {
   KEYBOARD_MATRIX_UNAVAILABLE_MESSAGE,
   MAX_REPLAY_JSON_BYTES,
   sha256Hex,
@@ -82,7 +86,7 @@ function makeBuild(
       ? { entryAddress: options.entryAddress }
       : { entryAddress: 0x0801 }),
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '3.0.0'
+    serverVersion: '4.0.0'
   })
 }
 
@@ -104,7 +108,7 @@ function makeReplay(build: BuildIdentity, overrides: Partial<InputReplay> = {}):
     id: 'demo',
     name: 'Demo',
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '3.0.0',
+    serverVersion: '4.0.0',
     build,
     machine: 'c64',
     videoStandard: 'PAL',
@@ -161,11 +165,25 @@ class FakeTempSession implements ReplayTempSession {
       if (entry !== undefined) {
         this.entryCheckpoint = undefined
         this.line = this.readyLine
-        resolve({ registers: await this.registers(), pc: 0x0801, checkpoint: entry })
+        resolve({
+          registers: await this.registers(),
+          pc: 0x0801,
+          checkpoint: entry,
+          seq: 0,
+          cause: 'checkpoint',
+          source: 'entry'
+        })
         return
       }
       this.line = this.conditionLine
-      resolve({ registers: await this.registers(), pc: 0x0801, checkpoint: this.nextCheckpoint })
+      resolve({
+        registers: await this.registers(),
+        pc: 0x0801,
+        checkpoint: this.nextCheckpoint,
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'target-checkpoint'
+      })
     }
   }
 
@@ -188,8 +206,11 @@ class FakeTempSession implements ReplayTempSession {
     return actualMemoryBytes(start, end)
   }
 
-  async refreshScreenshot(): Promise<string> {
+  readonly screenshotCrops: Array<string | undefined> = []
+
+  async refreshScreenshot(options?: { crop?: 'legacy' | 'standard' }): Promise<string> {
     this.screenshotCalls += 1
+    this.screenshotCrops.push(options?.crop)
     return `data:image/png;base64,${ACTUAL_SCREEN.toString('base64')}`
   }
 
@@ -317,6 +338,7 @@ interface Harness {
     runningBuild?: BuildIdentity
     lastOptions?: { machine?: MachineId; model?: string }
     live: boolean
+    textAvailable: boolean
     stop: (...args: unknown[]) => Promise<unknown>
     pause: (...args: unknown[]) => Promise<unknown>
     run: (...args: unknown[]) => Promise<unknown>
@@ -393,6 +415,7 @@ function makeHarness(
       ...(options.model !== undefined ? { model: options.model } : {})
     },
     live: true,
+    textAvailable: true,
     stop: vi.fn(async () => undefined),
     pause: vi.fn(async () => undefined),
     run: vi.fn(async () => undefined),
@@ -567,6 +590,56 @@ describe('input_replay tool metadata', () => {
       tool.parse({ action: 'verify', id: 'demo', source: 'build_id', buildId: 'abc' })
     ).toMatchObject({ source: 'build_id', buildId: 'abc' })
   })
+
+  test('parses record_start target and record_stop id with updated schema descriptions', () => {
+    const tool = inputReplayTool()
+    expect(tool.parse({ action: 'record_start' })).toEqual({ action: 'record_start' })
+    expect(tool.parse({ action: 'record_start', target: 'primary' })).toEqual({
+      action: 'record_start',
+      target: 'primary'
+    })
+    expect(tool.parse({ action: 'record_start', target: 'isolated' })).toEqual({
+      action: 'record_start',
+      target: 'isolated'
+    })
+    expect(tool.parse({ action: 'record_stop' })).toEqual({ action: 'record_stop' })
+    expect(tool.parse({ action: 'record_stop', id: 'rec' })).toEqual({
+      action: 'record_stop',
+      id: 'rec'
+    })
+    const properties = tool.parameters.properties as Record<string, Record<string, unknown>>
+    expect(properties.action?.description).toMatch(/record_start/)
+    expect(properties.action?.description).toMatch(/record_stop/)
+    expect(properties.id?.description).toMatch(/record_stop/)
+    expect(properties.id?.description).toMatch(/base id/i)
+    expect(properties.id?.description).toMatch(/collision suffix/i)
+    expect(properties.target?.description).toMatch(/record_start/)
+    expect(properties.target?.description).toMatch(/play\/verify/)
+    expect(properties.target?.description).toMatch(/isolated/)
+    expect(properties.target).not.toHaveProperty('default')
+  })
+
+  test('rejects wrong-action and unknown fields with actionable action-specific errors', () => {
+    const tool = inputReplayTool()
+    expect(() => tool.parse({ action: 'record_start', exportPath: 'out.json' })).toThrow(
+      /record_start.*exportPath.*allowed fields/i
+    )
+    expect(() => tool.parse({ action: 'record_stop', target: 'primary' })).toThrow(
+      /record_stop.*target.*allowed fields/i
+    )
+    expect(() => tool.parse({ action: 'play', id: 'demo', name: 'Nope' })).toThrow(
+      /play.*name.*allowed fields/i
+    )
+    expect(() => tool.parse({ action: 'verify', id: 'demo', snapshot: 'x' })).toThrow(
+      /verify.*snapshot.*allowed fields/i
+    )
+    expect(() => tool.parse({ action: 'list', id: 'demo' })).toThrow(/list.*id.*allowed fields/i)
+    expect(() => tool.parse({ action: 'delete', id: 'demo', force: true })).toThrow(
+      /delete.*force.*allowed fields/i
+    )
+    expect(() => tool.parse({ action: 'record_start', target: 'other' })).toThrow(/target/i)
+    expect(() => tool.parse({ action: 'record_stop', id: '../bad' })).toThrow(/id/i)
+  })
 })
 
 describe('input_replay permissions and flag wording', () => {
@@ -694,7 +767,7 @@ describe('input_replay recording', () => {
       id: 'rec',
       name: 'Rec',
       build: { buildId: build.buildId },
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       machine: 'c64',
       videoStandard: 'PAL',
       boundaryLine: 250
@@ -717,6 +790,110 @@ describe('input_replay recording', () => {
     writeFileSync(storePrg, Buffer.from('corrupt'))
     await expect(runTool(h, { action: 'record_start' })).rejects.toThrow(/corrupt|hash/i)
     expect(prgPath).toContain(build.buildId)
+  })
+
+  test('record_start rejects target isolated before side effects and accepts primary like default', async () => {
+    const h = makeHarness()
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    h.vice.runningBuild = build
+    const observerCalls = h.control.setInputObserver.mock.calls.length
+    await expect(
+      runTool(h, { action: 'record_start', id: 'iso', target: 'isolated' })
+    ).rejects.toThrow(
+      'Input replay record_start records the live primary session; omit target or use target "primary".'
+    )
+    expect(h.control.setInputObserver.mock.calls.length).toBe(observerCalls)
+    expect(h.vice.listenerCount(VICE_BUILD_CHANGE_EVENT)).toBe(0)
+    expect(h.vice.listenerCount(VICE_EMULATOR_CHANGE_EVENT)).toBe(0)
+    expect(existsSync(join(h.store.root, 'replays'))).toBe(false)
+
+    const started = await runTool(h, {
+      action: 'record_start',
+      id: 'prim',
+      target: 'primary'
+    })
+    expect(started).toMatchObject({ action: 'record_start', recording: true, id: 'prim' })
+    await expect(
+      runTool(h, { action: 'record_start', id: 'iso', target: 'isolated' })
+    ).rejects.toThrow(
+      'Input replay record_start records the live primary session; omit target or use target "primary".'
+    )
+    const stopped = (await runTool(h, { action: 'record_stop', id: 'prim' })) as Record<
+      string,
+      unknown
+    >
+    expect(stopped).toMatchObject({ action: 'record_stop', id: 'prim' })
+  })
+
+  test('record_stop id mismatch names the active base id and leaves recording active without side effects', async () => {
+    const h = makeHarness()
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    h.vice.runningBuild = build
+    await runTool(h, { action: 'record_start', id: 'rec' })
+    h.permissions.delete('write')
+    await expect(
+      runTool(h, {
+        action: 'record_stop',
+        id: 'other',
+        exportPath: 'replays/out.json'
+      })
+    ).rejects.toThrow(/Input replay record_stop id "other".*active.*base id "rec"/i)
+    expect(existsSync(join(h.projectDir, 'replays', 'out.json'))).toBe(false)
+    await h.control.observer?.onJoystick?.({
+      port: 2,
+      action: 'set',
+      mask: 1,
+      frameBefore: 0,
+      frameAfter: 0
+    })
+    h.control.frame = 1
+    await h.control.observer?.onFrameAdvance?.({
+      framesAdvanced: 1,
+      frameBefore: 0,
+      frameAfter: 1
+    })
+    expect(h.control.setInputObserver).toHaveBeenLastCalledWith(expect.anything())
+    await expect(runTool(h, { action: 'record_stop', id: 'rec-2' })).rejects.toThrow(
+      /active.*base id "rec"/i
+    )
+    const stopped = (await runTool(h, { action: 'record_stop', id: 'rec' })) as Record<
+      string,
+      unknown
+    >
+    expect(stopped).toMatchObject({
+      action: 'record_stop',
+      id: 'rec',
+      frames: 1,
+      eventCount: 1
+    })
+    expect(existsSync(join(h.projectDir, 'replays', 'out.json'))).toBe(false)
+  })
+
+  test('record_stop validates active/id before export permission and uses base id with collision suffix', async () => {
+    const noActive = makeHarness()
+    noActive.permissions.delete('write')
+    await expect(
+      runTool(noActive, { action: 'record_stop', exportPath: 'replays/out.json' })
+    ).rejects.toThrow(/No input replay recording is active/i)
+
+    const h = makeHarness()
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    h.vice.runningBuild = build
+    await writeReplayArtifact(h.store, makeReplay(build, { id: 'rec', name: 'Existing' }))
+    await runTool(h, { action: 'record_start', id: 'rec' })
+    await expect(runTool(h, { action: 'record_stop', id: 'rec-2' })).rejects.toThrow(
+      /active.*base id "rec"/i
+    )
+    const stopped = (await runTool(h, { action: 'record_stop', id: 'rec' })) as Record<
+      string,
+      unknown
+    >
+    expect(stopped).toMatchObject({ action: 'record_stop', id: 'rec-2' })
+    expect(existsSync(join(h.store.root, 'replays', 'rec-2.json'))).toBe(true)
+    expect(existsSync(join(h.store.root, 'replays', 'rec.json'))).toBe(true)
   })
 
   test('records control observer events and writes atomically with metadata', async () => {
@@ -746,7 +923,7 @@ describe('input_replay recording', () => {
       frames: 4,
       eventCount: 2,
       build: { buildId: build.buildId },
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       autoStopped: false,
       reason: 'user'
     })
@@ -815,9 +992,15 @@ describe('input_replay recording', () => {
     h.vice.runningBuild = build
     const snap = writeSnapshot(h.store, build)
 
-    await expect(
-      runTool(h, { action: 'record_start', id: 'snap-rec', snapshot: 'start' })
-    ).resolves.toMatchObject({ action: 'record_start', recording: true, id: 'snap-rec' })
+    const started = (await runTool(h, {
+      action: 'record_start',
+      id: 'snap-rec',
+      snapshot: 'start'
+    })) as { warnings?: string[] }
+    expect(started).toMatchObject({ action: 'record_start', recording: true, id: 'snap-rec' })
+    expect(Array.isArray(started.warnings)).toBe(true)
+    expect((started.warnings ?? []).join(' ')).toMatch(/sidModel/i)
+    expect((started.warnings ?? []).join(' ')).toMatch(/viceVersion/i)
     const stopped = (await runTool(h, { action: 'record_stop' })) as { path: string }
     const stored = JSON.parse(readFileSync(stopped.path, 'utf8')) as InputReplay
     expect(stored.start).toEqual({
@@ -986,7 +1169,7 @@ describe('input_replay list and delete', () => {
       serverVersion: string
     }
     expect(listed.action).toBe('list')
-    expect(listed.serverVersion).toBe('3.0.0')
+    expect(listed.serverVersion).toBe('4.0.0')
     expect(listed.count).toBe(2)
     expect(listed.replays.map((entry) => entry.id)).toEqual(['a', 'b'])
     expect(listed.warnings.join(' ')).toMatch(/broken|invalid/i)
@@ -1058,7 +1241,7 @@ describe('input_replay isolated play and verify', () => {
       replayBuild: { buildId: build.buildId },
       candidateBuild: { buildId: build.buildId },
       buildMismatch: false,
-      serverVersion: '3.0.0'
+      serverVersion: '4.0.0'
     })
     expect(h.sessions).toHaveLength(1)
     const temp = h.sessions[0] as FakeTempSession
@@ -1077,6 +1260,57 @@ describe('input_replay isolated play and verify', () => {
     expect(h.control.frameAdvance).not.toHaveBeenCalled()
     expect(h.control.joystick).not.toHaveBeenCalled()
     expect(h.control.loadSnapshot).not.toHaveBeenCalled()
+  })
+
+  test('plays and verifies compact v2 loop replays with expanded event accounting', async () => {
+    const h = makeHarness()
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    await writeReplayArtifact(
+      h.store,
+      makeReplay(build, {
+        schemaVersion: 2,
+        id: 'loop',
+        cropMode: 'standard',
+        frames: 8,
+        events: [
+          {
+            frame: 0,
+            sequence: 0,
+            type: 'joystick',
+            port: 2,
+            action: 'press',
+            mask: 24,
+            frames: 2,
+            repeat: 2,
+            everyFrames: 4
+          }
+        ],
+        checkpoints: [memoryCheckpoint({ frame: 8 })]
+      })
+    )
+    const played = (await runTool(h, { action: 'play', id: 'loop' })) as Record<string, unknown>
+    expect(played).toMatchObject({
+      action: 'play',
+      ok: true,
+      framesRequested: 8,
+      framesAdvanced: 8,
+      eventsApplied: 4
+    })
+    const verified = (await runTool(h, { action: 'verify', id: 'loop' })) as Record<string, unknown>
+    expect(verified).toMatchObject({
+      action: 'verify',
+      ok: true,
+      passed: true,
+      checkpointsChecked: 1,
+      framesAdvanced: 8,
+      eventsApplied: 4
+    })
+    expect(verified.firstMismatch).toBeUndefined()
+    expect(h.sessions).toHaveLength(2)
+    for (const temp of h.sessions) {
+      expect(temp.stopCalls).toBe(1)
+    }
   })
 
   test('refuses corrupt build artifacts before spawning VICE', async () => {
@@ -1995,5 +2229,50 @@ describe('input_replay primary target and cleanup', () => {
     )
     expect(pauseMock).toHaveBeenCalledTimes(1)
     expect(runMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('input_replay tool liveness precedence', () => {
+  test('idle session reports call run first before capability checks', async () => {
+    const h = makeHarness({ state: 'idle' })
+    h.vice.live = false
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    await writeReplayArtifact(h.store, makeReplay(build, { id: 'idle-primary' }))
+
+    await expect(
+      runTool(h, { action: 'play', id: 'idle-primary', target: 'primary' })
+    ).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    await expect(runTool(h, { action: 'record_start' })).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+  })
+
+  test('live stopped textless reports text monitor capability message', async () => {
+    const h = makeHarness({ state: 'stopped' })
+    h.vice.textAvailable = false
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    await writeReplayArtifact(h.store, makeReplay(build, { id: 'textless-primary' }))
+    h.vice.runningBuild = build
+
+    await expect(
+      runTool(h, { action: 'play', id: 'textless-primary', target: 'primary' })
+    ).rejects.toThrow(TEXT_MONITOR_UNAVAILABLE_MESSAGE)
+  })
+
+  test('raw VICE errors never surface', async () => {
+    const h = makeHarness({ state: 'idle' })
+    h.vice.live = false
+    const raw = new Error('ERROR -- Wrong syntax:\n  bogus')
+    h.control.frameAdvance.mockImplementation(async () => {
+      throw raw
+    })
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    await writeReplayArtifact(h.store, makeReplay(build, { id: 'raw-primary' }))
+
+    const rejection = runTool(h, { action: 'play', id: 'raw-primary', target: 'primary' })
+    await expect(rejection).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    await expect(rejection).rejects.not.toThrow(/ERROR --/)
+    expect(h.control.frameAdvance).not.toHaveBeenCalled()
   })
 })

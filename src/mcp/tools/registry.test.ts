@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import type { ToolPermission } from '../../core/shared/ai'
+import { McpSession } from '../session'
 import { buildToolRegistry } from './registry'
 
 const V1_TOOLS = [
@@ -81,6 +84,26 @@ const V3_PERMISSIONS: Record<(typeof V3_TOOLS)[number], ToolPermission> = {
   test_report: 'read'
 }
 
+const V4_TOOLS = [
+  'artifact',
+  'memory_checksum',
+  'memory_compare',
+  'run_frames',
+  'sid_compare',
+  'snapshot_fork',
+  'sprite_mux_check'
+] as const
+
+const V4_PERMISSIONS: Record<(typeof V4_TOOLS)[number], ToolPermission> = {
+  artifact: 'read',
+  memory_checksum: 'read',
+  memory_compare: 'read',
+  run_frames: 'emulator-control',
+  sid_compare: 'emulator-control',
+  snapshot_fork: 'emulator-control',
+  sprite_mux_check: 'emulator-control'
+}
+
 const ALL_PERMISSIONS: ReadonlySet<ToolPermission> = new Set([
   'read',
   'write',
@@ -89,22 +112,26 @@ const ALL_PERMISSIONS: ReadonlySet<ToolPermission> = new Set([
 ])
 
 describe('buildToolRegistry', () => {
-  test('contains exactly the 19 v1, 26 v2 and 10 v3 unique tool names', () => {
+  test('contains exactly the 19 v1, 26 v2, 10 v3 and 7 v4 unique tool names', () => {
     const tools = buildToolRegistry()
     const names = tools.map((tool) => tool.name)
 
-    expect(tools).toHaveLength(55)
-    expect(new Set(names).size).toBe(55)
-    expect(new Set(names)).toEqual(new Set([...V1_TOOLS, ...V2_TOOLS, ...V3_TOOLS]))
+    expect(tools).toHaveLength(62)
+    expect(new Set(names).size).toBe(62)
+    expect(new Set(names)).toEqual(new Set([...V1_TOOLS, ...V2_TOOLS, ...V3_TOOLS, ...V4_TOOLS]))
     expect(V1_TOOLS).toHaveLength(19)
     expect(V2_TOOLS).toHaveLength(26)
     expect(V3_TOOLS).toHaveLength(10)
+    expect(V4_TOOLS).toHaveLength(7)
   })
 
-  test('registers the ten v3 tools with the expected static permissions', () => {
+  test('registers the ten v3 and seven v4 tools with the expected static permissions', () => {
     const tools = new Map(buildToolRegistry().map((tool) => [tool.name, tool]))
     for (const name of V3_TOOLS) {
       expect(tools.get(name)?.permission, name).toBe(V3_PERMISSIONS[name])
+    }
+    for (const name of V4_TOOLS) {
+      expect(tools.get(name)?.permission, name).toBe(V4_PERMISSIONS[name])
     }
   })
 
@@ -150,6 +177,52 @@ describe('buildToolRegistry', () => {
       expect(typeof tool.execute, tool.name).toBe('function')
     }
     expect(tooLong).toEqual([])
+  })
+
+  test('optional reportNewId override controls the sample run id while default stays timestamped', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'commodore-registry-report-id-'))
+    const projectDir = join(root, 'project')
+    mkdirSync(projectDir, { recursive: true })
+    writeFileSync(
+      join(projectDir, 'commodore-studio.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        name: 'registry-demo',
+        machine: 'c64',
+        toolchain: '64tass'
+      })
+    )
+    const session = new McpSession({
+      projectDir,
+      headless: true,
+      permissions: new Set(['read']),
+      artifactDir: join(root, 'artifacts')
+    })
+    const context = { session, signal: new AbortController().signal, tools: new Map() }
+    try {
+      const fixedTools = buildToolRegistry({ reportNewId: () => 'orbit-scoop-v4-sample' })
+      const fixed = fixedTools.find((tool) => tool.name === 'test_report')
+      expect(fixed).toBeDefined()
+      const fixedStart = (await fixed!.execute(
+        fixed!.parse({ action: 'start', name: 'sample', title: 'Sample' }),
+        context
+      )) as Record<string, unknown>
+      expect(fixedStart).toMatchObject({ runId: 'orbit-scoop-v4-sample' })
+      session.clearTestReportRun()
+
+      const defaultTools = buildToolRegistry()
+      const fallback = defaultTools.find((tool) => tool.name === 'test_report')
+      expect(fallback).toBeDefined()
+      const defaultStart = (await fallback!.execute(
+        fallback!.parse({ action: 'start', name: 'sample', title: 'Sample' }),
+        context
+      )) as Record<string, unknown>
+      expect(defaultStart.runId).toMatch(/^sample-\d{8}-\d{6}-[0-9a-f]{8}$/)
+      expect(defaultStart.runId).not.toBe('orbit-scoop-v4-sample')
+      session.clearTestReportRun()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   test('is deterministic and returns fresh tool instances on every call', () => {

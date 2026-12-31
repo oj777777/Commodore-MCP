@@ -136,11 +136,26 @@ interface ToolExpectation {
   permission: ToolPermission
   properties: string[]
   required: string[]
+  types?: Record<string, string>
 }
 
 const TOOL_EXPECTATIONS: ToolExpectation[] = [
   { name: 'project_open', permission: 'read', properties: ['path'], required: ['path'] },
-  { name: 'project_list', permission: 'read', properties: [], required: [] },
+  {
+    name: 'project_list',
+    permission: 'read',
+    properties: ['limit', 'offset', 'cursor', 'path', 'extensions', 'exclude', 'maxDepth'],
+    required: [],
+    types: {
+      limit: 'integer',
+      offset: 'integer',
+      cursor: 'string',
+      path: 'string',
+      extensions: 'array',
+      exclude: 'array',
+      maxDepth: 'integer'
+    }
+  },
   { name: 'file_read', permission: 'read', properties: ['path'], required: ['path'] },
   {
     name: 'file_write',
@@ -163,7 +178,7 @@ describe('tool metadata', () => {
 
   test.each(TOOL_EXPECTATIONS)(
     '$name advertises the $permission permission and a JSON-schema object',
-    ({ name, permission, properties, required }) => {
+    ({ name, permission, properties, required, types }) => {
       const def = findTool(ALL_TOOLS, name)
 
       expect(def.permission).toBe(permission)
@@ -172,7 +187,7 @@ describe('tool metadata', () => {
       const schemaProperties = def.parameters.properties as Record<string, unknown>
       expect(Object.keys(schemaProperties).sort()).toEqual([...properties].sort())
       for (const property of properties) {
-        expect(schemaProperties[property]).toMatchObject({ type: 'string' })
+        expect(schemaProperties[property]).toMatchObject({ type: types?.[property] ?? 'string' })
       }
       expect(def.parameters.required).toEqual(required)
     }
@@ -241,6 +256,273 @@ describe('project tools', () => {
     expect(result.entries.every((entry) => !entry.path.includes(projectDir))).toBe(true)
     expect(result.entries.find((entry) => entry.path === 'main.asm')?.name).toBe('main.asm')
     expect(result.entries.find((entry) => entry.path === 'src/extra.asm')?.name).toBe('extra.asm')
+  })
+
+  test('project_list exposes a strict pagination/filter schema and parses defaults', () => {
+    const tool = findTool(projectTools(), 'project_list')
+    expect(tool.permission).toBe('read')
+    expect(tool.description.length).toBeLessThanOrEqual(200)
+    expect(tool.parameters.type).toBe('object')
+    expect(tool.parameters.required).toEqual([])
+    const properties = tool.parameters.properties as Record<string, Record<string, unknown>>
+    expect(Object.keys(properties).sort()).toEqual([
+      'cursor',
+      'exclude',
+      'extensions',
+      'limit',
+      'maxDepth',
+      'offset',
+      'path'
+    ])
+    expect(properties.limit).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+      maximum: 500,
+      default: 500
+    })
+    expect(properties.offset).toMatchObject({ type: 'integer', minimum: 0, default: 0 })
+    expect(properties.cursor).toMatchObject({ type: 'string' })
+    expect(properties.path).toMatchObject({ type: 'string' })
+    expect(properties.extensions).toMatchObject({
+      type: 'array',
+      minItems: 1,
+      maxItems: 16
+    })
+    expect(properties.extensions.items).toMatchObject({
+      type: 'string',
+      minLength: 1,
+      maxLength: 16,
+      pattern: '^\\.?[A-Za-z0-9]+$'
+    })
+    expect(properties.exclude).toMatchObject({
+      type: 'array',
+      minItems: 1,
+      maxItems: 32
+    })
+    expect(properties.maxDepth).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+      maximum: 32,
+      default: 4
+    })
+
+    expect(tool.parse({})).toEqual({ limit: 500, maxDepth: 4 })
+    expect(
+      tool.parse({
+        limit: 1,
+        offset: 0,
+        path: 'src',
+        extensions: ['ASM'],
+        exclude: ['build'],
+        maxDepth: 32
+      })
+    ).toEqual({
+      limit: 1,
+      offset: 0,
+      path: 'src',
+      extensions: ['ASM'],
+      exclude: ['build'],
+      maxDepth: 32
+    })
+    expect(() => tool.parse({ unknown: true })).toThrow()
+    expect(() => tool.parse({ limit: 0 })).toThrow()
+    expect(() => tool.parse({ limit: 501 })).toThrow()
+    expect(() => tool.parse({ limit: 1.5 })).toThrow()
+    expect(() => tool.parse({ offset: -1 })).toThrow()
+    expect(() => tool.parse({ maxDepth: 0 })).toThrow()
+    expect(() => tool.parse({ maxDepth: 33 })).toThrow()
+    expect(() => tool.parse({ extensions: [] })).toThrow()
+    expect(() => tool.parse({ extensions: ['a.b'] })).toThrow()
+    expect(() => tool.parse({ exclude: [] })).toThrow()
+    expect(() => tool.parse({ offset: 0, cursor: 'opaque' })).toThrow(
+      /offset.*cursor|cursor.*offset|not both/i
+    )
+  })
+
+  test('project_list no-arg response keeps legacy entry shapes plus exact metadata keys', async () => {
+    write('main.asm', '* = $0801\nmain:\n  rts\n')
+    write('src/extra.asm', '')
+    const session = makeSession(projectDir)
+
+    const result = (await callTool(projectTools(), 'project_list', {}, session)) as {
+      entries: Array<Record<string, unknown>>
+      total: number
+      offset: number
+      limit: number
+      returned: number
+      hasMore: boolean
+      truncated: boolean
+      nextOffset: number | null
+      nextCursor: string | null
+      effective: Record<string, unknown>
+      warnings: string[]
+    }
+
+    expect(Object.keys(result).sort()).toEqual(
+      [
+        'entries',
+        'total',
+        'offset',
+        'limit',
+        'returned',
+        'hasMore',
+        'truncated',
+        'nextOffset',
+        'nextCursor',
+        'effective',
+        'warnings'
+      ].sort()
+    )
+    expect(result.total).toBe(3)
+    expect(result.offset).toBe(0)
+    expect(result.limit).toBe(500)
+    expect(result.returned).toBe(3)
+    expect(result.hasMore).toBe(false)
+    expect(result.truncated).toBe(false)
+    expect(result.nextOffset).toBeNull()
+    expect(result.nextCursor).toBeNull()
+    expect(result.effective).toEqual({
+      path: '',
+      extensions: [],
+      exclude: [],
+      maxDepth: 4,
+      skippedDirs: ['node_modules', '.git', 'build', 'out']
+    })
+    expect(result.warnings).toEqual([])
+    expect(result.entries).toHaveLength(3)
+    for (const entry of result.entries) {
+      expect(Object.keys(entry).sort()).toEqual(['isDir', 'name', 'path'])
+    }
+    expect(result.entries).toContainEqual({
+      name: 'main.asm',
+      path: 'main.asm',
+      isDir: false
+    })
+    expect(result.entries).toContainEqual({
+      name: 'extra.asm',
+      path: 'src/extra.asm',
+      isDir: false
+    })
+  })
+
+  test('project_list paginates with filters, offset and cursor', async () => {
+    write('a.asm', '')
+    write('b.asm', '')
+    write('c.asm', '')
+    write('sub/d.asm', '')
+    write('skip/e.asm', '')
+    write('notes.txt', '')
+    const session = makeSession(projectDir)
+    const args = {
+      limit: 2,
+      path: '',
+      extensions: ['ASM'],
+      exclude: ['sub'],
+      maxDepth: 2
+    }
+
+    const first = (await callTool(projectTools(), 'project_list', args, session)) as {
+      entries: Array<{ name: string; path: string; isDir: false }>
+      total: number
+      offset: number
+      limit: number
+      returned: number
+      hasMore: boolean
+      truncated: boolean
+      nextOffset: number | null
+      nextCursor: string | null
+      effective: Record<string, unknown>
+      warnings: string[]
+    }
+    expect(first.entries.map((entry) => entry.path)).toEqual(['a.asm', 'b.asm'])
+    expect(first.total).toBe(4)
+    expect(first.offset).toBe(0)
+    expect(first.limit).toBe(2)
+    expect(first.returned).toBe(2)
+    expect(first.hasMore).toBe(true)
+    expect(first.truncated).toBe(true)
+    expect(first.nextOffset).toBe(2)
+    expect(typeof first.nextCursor).toBe('string')
+    expect(first.effective).toEqual({
+      path: '',
+      extensions: ['.asm'],
+      exclude: ['sub'],
+      maxDepth: 2,
+      skippedDirs: ['node_modules', '.git', 'build', 'out']
+    })
+    expect(first.warnings).toEqual([])
+
+    const second = (await callTool(
+      projectTools(),
+      'project_list',
+      { ...args, offset: undefined, cursor: first.nextCursor },
+      session
+    )) as typeof first
+    expect(Object.keys(second).sort()).toEqual(Object.keys(first).sort())
+    expect(second.entries.map((entry) => entry.path)).toEqual(['c.asm', 'skip/e.asm'])
+    expect(second.offset).toBe(2)
+    expect(second.returned).toBe(2)
+    expect(second.total).toBe(4)
+    expect(second.hasMore).toBe(false)
+    expect(second.truncated).toBe(false)
+    expect(second.nextOffset).toBeNull()
+    expect(second.nextCursor).toBeNull()
+
+    const byOffset = (await callTool(
+      projectTools(),
+      'project_list',
+      { ...args, offset: 2 },
+      session
+    )) as typeof first
+    expect(byOffset.entries).toEqual(second.entries)
+    expect(byOffset.offset).toBe(2)
+  })
+
+  test('project_list rejects strict-schema violations and unsafe paths', async () => {
+    write('main.asm', '')
+    const session = makeSession(projectDir)
+
+    await expect(
+      callTool(projectTools(), 'project_list', { unknown: true }, session)
+    ).rejects.toThrow()
+    await expect(callTool(projectTools(), 'project_list', { limit: 0 }, session)).rejects.toThrow()
+    await expect(
+      callTool(projectTools(), 'project_list', { maxDepth: 33 }, session)
+    ).rejects.toThrow()
+    await expect(
+      callTool(projectTools(), 'project_list', { offset: 0, cursor: 'opaque' }, session)
+    ).rejects.toThrow()
+    await expect(
+      callTool(projectTools(), 'project_list', { path: '../escape' }, session)
+    ).rejects.toThrow(/traversal|outside/i)
+    await expect(
+      callTool(projectTools(), 'project_list', { path: '/etc' }, session)
+    ).rejects.toThrow(/relative|absolute/i)
+    await expect(
+      callTool(projectTools(), 'project_list', { extensions: ['a.b'] }, session)
+    ).rejects.toThrow()
+  })
+
+  test('documents project_list pagination and filters in the manual', () => {
+    const manualPath = join(process.cwd(), 'docs', 'mcp-manual.md')
+    if (!existsSync(manualPath)) return
+    const manual = readFileSync(manualPath, 'utf8')
+    for (const token of [
+      'project_list',
+      'filtersHash',
+      'skippedDirs',
+      'MAX_PROJECT_SCAN_ENTRIES',
+      'nextCursor',
+      'nextOffset',
+      'hasMore',
+      'truncated',
+      'returned',
+      'maxDepth',
+      'extensions',
+      'exclude'
+    ]) {
+      expect(manual).toContain(token)
+    }
   })
 })
 
@@ -411,7 +693,7 @@ describe('build tool', () => {
         entryFile: 'main.asm',
         machine: 'c64',
         toolchain: '64tass',
-        serverVersion: '3.0.0'
+        serverVersion: '4.0.0'
       })
       expect(result.build?.buildId).toMatch(/^[0-9a-f]{64}$/)
       expect(result.build?.prgSha256).toMatch(/^[0-9a-f]{64}$/)

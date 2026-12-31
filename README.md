@@ -2,7 +2,7 @@
 
 # commodore-mcp
 
-A headless [Model Context Protocol](https://modelcontextprotocol.io) server for Commodore. Version 3.0.0 exposes 55 tools that let an MCP client write 6502
+A headless [Model Context Protocol](https://modelcontextprotocol.io) server for Commodore. Version 4.0.0 exposes 62 tools that let an MCP client write 6502
 or BASIC, build a project, run it in VICE, and debug or test it deterministically
 — without opening the desktop application. It speaks newline-delimited JSON-RPC
 over stdio and is generated from the Commodore Studio repository; do not edit
@@ -10,27 +10,37 @@ this package by hand.
 
 [![CI](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
 [![real-VICE CI](https://img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass-blue)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/badge/npm%20version-3.0.0%20%28unpublished%29-blue)](#install-and-run)
+[![npm version](https://img.shields.io/badge/npm%20version-4.0.0%20%28unpublished%29-blue)](#install-and-run)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.22.2-blue)](https://nodejs.org)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or-later-blue)](LICENSE)
 
-> **Status:** version 3.0.0 passed local real-VICE verification and the
-> standalone push CI
-> ([run 49843503736](https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736))
-> (see [`docs/verification.md`](docs/verification.md)). The package is **not yet
-> published to npm**, so this repository does not promise `npx` installation.
-> Build a checkout or a local tarball as shown below.
+> **Status:** version 4.0.0 is verified by local real-VICE gates and the
+> pinned real-VICE / zero-skip checks documented in
+> [`docs/verification.md`](docs/verification.md); the standalone push CI
+> [run 49843503736](https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736)
+> is the historical published Version 3.0.0 record (commit `bbf5d7b`), not a
+> 4.0.0 run. The package is **not yet published to npm**, so this repository does
+> not promise `npx` installation. Build a checkout or a local tarball as shown
+> below.
 
 Capabilities include deterministic frame stepping and raster/cycle reporting,
 snapshots with checkpoint re-arming, grouped watchpoints, wait and assert
 helpers, execution tracing, CPU profiling, VIC/SID/memory-map inspection,
 symbol lookup, sprite and charset viewers, screenshot sequences, region capture,
 screen diff, joystick input, SID audio recording, batch execution, project
-analysis, the experimental `hot_reload` and `pal_ntsc_test` tools, and ten
-version 3 testing/analysis tools: `gameplay_test`, `frame_budget`,
+analysis, the experimental `hot_reload` and `pal_ntsc_test` tools, ten
+version 3 testing/analysis tools (`gameplay_test`, `frame_budget`,
 `input_replay`, `raster_heatmap`, `sprite_conflicts`, `sid_analyzer`,
 `visual_regression`, `performance_regression`, `keyboard_matrix` and
-`test_report`.
+`test_report`) and seven registered v4 tools: `run_frames`,
+`snapshot_fork`, `memory_checksum`, `memory_compare`, `artifact`,
+`sprite_mux_check` and `sid_compare`. Version 4.0.0 also adds structured
+wait/freshness fixes, standard/legacy crop handling, honest profiling and
+active budget measurement, `schemaVersion:2` gameplay scenarios, flat report
+bundles and artifact management, and the normative 3.0.0 → 4.0.0 migration
+matrix in [`docs/migration-v4.md`](docs/migration-v4.md). See
+[`docs/development-workflow.md`](docs/development-workflow.md) for the
+verification/review workflow.
 
 Requires Node.js 22.22.2 or newer. The package is not published to npm; install
 it from a checkout or a local `npm pack` tarball.
@@ -48,11 +58,13 @@ build identity and exact tool calls live in
 
 ## What it does
 
-Version 3.0.0 preserves the 19 v1 tools, adds 26 v2 timing, state,
-capture and analysis tools and ten v3 testing/analysis tools:
-`gameplay_test`, `frame_budget`, `input_replay`, `raster_heatmap`,
-`sprite_conflicts`, `sid_analyzer`, `visual_regression`,
-`performance_regression`, `keyboard_matrix` and `test_report`.
+Version 4.0.0 preserves the 19 v1 tools, adds 26 v2 timing, state,
+capture and analysis tools, ten v3 testing/analysis tools (`gameplay_test`,
+`frame_budget`, `input_replay`, `raster_heatmap`, `sprite_conflicts`,
+`sid_analyzer`, `visual_regression`, `performance_regression`,
+`keyboard_matrix` and `test_report`) and seven registered v4 tools:
+`run_frames`, `snapshot_fork`, `memory_checksum`, `memory_compare`,
+`artifact`, `sprite_mux_check` and `sid_compare`.
 
 - **Deterministic timing.** Frame boundaries, raster positions, cycles and
   input events are the reference clock; host wall time is informational.
@@ -80,7 +92,7 @@ npm run build
 npm link            # puts commodore-studio-mcp on PATH
 # or build and install a local tarball:
 npm pack
-npm install -g ./commodore-studio-mcp-3.0.0.tgz
+npm install -g ./commodore-studio-mcp-4.0.0.tgz
 ```
 
 Run `init` and `doctor` before connecting a client. `init` checks the host,
@@ -192,8 +204,9 @@ third-party code or assets). It demonstrates the complete deterministic
 workflow:
 
 - [`tests/scenarios/gameplay.json`](examples/sample-game/tests/scenarios/gameplay.json)
-  — isolated `gameplay_test` scenario (title, fire, movement, catches, score,
-  two captures); 12/12 steps pass.
+  — isolated `schemaVersion:2` `gameplay_test` scenario with a `ready`
+  barrier, `repeat` loop and `memoryHash` assertion (title, fire, movement,
+  catches, score, two captures); 13/13 leaf steps pass.
 - [`tests/replays/orbit-demo.json`](examples/sample-game/tests/replays/orbit-demo.json)
   — real recorded joystick replay with a build-identified memory checkpoint;
   `input_replay verify` passes with 1 checkpoint and 0 mismatches.
@@ -204,11 +217,14 @@ workflow:
   plus its pinned PRG — `performance_regression` baseline (120 fresh-boot
   frames, 2 warmup, frameBudget/profile metrics); compare passes with 0
   regressions.
-- [`examples/sample-game/reports/orbit-scoop-sample-20261216-125619-3819372b/report.html`](examples/sample-game/reports/orbit-scoop-sample-20261216-125619-3819372b/report.html)
-  (and `report.json`/`assets/`) — real `test_report finish` bundle (4 results:
-  3 pass, 0 fail, 1 warn from the documented performance warnings).
+- [`examples/sample-game/reports/orbit-scoop-v4-sample/report.html`](examples/sample-game/reports/orbit-scoop-v4-sample/report.html)
+  (and `report.json`/`assets/`) — real `test_report finish` bundle generated
+  under deterministic run id `orbit-scoop-v4-sample` (4 results: 2 pass,
+  0 fail, 2 warnings — isolated gameplay startup-barrier plus documented
+  performance warnings).
 
-Run the committed workflow in a temporary copy without modifying the sample:
+Run the committed workflow in a temporary copy without modifying the sample
+(reports/build excluded; fixed sample run id; clean staged `--out` replace):
 
 ```bash
 node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out /tmp/orbit-scoop-report
@@ -223,10 +239,11 @@ not configure SID music, sprite-conflict, raster-heatmap or PAL/NTSC baselines.
 
 ## Verification
 
-Version 3.0.0 is pushed to
-[`oj777777/Commodore-MCP`](https://github.com/oj777777/Commodore-MCP).
+The standalone repository is
+[`oj777777/Commodore-MCP`](https://github.com/oj777777/Commodore-MCP). The
+previously published Version 3.0.0 is a **historical verification record**:
 [GitHub Actions run 49843503736](https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736)
-for commit `bbf5d7b` passed both jobs:
+for commit `bbf5d7b` passed both 3.0.0 jobs (not a 4.0.0 CI claim):
 
 - `verify (ubuntu-latest)`: 38 passed / 4 skipped test files (42 files),
   945 passed / 16 skipped tests (961).
@@ -238,22 +255,28 @@ for commit `bbf5d7b` passed both jobs:
   `report.html`, `report.json` and screenshots. Only a non-fatal Node 20
   actions deprecation annotation appeared.
 
-Local pre-release verification (2026-12-16, Ubuntu Linux x64, Node.js 22.23.4,
-VICE 3.9, 64tass 1.60.3243) ran `REQUIRE_VICE=1 npm run verify` in both the
-monorepo and the extracted standalone package, plus extraction parity, pack
-dry-run and stdio smoke checks; exact results are recorded in
-[`docs/verification.md`](docs/verification.md). The monorepo CI matrix will run
-after the Windows-portability/docs follow-up push; no monorepo CI run URL is
-claimed here.
+Current 4.0.0 local pre-release evidence (Ubuntu Linux x64, Node.js 22.23.4,
+VICE 3.9, 64tass 1.60.3243), pinned VICE/64tass checksums, measured versus
+projected fork/timing figures and coverage denominators are recorded in
+[`docs/verification.md`](docs/verification.md). The monorepo and generated
+standalone package run the pinned real-VICE zero-skip gates, extraction parity,
+pack dry-run and stdio smoke checks; no future 4.0.0 CI run URL is claimed
+before push.
 
-The generated CI workflow (`ci.yml`) keeps the fast unit job and adds a
+The generated CI workflow (`ci.yml`) keeps the fast unit matrix and adds a
 Linux-only real-VICE job that builds VICE 3.9 and 64tass 1.60.3243 from pinned
-SHA-256 source archives, runs `REQUIRE_VICE=1 npm run verify`, runs the sample
-scenario/report workflow, and uploads JUnit XML, JSON, HTML reports and
-screenshots. The generated release workflow (`release.yml`) checks
-`VERSION`/tag agreement, typecheck/lint/build/tests, `npm pack --dry-run`, a gated
-`--provenance` npm publish, a GitHub release and a clean-container smoke.
-The package remains **not published to npm**.
+SHA-256 source archives, records the VICE/64tass versions, runs
+`REQUIRE_VICE=1 npm run verify` with JUnit XML and JSON reporter output, runs
+`scripts/check-required-tests.mjs` to assert zero skipped required real-VICE
+tests, runs the sample scenario/report workflow, and uploads JUnit XML, JSON,
+HTML reports and screenshots; a nightly/manual job runs the long
+30k/180k/1e6-frame, 500-trial snapshot_fork, long SID compare and 50-cold wait
+workloads behind `RUN_LONG_VICE_TESTS=1`. The generated release workflow
+(`release.yml`) checks clean-tree `VERSION`/tag agreement (v4.0.0),
+typecheck/lint/build/tests, pinned real-VICE zero-skip evidence,
+`npm pack --dry-run` required files (including `docs/migration-v4.md` and
+v4 spikes), a gated `--provenance` npm publish, a GitHub release and a
+clean-container smoke. The package remains **not published to npm**.
 
 ## Toolchain
 
@@ -302,8 +325,11 @@ checksums. The published archive is Linux x64 today; on other platforms pass
   capability error, and `snapshot_load` still succeeds with the
   stopwatch-unavailable warning (cycles 0, raster position from registers) or
   the old-epoch warning when only `stopwatch reset` fails.
-- The ten v3 tools are not in `batch_execute`: its 26-tool v2 allowlist is
-  unchanged and every v3 step is rejected. `keyboard_matrix` is capability-honest
+- The ten v3 tools and five v4 tools are not in `batch_execute`: the exact
+  28-tool allowlist adds `memory_checksum` and `memory_compare` to the v2
+  read/debug list, while `artifact`, `run_frames`, `snapshot_fork`,
+  `sprite_mux_check` and `sid_compare` are rejected as batch steps.
+  `keyboard_matrix` is capability-honest
   on VICE 3.9 and returns `{supported:false,machine,reason}`; `gameplay_test`
   keyboard steps are skipped explicitly. `visual_regression`, `input_replay`
   and `test_report` have static `read` permission with dynamic
@@ -314,7 +340,7 @@ checksums. The published archive is Linux x64 today; on other platforms pass
 
 ## Documentation
 
-- [`MANUAL.md`](MANUAL.md) — full walkthrough, all 55 tools (§9), permissions,
+- [`MANUAL.md`](MANUAL.md) — full walkthrough, all 62 tools (§9), permissions,
   artifact layout, limits, security model and troubleshooting.
 - [`examples/sample-game/README.md`](examples/sample-game/README.md) — sample
   game, commands and artifact notes.
@@ -323,8 +349,12 @@ checksums. The published archive is Linux x64 today; on other platforms pass
 - [`docs/assets/architecture.mmd`](docs/assets/architecture.mmd) and
   [`docs/assets/architecture.svg`](docs/assets/architecture.svg) — architecture
   source and fallback.
-- [`docs/verification.md`](docs/verification.md) — local real-VICE results and
-  CI matrix notes.
+- [`docs/verification.md`](docs/verification.md) — local real-VICE results,
+  pinned toolchain checksums, measured/projected figures and CI matrix notes.
+- [`docs/migration-v4.md`](docs/migration-v4.md) — normative 3.0.0 → 4.0.0
+  compatibility and migration matrix.
+- [`docs/development-workflow.md`](docs/development-workflow.md) — verification,
+  review and lean-loop workflow.
 - [`docs/spikes/keyboard-matrix-vice39.md`](docs/spikes/keyboard-matrix-vice39.md)
   — VICE 3.9 keyboard-matrix feasibility spike.
 - [`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

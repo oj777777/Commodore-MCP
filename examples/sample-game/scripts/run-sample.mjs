@@ -19,18 +19,30 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '..', '..', '..')
+
+/** Fixed internal run id used only by the sample-harness child server. */
+export const SAMPLE_REPORT_RUN_ID = 'orbit-scoop-v4-sample'
+export const SAMPLE_REPORT_NAME = 'orbit-scoop-v4-sample'
+
+/** Exclude committed reports and local build output from the temporary project copy. */
+export function sampleProjectCopyFilter(projectDir, source) {
+  const excludedDirs = [join(projectDir, 'build'), join(projectDir, 'reports')]
+  return !excludedDirs.some((dir) => source === dir || source.startsWith(`${dir}/`))
+}
 
 export function parseArgs(argv) {
   const options = {
@@ -57,13 +69,13 @@ export function defaultServer() {
 }
 
 class McpClient {
-  constructor({ server, project, artifactDir, toolchain }) {
+  constructor({ server, project, artifactDir, toolchain, env = process.env }) {
     const isScript = /\.(?:js|mjs|cjs)$/.test(server)
     const command = isScript ? process.execPath : server
     const args = isScript ? [server] : []
     args.push('--project', project, '--full', '--headless', '--artifact-dir', artifactDir)
     if (toolchain) args.push('--toolchain', toolchain)
-    this.child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
+    this.child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env })
     this.buffer = ''
     this.pending = new Map()
     this.nextId = 1
@@ -160,22 +172,43 @@ function requireCondition(condition, message) {
  * the same summary object so printed and persisted output stay identical.
  */
 export function writeExportSummary(summary, reportDir, outDir) {
-  mkdirSync(outDir, { recursive: true })
-  cpSync(reportDir, outDir, { recursive: true, force: true })
-  const reportHtml = join(outDir, 'report.html')
-  const reportJson = join(outDir, 'report.json')
-  const assetsDir = join(outDir, 'assets')
-  requireCondition(existsSync(reportHtml), 'Exported report HTML is missing.')
-  requireCondition(existsSync(reportJson), 'Exported report JSON is missing.')
-  requireCondition(existsSync(assetsDir), 'Exported report assets are missing.')
-  summary.report = {
-    ...summary.report,
-    exportDir: outDir,
-    reportHtml,
-    reportJson,
-    assetsDir
+  const target = resolve(outDir)
+  let existing = false
+  try {
+    const stat = lstatSync(target)
+    existing = true
+    requireCondition(
+      !stat.isSymbolicLink() && stat.isDirectory(),
+      'Export target must be a real directory, not a symlink or file.'
+    )
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
   }
-  writeFileSync(join(outDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`)
+  const parent = dirname(target)
+  mkdirSync(parent, { recursive: true })
+  const stageDir = mkdtempSync(join(parent, `.${basename(target)}.stage-`))
+  try {
+    cpSync(reportDir, stageDir, { recursive: true, force: true })
+    const stageHtml = join(stageDir, 'report.html')
+    const stageJson = join(stageDir, 'report.json')
+    const stageAssets = join(stageDir, 'assets')
+    requireCondition(existsSync(stageHtml), 'Exported report HTML is missing.')
+    requireCondition(existsSync(stageJson), 'Exported report JSON is missing.')
+    requireCondition(existsSync(stageAssets), 'Exported report assets are missing.')
+    summary.report = {
+      ...summary.report,
+      exportDir: outDir,
+      reportHtml: join(outDir, 'report.html'),
+      reportJson: join(outDir, 'report.json'),
+      assetsDir: join(outDir, 'assets')
+    }
+    writeFileSync(join(stageDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`)
+    if (existing) rmSync(target, { recursive: true, force: true })
+    renameSync(stageDir, target)
+  } catch (error) {
+    rmSync(stageDir, { recursive: true, force: true })
+    throw error
+  }
   return summary
 }
 
@@ -193,10 +226,9 @@ async function main() {
   const workDir = mkdtempSync(join(tmpdir(), 'orbit-scoop-sample-'))
   const projectCopy = join(workDir, 'project')
   const artifactDir = join(workDir, 'artifacts')
-  const buildExcluded = join(options.project, 'build')
   cpSync(options.project, projectCopy, {
     recursive: true,
-    filter: (source) => !(source === buildExcluded || source.startsWith(`${buildExcluded}/`))
+    filter: (source) => sampleProjectCopyFilter(options.project, source)
   })
   mkdirSync(join(artifactDir, 'replays'), { recursive: true })
   mkdirSync(join(artifactDir, 'benchmarks'), { recursive: true })
@@ -217,7 +249,11 @@ async function main() {
     server: serverPath,
     project: projectCopy,
     artifactDir,
-    toolchain
+    toolchain,
+    env: {
+      ...process.env,
+      COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID: SAMPLE_REPORT_RUN_ID
+    }
   })
   const checks = {}
   try {
@@ -233,7 +269,7 @@ async function main() {
     await client.callTool('run', {})
     const started = await client.callTool('test_report', {
       action: 'start',
-      name: 'orbit-scoop-sample',
+      name: SAMPLE_REPORT_NAME,
       title: 'Orbit Scoop sample workflow'
     })
     const runId = started.runId
@@ -307,6 +343,10 @@ async function main() {
     requireCondition(existsSync(join(reportDir, 'report.html')), 'Report HTML was not exported.')
     requireCondition(existsSync(join(reportDir, 'report.json')), 'Report JSON was not exported.')
 
+    requireCondition(
+      runId === SAMPLE_REPORT_RUN_ID,
+      `Sample report runId ${runId} did not use the fixed sample run id ${SAMPLE_REPORT_RUN_ID}.`
+    )
     const summary = {
       schemaVersion: 1,
       ok: true,

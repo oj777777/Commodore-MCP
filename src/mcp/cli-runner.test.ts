@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, test } from 'vitest'
-import { runCli } from './cli-runner'
+import { runCli, sampleReportRunId } from './cli-runner'
 
 function captureIo(): {
   io: { stdout: (text: string) => void; stderr: (text: string) => void }
@@ -22,6 +22,16 @@ function captureIo(): {
     stderr: () => err
   }
 }
+
+describe('sample report run id environment override', () => {
+  test('reads only a non-empty COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID', () => {
+    expect(sampleReportRunId({})).toBeUndefined()
+    expect(sampleReportRunId({ COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID: '' })).toBeUndefined()
+    expect(
+      sampleReportRunId({ COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID: 'orbit-scoop-v4-sample' })
+    ).toBe('orbit-scoop-v4-sample')
+  })
+})
 
 describe('init --json parse failures', () => {
   test.each([

@@ -52,6 +52,16 @@ function isDoctorJsonInvocation(argv: string[]): boolean {
   return argv[0] === 'doctor' && argv.slice(1).some((token) => token === '--json')
 }
 
+/**
+ * Internal sample/test harness override read by the CLI server entry. The
+ * public `test_report` schema does not accept a user-supplied runId; unset or
+ * empty env leaves default timestamp/random generation unchanged.
+ */
+export function sampleReportRunId(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const value = env.COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
 function printToolchain(options: CliOptions, io: CliRunnerIO): void {
   const tc = resolveToolchain({ flag: options.toolchainDir })
   io.stdout(
@@ -96,9 +106,10 @@ async function serve(options: CliOptions, io: CliRunnerIO): Promise<void> {
     machine: options.machine,
     artifactDir: options.artifactDir
   })
+  const reportRunId = sampleReportRunId()
   const server = new McpServer({
     session,
-    tools: buildToolRegistry(),
+    tools: buildToolRegistry(reportRunId !== undefined ? { reportNewId: () => reportRunId } : {}),
     version: SERVER_VERSION
   })
 

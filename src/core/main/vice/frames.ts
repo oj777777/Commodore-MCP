@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { RunAbortedError, isRunAbortedError } from './cancellation'
 import type { ViceRegisterMap } from './client'
 import type { TimingSnapshot } from './control'
 
@@ -9,12 +10,16 @@ export interface FrameStop {
   registers: ViceRegisterMap
 }
 
-/** Everything frame stepping needs from the control layer. */
+/**
+ * Everything frame stepping needs from the control layer. The host owns the
+ * internal checkpoint lifecycle and its owner tag (`frame`, `profile`, `pal`,
+ * `performance`, or `replay`); frame stepping only arms/deletes through it.
+ */
 export interface FrameHost {
   timing(): Promise<TimingSnapshot>
   createBoundaryCheckpoint(): Promise<number>
   setBoundary(checkpoint: number, line: number): Promise<void>
-  resumeAndWait(timeoutMs: number): Promise<FrameStop>
+  resumeAndWait(timeoutMs: number, signal?: AbortSignal): Promise<FrameStop>
   deleteCheckpoint(checkpoint: number): Promise<void>
   stepInstruction(): Promise<void>
   /** Best-effort CPU halt used when a timeout's position read also fails. */
@@ -28,6 +33,8 @@ export interface FrameAdvanceOptions {
   resume: boolean
   /** One overall deadline for every stop, including alignment. */
   timeoutMs?: number
+  /** Optional cooperative cancellation signal for every stop. */
+  signal?: AbortSignal
 }
 
 export interface FrameAdvanceResult {
@@ -47,6 +54,19 @@ export interface FrameAdvanceResult {
 const FRAME_STOP_TIMEOUT_MS = 10_000
 const DEFAULT_BOUNDARY_LINE = 250
 const STOP_TIMEOUT_PATTERN = /VICE did not stop within \d+ ms\./
+
+/** Typed cleanup failure raised when cancellation leaves a checkpoint behind. */
+export class FrameAdvanceCleanupError extends Error {
+  readonly code = 'frame-advance-cleanup'
+  readonly cleanupError: unknown
+
+  constructor(cleanupError: unknown, cause?: unknown) {
+    const detail = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+    super(`Frame advance cleanup failed after cancellation: ${detail}`, { cause })
+    this.name = 'FrameAdvanceCleanupError'
+    this.cleanupError = cleanupError
+  }
+}
 
 function isStopTimeout(error: unknown): error is Error {
   return error instanceof Error && STOP_TIMEOUT_PATTERN.test(error.message)
@@ -103,14 +123,17 @@ export class FrameStepper {
    * Advance `count` frame boundaries. When `align` is set, first move to the
    * next boundary without counting it. A mid-frame start without alignment
    * makes the first crossing partial, so the measured cycles-per-frame average
-   * is only reported for full frames.
+   * is only reported for full frames. The owning control layer checks live and
+   * stopped liveness before calling the stepper.
    */
   async advance(options: FrameAdvanceOptions): Promise<FrameAdvanceResult> {
-    const { count, boundaryLine, align } = options
+    const { count, boundaryLine, align, signal } = options
+    if (signal?.aborted) throw new RunAbortedError('cancelled', 'frame advance')
     if (boundaryLine !== undefined) this.boundaryLineValue = boundaryLine
     const boundary = this.boundaryLineValue
     const deadline = options.timeoutMs !== undefined ? Date.now() + options.timeoutMs : undefined
     const waitTimeout = (): number => {
+      if (signal?.aborted) throw new RunAbortedError('cancelled', 'frame advance')
       if (deadline === undefined) return FRAME_STOP_TIMEOUT_MS
       const remaining = deadline - Date.now()
       if (remaining <= 0) {
@@ -118,8 +141,12 @@ export class FrameStepper {
       }
       return Math.max(1, remaining)
     }
+    const checkAbort = (): void => {
+      if (signal?.aborted) throw new RunAbortedError('cancelled', 'frame advance')
+    }
 
     const from = await this.host.timing()
+    checkAbort()
     let alignedFrom: TimingSnapshot | undefined
     let framesAdvanced = 0
     let completed = true
@@ -131,10 +158,12 @@ export class FrameStepper {
 
     try {
       checkpoint = await this.host.createBoundaryCheckpoint()
+      checkAbort()
 
       if (align && from.rasterLine !== boundary) {
         await this.host.setBoundary(checkpoint, boundary)
-        const stop = await this.host.resumeAndWait(waitTimeout())
+        checkAbort()
+        const stop = await this.host.resumeAndWait(waitTimeout(), signal)
         if (stop.checkpoint !== checkpoint) {
           // A user breakpoint or watchpoint won the race; report where it stopped.
           completed = false
@@ -143,13 +172,16 @@ export class FrameStepper {
           }
         } else {
           alignedFrom = from
+          checkAbort()
           baselineCycles = (await this.host.timing()).cycles
         }
       }
 
       for (let index = 0; completed && index < count; index += 1) {
+        checkAbort()
         await this.host.setBoundary(checkpoint, boundary - 1)
-        const beforeBoundary = await this.host.resumeAndWait(waitTimeout())
+        checkAbort()
+        const beforeBoundary = await this.host.resumeAndWait(waitTimeout(), signal)
         if (beforeBoundary.checkpoint !== checkpoint) {
           completed = false
           if (beforeBoundary.checkpoint !== undefined) {
@@ -158,8 +190,10 @@ export class FrameStepper {
           break
         }
 
+        checkAbort()
         await this.host.setBoundary(checkpoint, boundary)
-        const atBoundary = await this.host.resumeAndWait(waitTimeout())
+        checkAbort()
+        const atBoundary = await this.host.resumeAndWait(waitTimeout(), signal)
         if (atBoundary.checkpoint !== checkpoint) {
           completed = false
           if (atBoundary.checkpoint !== undefined) {
@@ -175,6 +209,20 @@ export class FrameStepper {
       failure = error
     }
 
+    if (failure !== undefined && (isRunAbortedError(failure) || signal?.aborted)) {
+      if (!isRunAbortedError(failure)) {
+        failure = new RunAbortedError('cancelled', 'frame advance')
+      }
+      // Cancellation during a running frame leaves the CPU live if the stop
+      // listener rejected first; halt it before deleting the checkpoint so the
+      // next tool cannot race a free-running CPU or leaked boundary hook.
+      try {
+        await this.host.halt()
+      } catch {
+        // Best effort: the cancellation error is preserved.
+      }
+    }
+
     // Cleanup must never hide the operation that failed. A deletion error only
     // surfaces when nothing else went wrong.
     let cleanupFailure: unknown
@@ -187,6 +235,12 @@ export class FrameStepper {
     }
 
     if (failure !== undefined) {
+      if (isRunAbortedError(failure)) {
+        if (cleanupFailure !== undefined) {
+          throw new FrameAdvanceCleanupError(cleanupFailure, failure)
+        }
+        throw failure
+      }
       if (!isStopTimeout(failure)) throw failure
       // Reading timing goes through the monitor, which halts the CPU
       // deterministically even when the expected stop event never arrived.

@@ -21,7 +21,7 @@ import type { McpToolContext } from './types'
 const VIC_STATE: VicState = {
   supported: true,
   machine: 'c64',
-  mode: { ecm: false, bmm: false, mcm: false, den: true, rsel: true },
+  mode: { ecm: false, bmm: false, mcm: false, den: true, rsel: true, csel: true },
   scrollX: 0,
   scrollY: 0,
   rasterHigh: false,

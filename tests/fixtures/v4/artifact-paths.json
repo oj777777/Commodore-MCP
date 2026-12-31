@@ -1,0 +1,259 @@
+{
+  "provenance": "Task 4 portable artifact-path contract fixture; accept/reject rulings are fixed by docs/ROADMAP_V4.md §2.2, §5.4.1, §8.2 and §8.4.3 and were probed against the standalone v3 ArtifactStore under /tmp/opencode. Independent of external repositories.",
+  "roots": {
+    "cache": "<artifactRoot> (default ~/.cache/commodore-studio-mcp/<projectHash>)",
+    "project": "<projectDir> (opened project root)"
+  },
+  "multiFileExport": {
+    "strategy": "Create a 0700 temp stage directory in the target parent, write files into it with 0600 temp+rename, then atomically rename the stage directory into place; for overwrite rename the existing target to a backup, rename the stage to target, and restore the backup on failure; remove temp and backup directories in finally.",
+    "rollbackOnFailure": true,
+    "leavesNoPartialTarget": true,
+    "tempMode": "0600",
+    "tempDirMode": "0700",
+    "fileMode": "0600"
+  },
+  "vectors": [
+    {
+      "id": "cache-accept-relative",
+      "root": "cache",
+      "category": "allowed",
+      "operation": "write",
+      "input": "frames/shot.png",
+      "setup": "plain artifact root with frames directory",
+      "setupKind": "none",
+      "expected": "accept",
+      "reason": ""
+    },
+    {
+      "id": "cache-accept-absolute-inside",
+      "root": "cache",
+      "category": "allowed",
+      "operation": "write",
+      "input": "<artifactRoot>/frames/shot.png",
+      "setup": "absolute path whose realpath resolves inside the artifact root",
+      "setupKind": "none",
+      "expected": "accept",
+      "reason": ""
+    },
+    {
+      "id": "cache-reject-traversal",
+      "root": "cache",
+      "category": "traversal",
+      "operation": "write",
+      "input": "../escape.png",
+      "setup": "outside sibling file exists next to the artifact root",
+      "setupKind": "none",
+      "expected": "reject",
+      "reason": "parent segment escapes the artifact root"
+    },
+    {
+      "id": "cache-reject-absolute-outside",
+      "root": "cache",
+      "category": "absolute-outside",
+      "operation": "write",
+      "input": "<outsideRoot>/escape.png",
+      "setup": "outside directory exists outside the artifact root",
+      "setupKind": "none",
+      "expected": "reject",
+      "reason": "absolute path resolves outside the artifact root"
+    },
+    {
+      "id": "cache-reject-nul",
+      "root": "cache",
+      "category": "nul",
+      "operation": "write",
+      "input": "frames/bad\u0000.png",
+      "setup": "no filesystem setup; parsed input contains an actual U+0000 NUL character",
+      "setupKind": "none",
+      "expected": "reject",
+      "reason": "NUL byte is rejected before filesystem access"
+    },
+    {
+      "id": "cache-reject-git-segment",
+      "root": "cache",
+      "category": "git-segment",
+      "operation": "write",
+      "input": ".git/config",
+      "setup": "path contains a .git segment; must not be flattened into frames/config",
+      "setupKind": "none",
+      "expected": "reject",
+      "reason": ".git segment is forbidden regardless of flattening or sanitising"
+    },
+    {
+      "id": "cache-reject-final-symlink",
+      "root": "cache",
+      "category": "final-symlink",
+      "operation": "write",
+      "input": "frames/shot.png",
+      "setup": "frames/shot.png is a symlink to an existing target (outside or inside the root)",
+      "setupKind": "symlink-final",
+      "expected": "reject",
+      "reason": "final target symlink is rejected by lstat without following it"
+    },
+    {
+      "id": "cache-reject-ancestor-symlink",
+      "root": "cache",
+      "category": "ancestor-symlink",
+      "operation": "write",
+      "input": "frames/linked/shot.png",
+      "setup": "frames/linked is a symlink directory (outside or inside the root)",
+      "setupKind": "symlink-ancestor",
+      "expected": "reject",
+      "reason": "any symlink ancestor is rejected even when its realpath stays inside the root"
+    },
+    {
+      "id": "cache-reject-fifo-target",
+      "root": "cache",
+      "category": "non-regular-target",
+      "operation": "write",
+      "input": "frames/fifo.png",
+      "setup": "existing FIFO at frames/fifo.png",
+      "setupKind": "fifo",
+      "expected": "reject",
+      "reason": "existing non-regular target (FIFO) is rejected"
+    },
+    {
+      "id": "cache-reject-directory-target",
+      "root": "cache",
+      "category": "non-regular-target",
+      "operation": "write",
+      "input": "frames/directory.png",
+      "setup": "existing directory at frames/directory.png where a file is expected",
+      "setupKind": "directory",
+      "expected": "reject",
+      "reason": "existing non-regular target (directory) is rejected for file writes"
+    },
+    {
+      "id": "cache-reject-kind-directory-is-file",
+      "root": "cache",
+      "category": "directory-file-mismatch",
+      "operation": "write",
+      "input": "frames/shot.png",
+      "setup": "cache kind directory frames exists as a regular file instead of a directory",
+      "setupKind": "file-where-directory",
+      "expected": "reject",
+      "reason": "directory/file mismatch is rejected before creating temp files"
+    },
+    {
+      "id": "project-accept-relative",
+      "root": "project",
+      "category": "allowed",
+      "operation": "write",
+      "input": "reports/v4-export/report.json",
+      "setup": "project write permission granted; reports parent directory exists or is creatable",
+      "setupKind": "none",
+      "expected": "accept",
+      "reason": ""
+    },
+    {
+      "id": "project-accept-nested",
+      "root": "project",
+      "category": "allowed",
+      "operation": "write",
+      "input": "docs/exports/report.json",
+      "setup": "project write permission granted; no symlinks or .git segments",
+      "setupKind": "none",
+      "expected": "accept",
+      "reason": ""
+    },
+    {
+      "id": "project-reject-traversal",
+      "root": "project",
+      "category": "traversal",
+      "operation": "write",
+      "input": "../escape.json",
+      "setup": "outside sibling file exists next to the project root",
+      "setupKind": "none",
+      "expected": "reject",
+      "reason": "parent segment escapes the project root"
+    },
+    {
+      "id": "project-reject-absolute-outside",
+      "root": "project",
+      "category": "absolute-outside",
+      "operation": "write",
+      "input": "<outsideRoot>/escape.json",
+      "setup": "outside directory exists outside the project root",
+      "setupKind": "none",
+      "expected": "reject",
+      "reason": "absolute path resolves outside the project root"
+    },
+    {
+      "id": "project-reject-nul",
+      "root": "project",
+      "category": "nul",
+      "operation": "write",
+      "input": "reports/bad\u0000.json",
+      "setup": "no filesystem setup; parsed input contains an actual U+0000 NUL character",
+      "setupKind": "none",
+      "expected": "reject",
+      "reason": "NUL byte is rejected before filesystem access"
+    },
+    {
+      "id": "project-reject-git-segment",
+      "root": "project",
+      "category": "git-segment",
+      "operation": "write",
+      "input": ".git/config",
+      "setup": "project .git directory exists; export target is inside .git",
+      "setupKind": "none",
+      "expected": "reject",
+      "reason": ".git segment is forbidden for project exports and sidecars"
+    },
+    {
+      "id": "project-reject-final-symlink",
+      "root": "project",
+      "category": "final-symlink",
+      "operation": "write",
+      "input": "reports/v4-export/report.json",
+      "setup": "reports/v4-export/report.json is a symlink to an existing target (outside or inside the project)",
+      "setupKind": "symlink-final",
+      "expected": "reject",
+      "reason": "final target symlink is rejected by lstat without following it"
+    },
+    {
+      "id": "project-reject-ancestor-symlink",
+      "root": "project",
+      "category": "ancestor-symlink",
+      "operation": "write",
+      "input": "reports/linked/export/report.json",
+      "setup": "reports/linked is a symlink directory (outside or inside the project)",
+      "setupKind": "symlink-ancestor",
+      "expected": "reject",
+      "reason": "any symlink ancestor is rejected even when its realpath stays inside the project"
+    },
+    {
+      "id": "project-reject-fifo-target",
+      "root": "project",
+      "category": "non-regular-target",
+      "operation": "write",
+      "input": "reports/v4-export/report.json",
+      "setup": "existing FIFO at reports/v4-export/report.json",
+      "setupKind": "fifo",
+      "expected": "reject",
+      "reason": "existing non-regular target (FIFO) is rejected"
+    },
+    {
+      "id": "project-reject-directory-target",
+      "root": "project",
+      "category": "non-regular-target",
+      "operation": "write",
+      "input": "reports/v4-export/report.json",
+      "setup": "existing directory at reports/v4-export/report.json where a file is expected",
+      "setupKind": "directory",
+      "expected": "reject",
+      "reason": "existing non-regular target (directory) is rejected for file writes"
+    },
+    {
+      "id": "project-reject-directory-export-is-file",
+      "root": "project",
+      "category": "directory-file-mismatch",
+      "operation": "directory-export",
+      "input": "reports/v4-export",
+      "setup": "existing regular file at reports/v4-export where a directory bundle target is expected",
+      "setupKind": "file-where-directory",
+      "expected": "reject",
+      "reason": "directory/file mismatch is rejected before staging a report export"
+    }
+  ]
+}

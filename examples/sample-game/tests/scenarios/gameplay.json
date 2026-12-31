@@ -1,11 +1,10 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "name": "orbit-scoop-catch",
+  "ready": {
+    "frames": 5
+  },
   "steps": [
-    {
-      "op": "waitFrames",
-      "count": 5
-    },
     {
       "op": "assert",
       "assertion": {
@@ -67,6 +66,23 @@
       "op": "capture",
       "name": "playfield",
       "includeImage": true
+    },
+    {
+      "op": "repeat",
+      "count": 2,
+      "body": [
+        {
+          "op": "assert",
+          "assertion": {
+            "kind": "memoryHash",
+            "address": 49152,
+            "length": 7,
+            "algorithm": "sha256",
+            "expected": "114dabc2519e749603f1227261017b641ac475ca9d4a1ffaa12ee8176118aea7",
+            "compare": "eq"
+          }
+        }
+      ]
     },
     {
       "op": "label",

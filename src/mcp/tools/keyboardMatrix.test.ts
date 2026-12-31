@@ -121,10 +121,10 @@ describe('keyboard_matrix tool metadata', () => {
   test('is registered but not batch-allowlisted', () => {
     const registry = buildToolRegistry()
 
-    expect(registry).toHaveLength(55)
+    expect(registry).toHaveLength(62)
     expect(registry.map((entry) => entry.name)).toContain('keyboard_matrix')
     expect(BATCH_ALLOWLIST.has('keyboard_matrix')).toBe(false)
-    expect(BATCH_ALLOWLIST.size).toBe(26)
+    expect(BATCH_ALLOWLIST.size).toBe(28)
   })
 })
 
@@ -253,7 +253,7 @@ describe('keyboard_matrix permission matrix', () => {
     return new McpServer({
       session,
       tools: [tool as unknown as McpToolDef],
-      version: '3.0.0'
+      version: '4.0.0'
     })
   }
 
@@ -325,5 +325,15 @@ describe('keyboard_matrix documentation', () => {
     expect(manual).toContain('docs/spikes/keyboard-matrix-vice39.md')
     expect(manual).toMatch(/never (?:fakes|claims)/i)
     expect(manual).toMatch(/JOYPORT_SET/)
+    expect(manual).toMatch(/KEYBOARD_FEED[^\n]*KERNAL keyboard buffer/i)
+    expect(manual).toMatch(/IRQ scanner/i)
+    expect(manual).toMatch(/no verified public matrix injection/i)
+    expect(manual).toMatch(/device 37[^\n]*shared CIA lines/i)
+    expect(manual).toMatch(/never mapped as keyboard input|never maps[^\n]*keyboard/i)
+    expect(manual).toMatch(/cannot inject raw CIA[^\n]*matrix scan codes/i)
+    expect(manual).toMatch(/matrix-scanning programs/i)
+    expect(manual).toMatch(
+      /run_frames[^\n]*snapshot_fork[^\n]*input_replay|input_replay[^\n]*run_until/i
+    )
   })
 })

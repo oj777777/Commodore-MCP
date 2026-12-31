@@ -13,12 +13,12 @@ import { ViceClient } from '../../core/main/vice/client'
 import type { VideoStandard } from '../../core/main/vice/machineProfiles'
 import type { SpawnViceOptions, SpawnViceResult } from '../../core/main/vice/spawn'
 import { spawnVice as spawnViceImpl } from '../../core/main/vice/spawn'
+import { requireLiveness } from '../../core/main/vice/sessionErrors'
 import { NO_PROJECT_MESSAGE } from '../session'
 import type { McpSession } from '../session'
 import type { McpToolDef } from './types'
 
-/** Pinned message when a recording is requested without a live emulator. */
-export const NO_VICE_SESSION_MESSAGE = 'No VICE session is running. Call run first.'
+export { NO_VICE_SESSION_MESSAGE } from '../../core/main/vice/sessionErrors'
 
 const MACHINE_IDS: ReadonlySet<string> = new Set(['c64', 'c128', 'vic20', 'pet', 'plus4'])
 
@@ -104,9 +104,7 @@ export function sidAudioRecordTool(
     permission: 'emulator-write',
     parse: (args) => sidAudioRecordArgs.parse(args),
     execute: async (args, ctx) => {
-      if (ctx.session.vice.state === 'idle' || ctx.session.vice.state === 'error') {
-        throw new Error(NO_VICE_SESSION_MESSAGE)
-      }
+      requireLiveness(ctx.session.vice, {})
 
       let temporaryPath: string | undefined
       try {

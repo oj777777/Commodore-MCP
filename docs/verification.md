@@ -1,21 +1,194 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-# Verification and CI notes (commodore-mcp 3.0.0)
+# Verification and CI notes (commodore-mcp 4.0.0)
 
-This document records the real-VICE verification actually performed for the
-3.0.0 surface, the published standalone CI result and the GitHub Actions
-coverage that is defined for it.
+This document records the verification actually performed for Commodore MCP
+4.0.0, the pinned real-VICE toolchain, measured versus projected performance
+figures, coverage denominators, and the GitHub Actions gates defined for it.
+The normative upgrade guide is [`migration-v4.md`](migration-v4.md); the
+verification/review workflow is in
+[`development-workflow.md`](development-workflow.md). It
+also preserves the historical 3.0.0 published verification record separately;
+historical results are not presented as 4.0.0 CI runs.
 
-## Published state and remote verification
+## Current 4.0.0 verification state
 
-- The standalone `commodore-mcp` repository is published at
-  <https://github.com/oj777777/Commodore-MCP>. Version 3.0.0 is pushed on
-  `main` at commit `bbf5d7b` (the v3 feature work is `e9ce192..a070063`, the
-  docs/plan completion commit is `8231f61`, and the Windows-portability/docs
-  follow-up commit is pushed after them).
-- The standalone push CI run for `bbf5d7b` is
+- The MCP product version is `4.0.0` (monorepo `src/mcp/MCP_VERSION`, generated
+  standalone `VERSION`/`src/mcp/version.ts`) with exactly **62 tools** and a
+  **28-tool** `batch_execute` allowlist. The monorepo desktop package and
+  desktop release workflow remain `1.0.0`.
+- The npm package is **still unpublished**; the README badge remains
+  `npm%20version-4.0.0%20%28unpublished%29`, no `npx` command is claimed, and
+  no 4.0.0 tag or npm publish has been performed.
+- Pre-release local gates run on Ubuntu Linux x64 (Node.js v22.23.4, npm 10.9.9,
+  TypeScript 5.9.3, Vitest 5.0.5, system `x64sc (VICE 3.9)` and 64tass
+  `V1.60.3243`). The Task 37 baseline full sequential gate at commit `9a1f586`
+  passed `REQUIRE_VICE=1 npm run verify`: 257 test files passed / 1 skipped
+  (258), 5375 tests passed / 12 skipped (5387), with real VICE 3.9 proof
+  markers and zero `FAIL`/unhandled errors. The skipped tests are the known
+  non-required baseline set (optional network/key, long-VICE-gated definitions
+  not executed in the regular gate, and platform-guarded tests).
+- Task 38 pre-release checks cover the docs/migration sweep, CI/release
+  templates, zero-skip checker, sample v2/report, extractor/parity and safe
+  standalone sync. On this host: targeted/affected suite 10 files / 133 tests
+  passed (`task-38-green-vitest.log`); real-VICE sample v2 + V4A/V4B risk tests 4 files / 21 tests passed
+  with 0 skipped (78.54 s); `version:check` 4.0.0 (5 monorepo targets /
+  6 standalone targets), typecheck, lint (monorepo ESLint and standalone
+  `scripts/lint-mcp.mjs` over 488 files), Prettier changed-file check, docs
+  cross-reference checks, extraction and parity 0 differences all passed.
+  The safe standalone sync (temporary extraction + rsync preserving `.git`,
+  `node_modules`, `dist`, `docs/ROADMAP_V3.md` and `docs/ROADMAP_V4.md`) ran
+  `REQUIRE_VICE=1 npm run verify` with JUnit/JSON output: **52 test files
+  passed, 1231 tests passed, 0 skipped (122.07 s)**; the zero-skip checker
+  confirmed **9 required real-VICE files / 66 required tests / 0 skipped
+  required**; standalone docs links checked **39 links / 0 broken**;
+  `npm pack --dry-run --json --ignore-scripts` produced
+  `commodore-studio-mcp-4.0.0.tgz` (326 files, no required file missing);
+  stdio `initialize` reported `serverInfo.version: 4.0.0` and `--full`
+  `tools/list` returned exactly 62 tools. Safer standalone first attempt hit
+  the pre-existing `debug.test.ts` source-path assertion under the `src/core`
+  layout; extractor now rewrites that standalone-only assertion (monorepo
+  assertion unchanged) and the full standalone gate reran green. The
+  controller runs the single final detached full gate on the reviewed Task 38
+  commit; no future CI run URL is invented here.
+
+## Local pre-release environment
+
+| Component | Value                                                                   |
+| --------- | ----------------------------------------------------------------------- |
+| OS / host | Ubuntu Linux x64 (Ubuntu 26.04.1 LTS)                                   |
+| Node.js   | v22.23.4 (`>=22.22.2`)                                                  |
+| npm       | 10.9.9                                                                  |
+| VICE      | `x64sc (VICE 3.9)` (3.9.0.0), system `/usr/bin/x64sc` and pinned CI 3.9 |
+| 64tass    | Turbo Assembler Macro V1.60.3243                                        |
+| Test gate | `REQUIRE_VICE=1 npm run verify` (real VICE required)                    |
+
+## Pinned Linux real-VICE toolchain and checksums
+
+The real-VICE CI/release jobs pin and build the exact source archives verified
+in `scripts/vendor/manifest.mjs`:
+
+- VICE 3.9 source:
+  `https://sourceforge.net/projects/vice-emu/files/releases/vice-3.9.tar.gz/download`
+  — SHA-256 `40202b63455e26b87ecc63eb5a52322c6fa3f57cab12acf0c227cf9f4daec370`
+- 64tass 1.60.3243 source:
+  `https://sourceforge.net/projects/tass64/files/source/64tass-1.60.3243-src.zip/download`
+  — SHA-256 `9d83be3d23a2c55e085b7c7a7856c2f96080447ea120a6a8c21a217ed76427f0`
+
+Both workflows verify the archives with `sha256sum -c -` before building,
+record `x64sc --version` and `64tass --version`, copy VICE ROM data for
+headless tests, run `REQUIRE_VICE=1 npm run verify` with JUnit XML and JSON
+reporter output (`MCP_JUNIT_OUTPUT` / `MCP_JSON_OUTPUT`), and run the zero-skip
+checker against both reports. No offline prebuilt Linux binary checksum is
+invented; `toolchain install` verifies the published `.sha256` beside its
+release asset at download time instead.
+
+## Local gate commands and artefacts
+
+Run in the monorepo or the generated standalone checkout:
+
+```bash
+npm run version:check
+npm run typecheck
+npm run lint
+npx prettier --check .        # monorepo; standalone lint also checks scripts
+REQUIRE_VICE=1 npm run verify
+```
+
+For zero-skip evidence, set reporter outputs and check them after the suite:
+
+```bash
+MCP_JUNIT_OUTPUT=test-results/junit.xml \
+MCP_JSON_OUTPUT=test-results/results.json \
+REQUIRE_VICE=1 npm run verify
+node scripts/check-required-tests.mjs \
+  --junit test-results/junit.xml \
+  --json test-results/results.json \
+  --root .
+```
+
+The checker discovers required real-VICE test files, verifies every required
+file is represented with executed tests, and fails on any skipped required
+test. Baseline skips in non-required files are reported explicitly as allowed,
+never hidden. A fixture test proves a deliberately skipped required real-VICE
+test fails. The sample workflow proof is reproduced with:
+
+```bash
+node examples/sample-game/scripts/run-sample.mjs \
+  --server dist/main.js --out /tmp/orbit-scoop-v4-report
+```
+
+In the monorepo the built server entry can be `out/main/mcp.js` or a built
+standalone `dist/main.js`; the sample runner excludes committed `reports/` and
+`build/` from its temporary project copy, fixes its internal report run id to
+`orbit-scoop-v4-sample`, and atomically replaces `--out` using a clean sibling
+staging directory. The committed report bundle is
+`examples/sample-game/reports/orbit-scoop-v4-sample/`.
+
+## Measured versus projected performance and timing
+
+All figures below are from the committed v4 phase-0/risk spikes on VICE 3.9;
+values labelled **Measured** are direct probe results and values labelled
+**Projected** are extrapolations that are never presented as measurements.
+
+| Measurement                                                    | Value / label                                                                                                         | Denominator / coverage                                                                                       |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Warp speed baseline (direct probe)                             | **Measured:** 100 normal frames 2.058 s (0.97× real-time); 1,000 `-warp` frames 2.737 s (**7.288×** speed factor)     | 1,000 frames × 19,656 cycles PAL / wall time                                                                 |
+| 8-worker snapshot fork scaling (direct probe)                  | **Measured:** 8 workers × 500 frames = wall **3.276 s** (worker totals 2.202–2.272 s)                                 | 8 concurrent workers, one restored 193,261-byte snapshot each                                                |
+| 500-trial `snapshot_fork` scaling estimate                     | **Projected (not measured):** **206.39 s** (206.388 s = `ceil(500/8) * 3.276 s`), assumes 500 frames/trial            | 500 trials / 8 workers projection; only the 8-branch probe was measured                                      |
+| Bounded V4A worker-risk fixture (8 workers × 500 trials × 5 f) | **Measured:** `wallMs 2856`, `hostMs 2901`                                                                            | 500 completed trials, 2,500 total frames, 8 reused workers                                                   |
+| Snapshot restore latency / jitter range                        | **Measured:** repeated `UNDUMP` 2.375–2.502 ms (12 calls); 8 concurrent restores 2.9–3.7 ms                           | 12 sequential + 8 concurrent restores; snapshot 193,261 bytes                                                |
+| Headless start timing                                          | **Measured:** 0.923 s spawn→binary+text monitor; 0.435–0.450 s raw binary ping; 1.42–1.47 s to entry stop             | 8-worker/headless probe runs; RSS 48.6–50.3 MB (50.25 MB warp run)                                           |
+| V4B sprite-mux risk coverage                                   | **Measured:** `GO` case 60/60 line samples, 0 missed; truncated case 40/40; line-only 20/20; policy matrix 40/40 rows | Every policy row × fixture program; incomplete/truncated/stale/line-only stays `INCONCLUSIVE` where required |
+| V4B SID risk coverage                                          | **Measured:** 15/15 trace events per model, 3 models, 12 fresh audio spawns (2 per model), deterministic WAV hashes   | 6581/8580/8580-digiboost; WAV 48000 Hz mono 16-bit, 3830 data bytes / 1915 samples, preamble 0               |
+| V4A bounded risk tests                                         | **Measured:** 4/4 tests passed, 0 skipped in 22.66 s                                                                  | Fixture ≤4 trials × ≤4 frames per case; full 12-event SID trace and 20/40/60 sample cases                    |
+| Active-marker overhead probe                                   | **Measured:** 100 host stops at `$0819` = 21.0016 ms (0.210016 ms/stop); dense marked slowdown recorded               | Dense marker probe documented as `NO-GO` for unbounded default use; sparse markers GO                        |
+| Chis/profiling fixture coverage                                | **Measured:** 8,192-row default reply, 4,096-row/≤1 MiB drain chunks, span cap 7 cycles                               | Raw rows/events recorded in `tests/fixtures/v4/chis-profile-probe.json`; gaps >7 un-attributed               |
+
+The roadmap's 500-trial 206.39 s figure is explicitly a projection; the
+measured long-scaling smoke (8 workers × 500 trials × 5 frames) is `wallMs
+2856`/`hostMs 2901`. Per-frame profile and frame-budget work cycles can jitter
+slightly between fresh boots at instruction-granular VICE stops, while
+complete-frame `totalCycles` is deterministic; comparisons use
+`maxOverrunFramesDelta`/thresholds or phase-stable markers as documented in the
+the manual performance regression section.
+
+## Coverage denominators and honest limits
+
+- Real-VICE proofs include every gated bounded integration suite and the V4A
+  snapshot-fork risk fixture plus V4B sprite-mux/SID risk fixtures, with the
+  50-cold wait/framing stress, 30k/180k-frame runs, 1e6-frame max soak,
+  500-trial snapshot scaling and long SID compare gated behind
+  `RUN_LONG_VICE_TESTS=1` in the nightly/manual job rather than the regular
+  gate.
+- Long-VICE workloads are bounded in the regular gate; the 180k/1e6-frame and
+  500-trial runs are labelled measured only when the nightly job executes
+  them. The 1e6-frame soak and 500-trial scaling are not claimed as measured by
+  the regular local gate.
+- Spike/fixture denominators are recorded per spike: display geometry 6/6
+  machine-standard headers; text monitor 5/5 machine prompts and fragmented
+  TCP proxy reproduction; profiling 8,192 default rows and >13,000-row cap
+  boundary; V4B 40/40 policy matrix rows and 15/15 SID trace events per model;
+  V4A 4/4 bounded real-VICE tests and 500 trials in the long scaling smoke.
+- Non-goals remain explicit: no keyboard-matrix injection (MCP-014 WONTFIX),
+  no raw matrix scan-code injection via `type_text`, no exact inclusive
+  call-graph cycles or IRQ entry-exit timing, no raster/cycle active-budget
+  markers, no direct `.vsf` parsing in read-only memory tools, no `sid_compare`
+  snapshot input, no active metric in `performance_regression`, and no
+  automatic npm publish/push/tag.
+
+## Historical 3.0.0 published verification record
+
+The standalone `commodore-mcp` repository is published at
+<https://github.com/oj777777/Commodore-MCP>. Version 3.0.0 was published on
+`main` at commit `bbf5d7b` (the v3 feature work is `e9ce192..a070063`, the
+docs/plan completion commit is `8231f61`, and the Windows-portability/docs
+follow-up commit was pushed after them). This historical record is retained for
+audit; it is **not** a 4.0.0 CI run.
+
+- The historical standalone push CI run for `bbf5d7b` is
   [GitHub Actions run 49843503736](https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736),
-  and both jobs passed:
+  and both jobs passed for 3.0.0:
   - `verify (ubuntu-latest)` — 38 passed / 4 skipped test files (42 files),
     945 passed / 16 skipped tests (961).
   - `real VICE 3.9 (Linux)` — pinned VICE 3.9 and 64tass 1.60.3243 sources were
@@ -25,162 +198,100 @@ coverage that is defined for it.
     (artifact ID 17022430322, 48,936 bytes) uploaded JUnit XML, sample
     `summary.json`, `report.html`, `report.json` and screenshots. Only a
     non-fatal Node 20 actions deprecation annotation was reported.
-- The npm package is **still unpublished**; the badge remains
-  `unpublished`, and no `npx` command is claimed.
-- The monorepo Windows-portability and docs follow-up is verified by the push
-  workflow matrix in this repository
-  (<https://github.com/oj777777/commodore_studio/actions/workflows/ci.yml>);
-  see the workflow runs for the uploaded commit rather than a hard-coded run
-  URL here. The full monorepo matrix (Ubuntu/Windows/macOS) runs on that push.
+- Historical 3.0.0 local sample workflow: `gameplay_test` 12/12 steps (97
+  frames), `input_replay verify` 1 checkpoint / 0 mismatches / 92 frames,
+  `visual_regression compare` 0/64000 changed pixels,
+  `performance_regression compare` 0 regressions, `test_report finish` 4
+  results (3 pass, 0 fail, 1 warn from documented performance warnings). The
+  4.0.0 sample adds `schemaVersion:2` ready/repeat/memoryHash (13/13 leaf
+  steps) and records the isolated startup-barrier warning in addition to the
+  performance warnings.
+- The npm package remains **unpublished**; the badge remains `unpublished`,
+  and no `npx` command is claimed. The historical registry query
+  `https://registry.npmjs.org/commodore-studio-mcp` returned HTTP 404
+  (`{"error":"Not found"}`) on 2026-12-16, so the unscoped name is currently
+  unclaimed; publication still requires the tag-driven release workflow and an
+  `NPM_TOKEN` credential. If the name becomes unavailable at publish time, use
+  a scoped fallback and update the README install command, badge and release
+  workflow together.
+- The historical 3.0.0 verification doc noted full local 3.0.0 runs at
+  `a070063`/`af03853` with 205 files passed / 1 skipped (206) and 4025 tests
+  passed / 11 skipped (4036), and standalone 42 files / 961 tests after
+  extraction parity; those counts belong to the 3.0.0 code base and are not
+  reused as 4.0.0 evidence.
 
-## Local pre-release environment
+## GitHub Actions CI (`ci.yml`)
 
-| Component | Value                                                 |
-| --------- | ----------------------------------------------------- |
-| OS / host | Ubuntu Linux x64 (Ubuntu 26.04.1 LTS)                 |
-| Node.js   | v22.23.4 (`>=22.22.2`)                                |
-| npm       | 10.9.9                                                |
-| VICE      | `x64sc (VICE 3.9)` (3.9.0.0), system `/usr/bin/x64sc` |
-| 64tass    | Turbo Assembler Macro V1.60.3243                      |
-| Test gate | `REQUIRE_VICE=1 npm run verify` (real VICE required)  |
+The generated standalone `ci.yml` and the monorepo MCP CI gates define:
 
-## Local gate results
+- **Fast unit job (`verify`)** — Ubuntu on push; Windows/macOS arms on manual
+  dispatch and tag runs (standalone), or the monorepo desktop-compatible matrix
+  in the monorepo. Runs dependency-free unit tests with no network-requiring
+  tests; real-VICE tests skip only outside the Linux real-VICE job.
+- **Pinned real-VICE job (`real-vice` / `mcp-real-vice`)** — Ubuntu Linux,
+  builds VICE 3.9 and 64tass 1.60.3243 from the SHA-256-pinned sources above,
+  records `x64sc --version` and `64tass --version`, runs
+  `REQUIRE_VICE=1 npm run verify` with `MCP_JUNIT_OUTPUT` and
+  `MCP_JSON_OUTPUT`, runs `scripts/check-required-tests.mjs` to assert zero
+  skipped required real-VICE tests, runs the sample scenario/report workflow
+  (`run-sample.mjs --out test-results/sample`), and uploads
+  `test-results/` (JUnit XML, JSON, HTML, sample `summary.json`, report and
+  screenshots) with `actions/upload-artifact@v4`.
+- **Heavy nightly/manual job (`heavy-vice`)** — scheduled/`workflow_dispatch`
+  only with `RUN_LONG_VICE_TESTS=1`, covering 30k/180k-frame runs, the
+  1e6-frame max soak, 500-trial `snapshot_fork` scaling with measured versus
+  projected labels, long `sid_compare` and 50-cold wait/framing stress.
+- The historical green run `49843503736` above was produced by the 3.0.0
+  workflow; no 4.0.0 CI run URL is claimed before push.
 
-| Gate                                                                 | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Monorepo `REQUIRE_VICE=1 npm run verify`                             | Full sequential local run at `a070063`/`af03853` passed: `version:check` (3.0.0), typecheck node+web, ESLint, and the full sequential Vitest suite — 205 files passed / 1 skipped (206), 4025 tests passed / 11 skipped (4036). After the `MCP_VERSION` rename, Windows-path fixes, headless-CI audio/joystick fixes and docs updates, focused tests (including clean-environment audio, SID analyzer and joystick integrations) were rerun locally and the full monorepo suite/CI matrix is verified by the follow-up push workflow runs. |
-| Standalone `REQUIRE_VICE=1 npm run verify` (after extraction parity) | `version:check`, `typecheck`, `tsc` build, dependency-free standalone `lint` (`scripts/lint-mcp.mjs`, including built `dist/`) and full Vitest suite passed: 42 files passed, 961 tests passed. One historical intermediate run hit the previously documented `palNtsc.integration.test.ts` same-PC memory flake (`expected 04 got f4`); isolated reruns and clean full reruns passed. After the follow-up sync, the full standalone gate was rerun green with the same 42 files / 961 tests.                                              |
-| Monorepo extraction parity                                           | `npm run parity:mcp` passed with 0 differences against the standalone checkout synced on top of pushed commit `bbf5d7b` (`docs/ROADMAP_V3.md` is tracked in the standalone repo and excluded from parity as documented).                                                                                                                                                                                                                                                                                                                   |
-| Sample workflow on real VICE                                         | `gameplay_test` 12/12 steps (97 frames), `input_replay verify` 1 checkpoint / 0 mismatches / 92 frames, `visual_regression compare` 0/64000 changed pixels, `performance_regression compare` 0 regressions, `test_report finish` 4 results (3 pass, 0 fail, 1 warn from documented performance warnings).                                                                                                                                                                                                                                  |
-| Packaging                                                            | Standalone `npm pack --dry-run` includes `dist`, executable `bin`, `MANUAL.md`, `THIRD_PARTY_NOTICES.md`, `VERSION`, `docs/assets/`, and `examples/sample-game/`; package version is 3.0.0.                                                                                                                                                                                                                                                                                                                                                |
-| Protocol smoke                                                       | Standalone stdio probe `initialize` reports `serverInfo.version: 3.0.0` and `tools/list` returns exactly 55 tools.                                                                                                                                                                                                                                                                                                                                                                                                                         |
+## Release workflow (`release.yml`)
 
-The complete real-VICE sample scenario/report proof is checked in under
-`examples/sample-game/reports/` (see `examples/sample-game/README.md`). To
-reproduce the local gates, run `REQUIRE_VICE=1 npm run verify` in the monorepo
-and the extracted standalone checkout, run
-`node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out <dir>`
-against a built server with VICE 3.9 and 64tass, run `npm pack --dry-run`, and
-probe the stdio `initialize`/`tools/list` surface as described above. The final
-whole-branch review on `e9ce192..af03853` was completed and approved after
-fix commit `a070063`; the local full-suite counts above remain truthful for
-those final code commits (`a070063` and `af03853`) and the plan-completion
-commit `8231f61`.
+- The monorepo desktop `.github/workflows/release.yml` remains the desktop
+  `1.0.0` tag-driven multi-OS release workflow (published apps, update feeds,
+  tag/package checks). It is intentionally **not** changed to the MCP `4.0.0`
+  policy.
+- The generated standalone release template is tag-driven (`v*`) for
+  `commodore-studio-mcp` and checks: tag equals `v<VERSION>` matching
+  `VERSION` and `package.json`; `version:check`, typecheck, build, lint, tests;
+  pinned real-VICE zero-skip job with recorded VICE version and artifacts;
+  clean working tree; `npm pack --dry-run --json --ignore-scripts` asserting
+  the `commodore-studio-mcp-<version>.tgz` filename/version and required files
+  (including `docs/migration-v4.md`, `docs/spikes/v4-*.md`, `MANUAL.md`,
+  `THIRD_PARTY_NOTICES.md`, sample and new v4 source); provenance-gated npm
+  publish requiring `NPM_TOKEN`; GitHub release; and clean-container smoke.
+  No workflow executes npm publish/tag in this task; templates define
+  tag-triggered release behavior only, and the package is not published.
 
-The npm registry query `https://registry.npmjs.org/commodore-studio-mcp`
-returned HTTP 404 (`{"error":"Not found"}`) on 2026-12-16, so the unscoped name
-is currently unclaimed; publication still requires the tag-driven release
-workflow with an `NPM_TOKEN` credential. If the name becomes unavailable at
-publish time, use a scoped fallback and update the README install command,
-badge and release workflow together.
-
-## Windows portability ruling
+## Windows portability and reliability rulings
 
 - All text files are normalized to LF in Git via `.gitattributes`
-  (`* text=auto eol=lf`) so Windows checkouts match the POSIX lint/test and
-  generated-artifact expectations; binary assets are explicitly marked binary
-  and are not rewritten.
+  (`* text=auto eol=lf`); binary assets are explicitly marked binary and are
+  not rewritten.
 - The monorepo canonical MCP version file is `src/mcp/MCP_VERSION` rather than
   `src/mcp/VERSION`: `src/mcp/VERSION` and `src/mcp/version.ts` collide on
   case-insensitive Windows filesystems and in Vite/Rolldown module resolution.
-  The standalone package still emits root `VERSION` and generated
-  `src/mcp/version.ts`. `tests/version-sync.test.ts` includes a regression test
+  The standalone package emits root `VERSION` and generated
+  `src/mcp/version.ts`; `tests/version-sync.test.ts` includes a regression test
   asserting no case-only colliding path exists under `src/mcp`.
 - Artifact path assertions accept either `/` or `\` separators, and POSIX
   mode-bit assertions are skipped on Windows without weakening Linux/macOS
   coverage.
-
-## Headless Linux/CI reliability rulings
-
+- The standalone package's dependency-free lint (`npm run lint` → `scripts/lint-mcp.mjs`)
+  checks syntax, SPDX headers, forbidden references and version/tool counts;
+  monorepo ESLint remains the upstream lint gate.
 - Headless VICE sessions default to `-sounddev dummy` unless an explicit sound
-  device is requested (WAV recording still passes `-sounddev wav`). On runners
-  without a PulseAudio/ALSA server, VICE's default sound initialization failed
-  and snapshots recorded `Sound=0`; restoring such a snapshot disabled the SID
-  engine and produced an empty WAV `data` chunk. Tests reproduced the failure
-  in a clean environment without `XDG_RUNTIME_DIR` and passed after the
-  headless default.
-- `ViceSession.setPc` uses the binary-monitor `REGISTERS_SET` (`0x32`) command
-  instead of a text-monitor `r pc=` command, avoiding cross-monitor
-  open/close races after a binary reset (seen as a rare text-monitor timeout or
-  an unattributed stopped event).
-- Checkpoint waits (`waitForStop` with `requireCheckpoint`) ignore unattributed
-  monitor-open stopped events, and gameplay cleanup freezes an expired cleanup
-  deadline so a late profile start after a wall timeout cannot start a new
-  `profileOff` call.
-
-## CI workflow (`ci.yml`)
-
-The standalone package's generated `ci.yml` has two Linux-relevant jobs:
-
-- **`verify`** — fast unit matrix. Branch pushes run `ubuntu-latest`; manual
-  dispatches and `v*` tags also run `windows-latest` and `macos-latest`. It runs
-  `npm ci` and `npm run verify` (which includes `version:check`, `typecheck`,
-  dependency-free `lint`, build and Vitest) with no network-requiring unit tests
-  (real-VICE tests skip when VICE is absent).
-- **`real-vice`** — Linux only (`ubuntu-latest`), timeout 90 minutes. It builds
-  VICE 3.9 and 64tass 1.60.3243 from source archives whose SHA-256 digests are
-  pinned in the workflow:
-
-  - VICE 3.9 source: `40202b63455e26b87ecc63eb5a52322c6fa3f57cab12acf0c227cf9f4daec370`
-    (`https://sourceforge.net/projects/vice-emu/files/releases/vice-3.9.tar.gz/download`)
-  - 64tass 1.60.3243 source: `9d83be3d23a2c55e085b7c7a7856c2f96080447ea120a6a8c21a217ed76427f0`
-    (`https://sourceforge.net/projects/tass64/files/source/64tass-1.60.3243-src.zip/download`)
-
-  These are the exact verified digests from `scripts/vendor/manifest.mjs` in
-  the upstream monorepo (no digest was invented). The job verifies each archive
-  with `sha256sum -c -` before building, copies VICE ROM data for headless
-  tests, runs `REQUIRE_VICE=1 npm run verify` with `MCP_JUNIT_OUTPUT` producing
-  `test-results/junit.xml`, runs
-  `node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out test-results/sample`,
-  and uploads `test-results/` (JUnit XML, sample `summary.json`, `report.html`,
-  `report.json`, `assets/` screenshots) with `actions/upload-artifact@v4`.
-  The green run `49843503736` above is the live result of this workflow.
-
-### Pinned Linux toolchain ruling
-
-No offline-verified prebuilt Linux VICE binary/archive checksum is checked into
-the repository; `toolchain install` verifies the `.sha256` published beside its
-release asset at download time instead. Therefore the real-VICE CI job
-honestly pins and builds the VICE 3.9 and 64tass source archives using the
-verified SHA-256 digests above rather than inventing a binary checksum. This
-trades CI minutes for reproducible, checksum-verified tooling. macOS/Windows
-real-VICE jobs are not claimed because prebuilt real-VICE archives for those
-platforms are not published/verified in this repository.
-
-## Release workflow (`release.yml`)
-
-The generated release workflow is tag-driven (`v*`):
-
-1. `verify` checks that the pushed tag equals `v<VERSION>` and matches
-   `package.json`, runs `npm run version:check`, `npm run typecheck`,
-   `npm run build`, `npm run lint`, `npm test` and `npm pack --dry-run --json`
-   (asserting the tarball name/version and that required files are present),
-   then packs and uploads the tarball artifact. The standalone package
-   intentionally keeps only TypeScript/Vitest dev dependencies; its
-   `npm run lint` runs `scripts/lint-mcp.mjs`, a dependency-free static checker
-   for JavaScript syntax (bin, scripts and sample scripts), SPDX headers on
-   source/scripts/snapshots, forbidden desktop/host references in source,
-   scripts, sample scripts and built output, and package/VERSION/tool-count
-   consistency. This is
-   a lightweight generated-package gate; the upstream monorepo still enforces
-   ESLint in its own CI and release checks.
-2. `publish-npm` runs only after `verify` succeeds, requires a
-   `startsWith(github.ref, 'refs/tags/v')` valid tag event, requests
-   `id-token: write`, refuses to proceed when `secrets.NPM_TOKEN` is empty, and
-   publishes the tarball with `npm publish --provenance --access public`.
-   Unit tests never publish.
-3. `github-release` creates the GitHub release with `gh release create` only
-   after `publish-npm` succeeds, verifying the tag again.
-4. `clean-container-smoke` installs the packed tarball in a clean
-   `node:22-bookworm` container, runs `commodore-studio-mcp --version`,
-   `init . --yes --toolchain download`, `doctor --project /tmp/demo --smoke`,
-   and the sample workflow script. The npm package is not published yet, so
-   installation until publish is from a checkout or `npm pack` tarball.
+  device is requested (WAV recording still passes `-sounddev wav`), avoiding
+  empty WAV data on runners without PulseAudio/ALSA. `ViceSession.setPc` uses
+  binary-monitor `REGISTERS_SET` (`0x32`) instead of text-monitor `r pc=` to
+  avoid cross-monitor races. Checkpoint waits ignore unattributed monitor-open
+  stopped events, and gameplay cleanup freezes an expired cleanup deadline so
+  a late profile start after a wall timeout cannot start a new `profileOff`
+  call.
 
 ## npm name and publication
 
 `commodore-studio-mcp` is not published from this checkout. Publishing requires
-explicit release tags and npm credentials as guarded in `release.yml`; no `npx`
-command is documented before publication. If the unscoped name is unavailable
-at publish time, use a scoped package name and update the README install command
-and workflow together.
+explicit release tags and npm credentials as guarded in the generated
+`release.yml`; no `npx` command is documented before publication. If the
+unscoped name is unavailable at publish time, use a scoped package name and
+update the README install command and workflow together.

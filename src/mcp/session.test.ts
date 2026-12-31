@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { Buffer } from 'node:buffer'
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -9,11 +20,18 @@ import type { BuildIdentity, BuildResult, ProjectConfig, ViceSessionState } from
 import { getActiveProjectDir, setActiveProjectDir } from '../core/main/project/manager'
 import { ViceControl } from '../core/main/vice/control'
 import {
+  hashMemoryRange,
+  readMemoryRangeWithSpace,
+  type MemorySpaceReader
+} from '../core/main/vice/memorySpaces'
+import {
   VICE_BUILD_CHANGE_EVENT,
   ViceSession,
   type ViceSessionStartOptions
 } from '../core/main/vice/session'
+import { NO_VICE_SESSION_MESSAGE } from '../core/main/vice/sessionErrors'
 import { McpSession } from './session'
+import type { McpToolContext } from './tools/types'
 
 const READ_ONLY: ReadonlySet<ToolPermission> = new Set(['read'])
 const NO_PROJECT_MESSAGE = 'No project is open. Call project_open first.'
@@ -95,7 +113,7 @@ function fakeVice(
       calls.order.push('run')
       if (!this.client) {
         if (!this.lastOptions) {
-          throw new Error('No VICE session is running. Start the emulator first.')
+          throw new Error(NO_VICE_SESSION_MESSAGE)
         }
         await this.start(this.lastOptions)
         if (this.state === 'running') return
@@ -326,7 +344,7 @@ describe('McpSession project state', () => {
     expect(fake.calls.clearStartOptions).toBe(1)
     expect(fake.vice.lastOptions).toBeUndefined()
     expect(fake.calls.start).toHaveLength(1)
-    await expect(fake.vice.run()).rejects.toThrow(/No VICE session is running/)
+    await expect(fake.vice.run()).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
     expect(fake.calls.start).toHaveLength(1)
   })
 
@@ -344,6 +362,50 @@ describe('McpSession project state', () => {
 
     expect(fake.calls.stop).toBe(1)
     expect(fake.vice.state).toBe('idle')
+  })
+
+  test('sweeps stale owned temp entries at startup without touching fresh or user files', async () => {
+    const old = new Date('2020-01-01T00:00:00.000Z')
+    const uuid = '12345678-1234-4123-8123-123456789abc'
+    mkdirSync(artifactsRoot, { recursive: true })
+    const staleArtifact = join(artifactsRoot, `.tmp-run-${uuid}`)
+    const freshArtifact = join(artifactsRoot, `.fresh.tmp-${uuid}`)
+    const userArtifact = join(artifactsRoot, 'user.txt')
+    writeFileSync(staleArtifact, 'partial')
+    writeFileSync(freshArtifact, 'fresh')
+    writeFileSync(userArtifact, 'keep')
+    utimesSync(staleArtifact, old, old)
+    const deadPid = Number(
+      execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+        encoding: 'utf8'
+      })
+    )
+    const staleTempDir = join(tmpdir(), `commodore-snapshot-${deadPid}-session-test-${Date.now()}`)
+    mkdirSync(staleTempDir, { recursive: true })
+    writeFileSync(join(staleTempDir, 'snapshot.vsf'), 'partial')
+    utimesSync(staleTempDir, old, old)
+    const userTemp = join(tmpdir(), `commodore-user-snapshot-${process.pid}-${Date.now()}`)
+    writeFileSync(userTemp, 'keep')
+    utimesSync(userTemp, old, old)
+
+    try {
+      const session = new McpSession({
+        headless: true,
+        permissions: READ_ONLY,
+        artifactDir: artifactsRoot,
+        vice: fakeVice().vice
+      })
+      const cleaned = await session.waitForStartupCleanup()
+      expect(cleaned.removed).toContain(staleArtifact)
+      expect(existsSync(staleArtifact)).toBe(false)
+      expect(existsSync(staleTempDir)).toBe(false)
+      expect(existsSync(freshArtifact)).toBe(true)
+      expect(existsSync(userArtifact)).toBe(true)
+      expect(existsSync(userTemp)).toBe(true)
+    } finally {
+      rmSync(staleTempDir, { recursive: true, force: true })
+      rmSync(userTemp, { force: true })
+    }
   })
 })
 
@@ -477,6 +539,74 @@ describe('McpSession.withResume', () => {
   })
 })
 
+describe('McpSession memory space reader contract', () => {
+  test('ctx.session.vice satisfies MemorySpaceReader and callers wrap withResume once', async () => {
+    writeProject(root)
+    const fake = fakeVice('running')
+    const banks = [
+      { id: 0, name: 'default' },
+      { id: 1, name: 'ram' },
+      { id: 3, name: 'io' }
+    ]
+    fake.vice.banksAvailable = vi.fn(async () => banks)
+    fake.vice.readMemoryBank = vi.fn(async (bank: string, start: number, end: number) => {
+      fake.calls.order.push(`readMemoryBank:${bank}:${start}:${end}`)
+      return Buffer.alloc(end - start + 1, 0x41)
+    })
+    fake.vice.readMemory = vi.fn(async (start: number, end: number, io?: boolean) => {
+      fake.calls.order.push(`readMemory:${start}:${end}:${String(io)}`)
+      return Array.from({ length: end - start + 1 }, () => 0x42)
+    })
+    const session = new McpSession({
+      projectDir: root,
+      headless: true,
+      permissions: READ_ONLY,
+      artifactDir: artifactsRoot,
+      vice: fake.vice
+    })
+    const ctx: McpToolContext = {
+      session,
+      signal: new AbortController().signal,
+      tools: new Map()
+    }
+    const reader: MemorySpaceReader = ctx.session.vice
+    const withResume = vi.spyOn(ctx.session, 'withResume')
+
+    const range = await ctx.session.withResume(() =>
+      readMemoryRangeWithSpace(reader, 0x2000, 4, {}, 'c64')
+    )
+
+    expect(range.bytes).toEqual(Buffer.alloc(4, 0x41))
+    expect(range.bytesRead).toBe(4)
+    expect(range.end).toBe(0x2003)
+    expect(range.space).toEqual({
+      space: 'default',
+      bank: 'default',
+      normalized: null,
+      io: false,
+      colorRam: false
+    })
+    expect(withResume).toHaveBeenCalledTimes(1)
+    expect(fake.calls.run).toBe(1)
+    expect(fake.calls.order.at(-1)).toBe('run')
+    expect(fake.vice.banksAvailable).toHaveBeenCalledTimes(1)
+    expect(fake.vice.readMemoryBank).toHaveBeenCalledWith('default', 0x2000, 0x2003)
+    expect(fake.vice.readMemory).not.toHaveBeenCalled()
+
+    const hashed = await ctx.session.withResume(() =>
+      hashMemoryRange(reader, 0x2000, 4, 'fnv1a32', {}, 'c64')
+    )
+
+    expect(hashed.digest).toMatch(/^[0-9a-f]{8}$/)
+    expect(hashed.bytesRead).toBe(4)
+    expect(hashed.end).toBe(0x2003)
+    expect(hashed.space.bank).toBe('default')
+    expect(withResume).toHaveBeenCalledTimes(2)
+    expect(fake.calls.run).toBe(2)
+    expect(fake.calls.order.at(-1)).toBe('run')
+  })
+})
+
 describe('McpSession artifacts and build state', () => {
   test('creates an artifact store at the per-project cache root', () => {
     writeProject(root)
@@ -568,14 +698,18 @@ describe('McpSession artifacts and build state', () => {
   test('openProject reconfigures control geometry for the new machine', async () => {
     const vic20 = join(root, 'vic20')
     writeProject(vic20, { machine: 'vic20' })
-    const { session } = makeSession({
-      vice: fakeVice('idle', {
-        registers: { LIN: 0, CYC: 0 },
-        textClient: { command: async () => 'Stopwatch: 10' } as never
-      }).vice
+    const fake = fakeVice('idle', {
+      registers: { LIN: 0, CYC: 0 },
+      textClient: { command: async () => 'Stopwatch: 10' } as never
     })
+    const { session } = makeSession({ vice: fake.vice })
 
     await session.openProject(vic20)
+    await fake.vice.start({
+      machine: 'vic20',
+      prgPath: '/tmp/vic20-main.prg',
+      headless: true
+    })
 
     const timing = await session.control.timing()
     expect(timing.cyclesPerLine).toBeNull()
@@ -713,7 +847,7 @@ describe('McpSession artifacts and build state', () => {
       machine: 'c64',
       toolchain: '64tass',
       createdAt: '2026-01-01T00:00:00.000Z',
-      serverVersion: '3.0.0'
+      serverVersion: '4.0.0'
     })
     let events = 0
     vice.on(VICE_BUILD_CHANGE_EVENT, () => {
@@ -911,7 +1045,7 @@ describe('McpSession.buildDeps', () => {
   })
 
   test('a live no-op preserves frame, boundary and video standard without reconfiguring', async () => {
-    const fake = fakeVice('running', {
+    const fake = fakeVice('stopped', {
       textClient: { command: async () => 'Stopwatch: 0' },
       registers: { LIN: 250, CYC: 0 }
     })

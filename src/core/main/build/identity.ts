@@ -6,7 +6,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { BuildIdentity, MachineId, ToolchainId } from '../../shared/types'
 
 /** Fallback metadata version when a direct caller does not pass the MCP version. */
-export const DEFAULT_BUILD_SERVER_VERSION = '3.0.0'
+export const DEFAULT_BUILD_SERVER_VERSION = '4.0.0'
 
 const MACHINES: ReadonlySet<MachineId> = new Set(['c64', 'c128', 'vic20', 'pet', 'plus4'])
 const TOOLCHAINS: ReadonlySet<ToolchainId> = new Set(['64tass', 'kickass', 'acme'])

@@ -1,16 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
+import { PNG } from 'pngjs'
 import { computeBuildIdentity } from '../../core/main/build/identity'
 import { describe, expect, test, vi } from 'vitest'
 import type { BasicTokenizer } from '../../core/main/build/adapters/petcat'
 import type { BuildAndRunDeps, BuildAndRunStartOptions } from '../../core/main/build/orchestrator'
 import type { ToolchainAdapter } from '../../core/main/build/toolchain'
-import type { ArtifactStore } from '../../core/main/vice/artifacts'
+import { ArtifactStore } from '../../core/main/vice/artifacts'
+import {
+  parseCropSidecar,
+  type CropMetadata,
+  type CropSidecar,
+  type DisplayGeometry
+} from '../../core/main/vice/display'
 import { ViceControl } from '../../core/main/vice/control'
 import type { VideoStandard } from '../../core/main/vice/machineProfiles'
 import type { ViceSession } from '../../core/main/vice/session'
+import { NO_VICE_SESSION_MESSAGE } from '../../core/main/vice/sessionErrors'
 import type { ToolPermission } from '../../core/shared/ai'
 import type {
   BuildIdentity,
@@ -28,7 +49,6 @@ import {
   HEX_WRITE_MESSAGE,
   MEMORY_READ_MESSAGE,
   MEMORY_WRITE_MESSAGE,
-  NO_VICE_SESSION_MESSAGE,
   emulatorTools
 } from './emulator'
 import type { McpToolContext, McpToolDef } from './types'
@@ -60,6 +80,11 @@ class FakeVice extends EventEmitter {
     CYC: 0x0100
   }
   breakpoints: ViceBreakpoint[] = []
+  lastRegisters?: Record<string, number>
+  readonly internalCheckpoints = new Map<
+    number,
+    { owner: string; options: { start: number; end: number } }
+  >()
   readonly calls: ViceCall[] = []
   readonly memory = new Map<number, number>()
   /** Make monitor commands behave like VICE: the CPU halts on each command. */
@@ -71,9 +96,19 @@ class FakeVice extends EventEmitter {
   private pendingLine: number | undefined
   screenshot = 'data:image/png;base64,AAAA'
   private nextBreakpointId = 1
+  private nextInternalId = 100
+  private stopSeq = 0
+
+  /** Whether the optional text-monitor sidecar is attached. */
+  textAvailableValue = true
+
+  get live(): boolean {
+    return this.state === 'running' || this.state === 'stopped'
+  }
 
   /** Text-monitor commands used by the control facade; not part of `calls`. */
-  get textClient(): { command: (command: string) => Promise<string> } {
+  get textClient(): { command: (command: string) => Promise<string> } | null {
+    if (!this.textAvailableValue) return null
     return {
       command: async (command: string) => (command === 'stopwatch' ? 'Stopwatch: 0' : '')
     }
@@ -90,10 +125,61 @@ class FakeVice extends EventEmitter {
 
   async run(): Promise<void> {
     this.calls.push({ name: 'run' })
-    if (this.emitStopOnRun || this.entryStop !== null) {
-      if (this.entryStop !== null) {
-        this.registersValue = { ...this.registersValue, PC: this.entryStop }
-        this.entryStop = null
+    if (this.entryStop !== null) {
+      this.registersValue = { ...this.registersValue, PC: this.entryStop }
+      this.entryStop = null
+      this.state = 'stopped'
+      this.emit('state', {
+        state: 'stopped',
+        registers: { ...this.registersValue }
+      })
+      return
+    }
+    if (this.emitStopOnRun) {
+      const internal = [...this.internalCheckpoints.entries()]
+        .reverse()
+        .find(([, record]) => record.owner === 'run_until')
+      const user = this.breakpoints[0]
+      if (internal) {
+        const [id, record] = internal
+        const pc = record.options.start
+        this.registersValue = { ...this.registersValue, PC: pc }
+        this.lastRegisters = { ...this.registersValue }
+        this.state = 'stopped'
+        this.emit('state', {
+          state: 'stopped',
+          registers: { ...this.registersValue },
+          stopInfo: {
+            seq: ++this.stopSeq,
+            pc,
+            registers: { ...this.registersValue },
+            checkpoint: id,
+            checkpointKind: 'internal',
+            cause: 'checkpoint',
+            source: 'target-checkpoint'
+          }
+        })
+        return
+      }
+      if (user) {
+        const pc = user.addr
+        this.registersValue = { ...this.registersValue, PC: pc }
+        this.lastRegisters = { ...this.registersValue }
+        this.state = 'stopped'
+        this.emit('state', {
+          state: 'stopped',
+          registers: { ...this.registersValue },
+          stopInfo: {
+            seq: ++this.stopSeq,
+            pc,
+            registers: { ...this.registersValue },
+            checkpoint: user.id,
+            checkpointKind: 'user-exec',
+            cause: 'checkpoint',
+            source: 'user-checkpoint'
+          }
+        })
+        return
       }
       this.state = 'stopped'
       this.emit('state', {
@@ -103,6 +189,23 @@ class FakeVice extends EventEmitter {
       return
     }
     this.state = 'running'
+  }
+
+  async runToEntry(): Promise<{ pc: number; registers: Record<string, number> }> {
+    this.calls.push({ name: 'runToEntry' })
+    if (this.entryStop !== null) {
+      this.registersValue = { ...this.registersValue, PC: this.entryStop }
+      this.entryStop = null
+    }
+    this.state = 'stopped'
+    return {
+      pc: this.registersValue.PC ?? 0,
+      registers: { ...this.registersValue }
+    }
+  }
+
+  get programStarted(): boolean {
+    return this.state !== 'idle' && this.entryStop === null
   }
 
   async stop(): Promise<void> {
@@ -123,7 +226,16 @@ class FakeVice extends EventEmitter {
   async registers(): Promise<Record<string, number>> {
     this.calls.push({ name: 'registers' })
     this.monitorHalt()
+    this.lastRegisters = { ...this.registersValue }
     return { ...this.registersValue }
+  }
+
+  async pause(): Promise<void> {
+    this.calls.push({ name: 'pause' })
+    if (this.state !== 'running') return
+    const registers = await this.registers()
+    this.lastRegisters = registers
+    this.state = 'stopped'
   }
 
   async setBreakpoint(address: number): Promise<void> {
@@ -135,6 +247,33 @@ class FakeVice extends EventEmitter {
   async removeBreakpoint(id: number): Promise<void> {
     this.calls.push({ name: 'removeBreakpoint', args: id })
     this.breakpoints = this.breakpoints.filter((breakpoint) => breakpoint.id !== id)
+  }
+
+  async createInternalCheckpoint(
+    owner: string,
+    options: { start: number; end: number }
+  ): Promise<number> {
+    const id = this.nextInternalId
+    this.nextInternalId += 1
+    this.internalCheckpoints.set(id, { owner, options })
+    this.calls.push({ name: 'createInternalCheckpoint', args: { owner, options } })
+    return id
+  }
+
+  async deleteInternalCheckpoint(id: number, owner: string): Promise<void> {
+    const record = this.internalCheckpoints.get(id)
+    if (!record) {
+      throw new Error(
+        `Internal checkpoint ${id} is not registered for owner "${owner}"; no VICE checkpoint was deleted.`
+      )
+    }
+    if (record.owner !== owner) {
+      throw new Error(
+        `Internal checkpoint ${id} belongs to owner "${record.owner}" and cannot be deleted by "${owner}".`
+      )
+    }
+    this.internalCheckpoints.delete(id)
+    this.calls.push({ name: 'deleteInternalCheckpoint', args: { id, owner } })
   }
 
   async setCheckpoint(): Promise<number> {
@@ -152,9 +291,10 @@ class FakeVice extends EventEmitter {
     registers: Record<string, number>
   }> {
     if (this.pendingLine !== undefined) this.registersValue.LIN = this.pendingLine
+    const checkpoint = [...this.internalCheckpoints.keys()].at(-1) ?? 1
     return {
       pc: this.registersValue.PC ?? 0,
-      checkpoint: 1,
+      checkpoint,
       registers: { ...this.registersValue }
     }
   }
@@ -347,6 +487,107 @@ async function callTool(name: string, args: unknown, session: McpSession): Promi
   return tool.execute(tool.parse(args), context(session))
 }
 
+function screenshotPng(width = 320, height = 200): Buffer {
+  const png = new PNG({ width, height })
+  for (let index = 0; index < width * height; index += 1) {
+    const offset = index * 4
+    png.data[offset] = index & 0xff
+    png.data[offset + 1] = (index >> 8) & 0xff
+    png.data[offset + 2] = (index >> 16) & 0xff
+    png.data[offset + 3] = 0xff
+  }
+  return PNG.sync.write(png)
+}
+
+function pngDataUrl(bytes: Buffer): string {
+  return `data:image/png;base64,${bytes.toString('base64')}`
+}
+
+interface ScreenshotEnvironment extends FakeEnvironment {
+  root: string
+  projectDir: string
+  artifacts: ArtifactStore
+  png: Buffer
+  refreshCount: () => number
+  captureCount: () => number
+  cleanup: () => void
+}
+
+function screenshotEnvironment(
+  options: {
+    machine?: MachineId
+    videoStandard?: VideoStandard
+    png?: Buffer
+    permissions?: ToolPermission[]
+    capture?: {
+      dataUrl: string
+      crop: CropMetadata
+      display: DisplayGeometry
+      sidecar: CropSidecar
+    }
+  } = {}
+): ScreenshotEnvironment {
+  const root = mkdtempSync(join(tmpdir(), 'cs-mcp-screenshot-'))
+  const projectDir = join(root, 'project')
+  mkdirSync(projectDir, { recursive: true })
+  const permissions = options.permissions ?? ['read', 'write', 'emulator-control', 'emulator-write']
+  const artifacts = new ArtifactStore({
+    projectDir,
+    root: join(root, 'artifacts'),
+    projectWrite: permissions.includes('write')
+  })
+  const environment = fakeEnvironment({
+    ...(options.machine !== undefined ? { machine: options.machine } : {}),
+    ...(options.videoStandard !== undefined ? { videoStandard: options.videoStandard } : {})
+  })
+  const png = options.png ?? screenshotPng()
+  environment.vice.state = 'stopped'
+  environment.vice.screenshot = pngDataUrl(png)
+  const session = environment.session as unknown as {
+    artifacts: ArtifactStore
+    allows: (permission: ToolPermission) => boolean
+    context: () => {
+      projectDir: string
+      config: { machine: MachineId }
+      session: ViceSession
+    }
+    projectDir: string
+    config: { machine: MachineId }
+  }
+  session.artifacts = artifacts
+  session.allows = (permission: ToolPermission) => permissions.includes(permission)
+  session.projectDir = projectDir
+  session.config = { machine: options.machine ?? 'c64' }
+  session.context = () => ({
+    projectDir,
+    config: session.config,
+    session: environment.vice as unknown as ViceSession
+  })
+  if (options.capture !== undefined) {
+    const capture = options.capture
+    ;(
+      environment.vice as unknown as { captureScreenshot: ReturnType<typeof vi.fn> }
+    ).captureScreenshot = vi.fn(async () => capture)
+  }
+  return {
+    ...environment,
+    root,
+    projectDir,
+    artifacts,
+    png,
+    refreshCount: () => environment.vice.count('refreshScreenshot'),
+    captureCount: () =>
+      options.capture !== undefined
+        ? (
+            environment.vice as unknown as {
+              captureScreenshot: ReturnType<typeof vi.fn>
+            }
+          ).captureScreenshot.mock.calls.length
+        : 0,
+    cleanup: () => rmSync(root, { recursive: true, force: true })
+  }
+}
+
 interface ToolExpectation {
   name: string
   permission: ToolPermission
@@ -390,8 +631,18 @@ const TOOL_EXPECTATIONS: ToolExpectation[] = [
     properties: ['address', 'count'],
     required: []
   },
-  { name: 'screenshot', permission: 'read', properties: [], required: [] },
-  { name: 'screen_text', permission: 'read', properties: [], required: [] },
+  {
+    name: 'screenshot',
+    permission: 'read',
+    properties: ['crop', 'export', 'exportPath', 'includeImage', 'overwrite'],
+    required: []
+  },
+  {
+    name: 'screen_text',
+    permission: 'read',
+    properties: ['base', 'cols', 'rows', 'source'],
+    required: []
+  },
   { name: 'type_text', permission: 'emulator-control', properties: ['text'], required: ['text'] }
 ]
 
@@ -480,7 +731,7 @@ describe('start', () => {
 
     const result = await callTool('start', {}, session)
 
-    expect(vice.calls.map((call) => call.name)).toEqual(['stop', 'start', 'run'])
+    expect(vice.calls.map((call) => call.name)).toEqual(['stop', 'start', 'runToEntry'])
     expect(vice.argsFor('start')).toEqual([
       {
         machine: 'c64',
@@ -492,7 +743,8 @@ describe('start', () => {
         videoStandard: 'pal'
       }
     ])
-    expect(vice.count('run')).toBe(1)
+    expect(vice.count('runToEntry')).toBe(1)
+    expect(vice.count('run')).toBe(0)
     expect(result).toEqual({
       ok: true,
       state: 'stopped',
@@ -514,9 +766,24 @@ describe('start', () => {
     expect(start.videoStandard).toBe('ntsc')
   })
 
-  test('resets control timing after a direct start', async () => {
+  test('resets control timing after a direct start from a running session', async () => {
     const { session, vice, control } = fakeEnvironment()
     vice.state = 'running'
+    await control.frameAdvance({ count: 1, align: false, resume: false })
+    expect(control.frame).toBe(1)
+    const reconfigure = vi.spyOn(control, 'reconfigure')
+    const reset = vi.spyOn(control, 'resetEpoch')
+
+    await callTool('start', {}, session)
+
+    expect(reconfigure).toHaveBeenCalledWith('c64', 'PAL')
+    expect(reset).toHaveBeenCalledTimes(1)
+    expect(control.frame).toBe(0)
+  })
+
+  test('resets control timing after a direct start from a stopped session', async () => {
+    const { session, vice, control } = fakeEnvironment()
+    vice.state = 'stopped'
     await control.frameAdvance({ count: 1, align: false, resume: false })
     expect(control.frame).toBe(1)
     const reconfigure = vi.spyOn(control, 'reconfigure')
@@ -622,6 +889,51 @@ describe('start', () => {
   })
 })
 
+describe('start failed entry cleanup', () => {
+  test('returns ok false with a stopped state when runToEntry times out', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.runToEntry = vi.fn(async () => {
+      vice.state = 'stopped'
+      throw new Error('VICE did not stop within 10000 ms.')
+    })
+
+    const result = await callTool('start', {}, session)
+
+    expect(result).toEqual({
+      ok: false,
+      state: 'stopped',
+      problems: [],
+      prg: 'build/main.prg',
+      entry: 0x0810,
+      error: 'The program did not reach its entry point within 10 seconds.'
+    })
+  })
+
+  test('rethrows a non-timeout entry failure after runToEntry cleanup', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.runToEntry = vi.fn(async () => {
+      vice.state = 'stopped'
+      throw new Error('The emulator stopped at checkpoint 9 before reaching the program entry.')
+    })
+
+    await expect(callTool('start', {}, session)).rejects.toThrow(
+      'The emulator stopped at checkpoint 9 before reaching the program entry.'
+    )
+  })
+
+  test('does not hide a cleanup failure behind the timeout result', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.runToEntry = vi.fn(async () => {
+      vice.state = 'stopped'
+      throw new Error(
+        'Entry cleanup failed after: VICE did not stop within 10000 ms. Cleanup failed: delete failed. Stop the emulator before retrying.'
+      )
+    })
+
+    await expect(callTool('start', {}, session)).rejects.toThrow(/Entry cleanup failed/)
+  })
+})
+
 describe('stop', () => {
   test('stops the live session and reports idle', async () => {
     const { session, vice } = fakeEnvironment()
@@ -689,7 +1001,7 @@ describe('breakpoint', () => {
 })
 
 describe('run_until', () => {
-  test('delegates to the runUntil helper and returns its result verbatim', async () => {
+  test('delegates to the runUntil helper and returns additive result fields', async () => {
     const { session, vice } = fakeEnvironment()
     vice.state = 'stopped'
     vice.emitStopOnRun = true
@@ -700,11 +1012,71 @@ describe('run_until', () => {
       session
     )) as Record<string, unknown>
 
-    expect(result.reason).toBe('breakpoint')
-    expect(result.pc).toBe(0x0810)
+    expect(result).toMatchObject({
+      reason: 'breakpoint',
+      pc: 0x0810,
+      address: 0x0810,
+      matchedAddress: true,
+      cause: 'requested-address',
+      autoArmed: true,
+      autoCheckpointRemoved: true
+    })
     expect(result.registers).toMatchObject({ pc: 0x0810, a: 0x01 })
     expect(typeof result.elapsedMs).toBe('number')
+    expect(result.targetCheckpoint).toBeTypeOf('number')
+    expect(result.stoppedByCheckpoint).toBe(result.targetCheckpoint)
     expect(vice.count('run')).toBe(1)
+    expect(vice.count('createInternalCheckpoint')).toBe(1)
+    expect(vice.count('deleteInternalCheckpoint')).toBe(1)
+    expect(vice.internalCheckpoints.size).toBe(0)
+  })
+
+  test('reuses an existing user breakpoint and keeps it intact', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.state = 'stopped'
+    vice.emitStopOnRun = true
+    vice.breakpoints = [{ id: 1, addr: 0x0810 }]
+
+    const result = (await callTool(
+      'run_until',
+      { address: 0x0810, timeoutMs: 50 },
+      session
+    )) as Record<string, unknown>
+
+    expect(result).toMatchObject({
+      reason: 'breakpoint',
+      pc: 0x0810,
+      address: 0x0810,
+      matchedAddress: true,
+      cause: 'requested-address',
+      autoArmed: false,
+      targetCheckpoint: 1,
+      stoppedByCheckpoint: 1
+    })
+    expect(result.autoCheckpointRemoved).toBeUndefined()
+    expect(vice.breakpoints).toEqual([{ id: 1, addr: 0x0810 }])
+    expect(vice.count('createInternalCheckpoint')).toBe(0)
+    expect(vice.count('deleteInternalCheckpoint')).toBe(0)
+  })
+
+  test('address absent reports a halt without checkpoint fields', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.state = 'stopped'
+    vice.emitStopOnRun = true
+
+    const result = (await callTool('run_until', { timeoutMs: 50 }, session)) as Record<
+      string,
+      unknown
+    >
+
+    expect(result).toMatchObject({
+      reason: 'stopped',
+      cause: 'halt',
+      autoArmed: false
+    })
+    expect('address' in result).toBe(false)
+    expect('matchedAddress' in result).toBe(false)
+    expect(vice.internalCheckpoints.size).toBe(0)
   })
 
   test('rejects when the emulator is not stopped', async () => {
@@ -978,7 +1350,16 @@ describe('screenshot', () => {
     expect(result).toEqual({
       __mcpImage: { data: 'QkJDRA==', mimeType: 'image/png' },
       width: 320,
-      height: 200
+      height: 200,
+      machine: 'c64',
+      videoStandard: 'PAL',
+      crop: {
+        mode: 'standard',
+        topRasterLine: 51,
+        bottomRasterLine: 250,
+        rows: 200,
+        cols: 320
+      }
     })
     expect(vice.count('refreshScreenshot')).toBe(1)
     expect(vice.count('run')).toBe(1)
@@ -998,6 +1379,450 @@ describe('screenshot', () => {
     expect(vice.count('run')).toBe(0)
   })
 })
+
+describe('screenshot request validation and exports', () => {
+  const tool = findTool('screenshot')
+
+  test('parses exact defaults and rejects unknown fields including the old path alias', () => {
+    expect(tool.parse({})).toEqual({
+      export: false,
+      includeImage: true,
+      overwrite: false
+    })
+    expect(() => tool.parse({ path: 'shot.png' })).toThrow()
+    expect(() => tool.parse({ extra: true })).toThrow()
+    expect(() => tool.parse({ export: 'yes' })).toThrow()
+    expect(() => tool.parse({ overwrite: 'yes' })).toThrow()
+  })
+
+  test('rejects includeImage false with neither export nor exportPath', () => {
+    expect(() => tool.parse({ includeImage: false })).toThrow(/export/i)
+    expect(() => tool.parse({ includeImage: false, export: false })).toThrow(/export/i)
+    expect(() => tool.parse({ includeImage: false, export: true })).not.toThrow()
+    expect(() => tool.parse({ includeImage: false, exportPath: 'shots/a.png' })).not.toThrow()
+  })
+
+  test('accepts overwrite only together with exportPath', () => {
+    expect(() => tool.parse({ overwrite: true })).toThrow(/exportPath/i)
+    expect(() => tool.parse({ overwrite: true, export: true })).toThrow(/exportPath/i)
+    expect(() => tool.parse({ overwrite: true, exportPath: 'shots/a.png' })).not.toThrow()
+    expect(() => tool.parse({ overwrite: false })).not.toThrow()
+  })
+
+  test('omits __mcpImage when includeImage is false and still exports the cache artifact', async () => {
+    const env = screenshotEnvironment({ permissions: ['read'] })
+    try {
+      const result = (await callTool(
+        'screenshot',
+        { includeImage: false, export: true },
+        env.session
+      )) as Record<string, unknown>
+
+      expect(result).not.toHaveProperty('__mcpImage')
+      expect(result).not.toHaveProperty('rasterWindow')
+      expect(result).not.toHaveProperty('display')
+      expect(result).toHaveProperty('artifactPath')
+      expect(result.artifactPath).toBe((result.artifact as { path: string }).path)
+      const artifact = result.artifact as {
+        id: string
+        kind: string
+        path: string
+        bytes: number
+        sha256: string
+        createdAt: string
+      }
+      expect(artifact).toMatchObject({
+        kind: 'frames',
+        bytes: env.png.length,
+        sha256: createHash('sha256').update(env.png).digest('hex')
+      })
+      expect(artifact.id).toMatch(/^frames\/frame-.*\.png$/)
+      expect(Number.isNaN(Date.parse(artifact.createdAt))).toBe(false)
+      expect(readFileSync(artifact.path)).toEqual(env.png)
+      expect(parseCropSidecarFromDisk(`${artifact.path}.crop.json`)).toMatchObject({
+        schemaVersion: 1,
+        machine: 'c64',
+        videoStandard: 'PAL',
+        crop: {
+          mode: 'standard',
+          topRasterLine: 51,
+          bottomRasterLine: 250,
+          rows: 200,
+          cols: 320
+        },
+        rasterWindow: {
+          topRasterLine: 51,
+          bottomRasterLine: 250,
+          rows: 200,
+          cols: 320
+        }
+      })
+      expect(env.refreshCount()).toBe(1)
+      expect(env.vice.count('run')).toBe(0)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('cache exports use unique frames names and require only read permission', async () => {
+    const env = screenshotEnvironment({ permissions: ['read'] })
+    try {
+      const first = (await callTool('screenshot', { export: true }, env.session)) as Record<
+        string,
+        unknown
+      >
+      const second = (await callTool('screenshot', { export: true }, env.session)) as Record<
+        string,
+        unknown
+      >
+
+      expect(first.__mcpImage).toEqual({
+        data: env.png.toString('base64'),
+        mimeType: 'image/png'
+      })
+      expect(second.__mcpImage).toBeDefined()
+      const firstArtifact = first.artifact as { path: string; id: string }
+      const secondArtifact = second.artifact as { path: string; id: string }
+      expect(firstArtifact.id).not.toBe(secondArtifact.id)
+      expect(firstArtifact.path).not.toBe(secondArtifact.path)
+      expect(existsSync(`${firstArtifact.path}.crop.json`)).toBe(true)
+      expect(existsSync(`${secondArtifact.path}.crop.json`)).toBe(true)
+      expect(readdirSync(join(env.root, 'artifacts', 'frames')).length).toBe(4)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('project export requires write with the canonical error and no capture side effects', async () => {
+    const env = screenshotEnvironment({ permissions: ['read'] })
+    try {
+      const error = (await callTool(
+        'screenshot',
+        { exportPath: 'shots/shot.png', includeImage: false },
+        env.session
+      ).catch((failure: unknown) => failure)) as Error
+
+      expect(error).toBeInstanceOf(Error)
+      expect(error.message).toContain(
+        ' requires the write permission; start the server with --project-write.'
+      )
+      expect(error.message).not.toContain('--full')
+      expect(env.refreshCount()).toBe(0)
+      expect(existsSync(join(env.projectDir, 'shots'))).toBe(false)
+      expect(existsSync(join(env.root, 'artifacts', 'frames'))).toBe(false)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('project export writes PNG, exact export payload and valid sibling sidecar', async () => {
+    const env = screenshotEnvironment()
+    try {
+      const result = (await callTool(
+        'screenshot',
+        { exportPath: 'shots/shot.png', includeImage: false },
+        env.session
+      )) as Record<string, unknown>
+
+      expect(result).not.toHaveProperty('__mcpImage')
+      expect(result).not.toHaveProperty('artifactPath')
+      expect(result).not.toHaveProperty('artifact')
+      expect(result).not.toHaveProperty('display')
+      expect(result).not.toHaveProperty('rasterWindow')
+      expect(result).toMatchObject({
+        width: 320,
+        height: 200,
+        machine: 'c64',
+        videoStandard: 'PAL',
+        crop: {
+          mode: 'standard',
+          topRasterLine: 51,
+          bottomRasterLine: 250,
+          rows: 200,
+          cols: 320
+        }
+      })
+      const absolute = join(env.projectDir, 'shots', 'shot.png')
+      expect(result.exportPath).toBe('shots/shot.png')
+      expect(result.export).toEqual({
+        path: absolute,
+        bytes: env.png.length,
+        sha256: createHash('sha256').update(env.png).digest('hex')
+      })
+      expect(readFileSync(absolute)).toEqual(env.png)
+      expect(parseCropSidecarFromDisk(`${absolute}.crop.json`)).toMatchObject({
+        schemaVersion: 1,
+        crop: { mode: 'standard' },
+        rasterWindow: {
+          topRasterLine: 51,
+          bottomRasterLine: 250,
+          rows: 200,
+          cols: 320
+        }
+      })
+      if (process.platform !== 'win32') {
+        expect(statSync(absolute).mode & 0o777).toBe(0o600)
+      }
+      expect(env.refreshCount()).toBe(1)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('supports cache and project export together and preflights both before capture', async () => {
+    const env = screenshotEnvironment()
+    try {
+      const result = (await callTool(
+        'screenshot',
+        { export: true, exportPath: 'shots/both.png' },
+        env.session
+      )) as Record<string, unknown>
+
+      expect(result).toHaveProperty('__mcpImage')
+      expect(result).toHaveProperty('artifactPath')
+      expect(result).toHaveProperty('artifact')
+      expect(result).toHaveProperty('exportPath', 'shots/both.png')
+      expect(result).toHaveProperty('export')
+      expect(existsSync((result.artifact as { path: string }).path)).toBe(true)
+      expect(existsSync(`${join(env.projectDir, 'shots', 'both.png')}.crop.json`)).toBe(true)
+
+      // A conflicting project sidecar must fail before either export or capture happens.
+      const second = screenshotEnvironment()
+      try {
+        writeFileSync(join(second.projectDir, 'existing.png.crop.json'), 'keep')
+        await expect(
+          callTool('screenshot', { export: true, exportPath: 'existing.png' }, second.session)
+        ).rejects.toThrow(/already exists/i)
+        expect(second.refreshCount()).toBe(0)
+        expect(existsSync(join(second.root, 'artifacts', 'frames'))).toBe(false)
+        expect(existsSync(join(second.projectDir, 'existing.png'))).toBe(false)
+        expect(readFileSync(join(second.projectDir, 'existing.png.crop.json'), 'utf8')).toBe('keep')
+      } finally {
+        second.cleanup()
+      }
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('rejects unsafe project export paths before capture', async () => {
+    const env = screenshotEnvironment()
+    try {
+      const outside = mkdtempSync(join(tmpdir(), 'cs-screenshot-outside-'))
+      try {
+        mkdirSync(join(env.projectDir, 'real'))
+        symlinkSync(outside, join(env.projectDir, 'linked'))
+        writeFileSync(join(outside, 'target.png'), 'outside')
+        symlinkSync(join(outside, 'target.png'), join(env.projectDir, 'final-link.png'))
+        mkdirSync(join(env.projectDir, 'directory.png'))
+        const paths = [
+          '../escape.png',
+          '/tmp/absolute.png',
+          'shots/../../escape.png',
+          '.git/hook.png',
+          'shots/bad\u0000name.png',
+          'shots/not-png.jpg',
+          'linked/escape.png',
+          'final-link.png',
+          'directory.png'
+        ]
+        for (const exportPath of paths) {
+          await expect(
+            callTool('screenshot', { exportPath }, env.session),
+            exportPath
+          ).rejects.toThrow()
+        }
+        expect(env.refreshCount()).toBe(0)
+        expect(existsSync(join(env.projectDir, 'shots'))).toBe(false)
+        expect(existsSync(join(outside, 'escape.png'))).toBe(false)
+        expect(readFileSync(join(outside, 'target.png'), 'utf8')).toBe('outside')
+      } finally {
+        rmSync(outside, { recursive: true, force: true })
+      }
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('refuses an existing target without overwrite and replaces it atomically with overwrite', async () => {
+    const env = screenshotEnvironment()
+    try {
+      const target = join(env.projectDir, 'target.png')
+      writeFileSync(target, 'old')
+      await expect(
+        callTool('screenshot', { exportPath: 'target.png' }, env.session)
+      ).rejects.toThrow(/already exists/i)
+      expect(env.refreshCount()).toBe(0)
+      expect(readFileSync(target, 'utf8')).toBe('old')
+
+      const replacedPng = screenshotPng(4, 3)
+      env.vice.screenshot = pngDataUrl(replacedPng)
+      const result = (await callTool(
+        'screenshot',
+        { exportPath: 'target.png', overwrite: true },
+        env.session
+      )) as Record<string, unknown>
+
+      expect(readFileSync(target)).toEqual(replacedPng)
+      expect(parseCropSidecarFromDisk(`${target}.crop.json`)).not.toBeNull()
+      expect((result.export as { bytes: number }).bytes).toBe(replacedPng.length)
+      if (process.platform !== 'win32') {
+        expect(statSync(target).mode & 0o777).toBe(0o600)
+      }
+      expect(readdirSync(env.projectDir).filter((name) => name.startsWith('.tmp-'))).toEqual([])
+      expect(env.refreshCount()).toBe(1)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('sidecar conflict is refused pre-capture unless overwrite is true', async () => {
+    const env = screenshotEnvironment()
+    try {
+      const target = join(env.projectDir, 'shot.png')
+      const sidecar = `${target}.crop.json`
+      writeFileSync(sidecar, '{"stale":true}')
+      await expect(callTool('screenshot', { exportPath: 'shot.png' }, env.session)).rejects.toThrow(
+        /crop\.json.*already exists/i
+      )
+      expect(env.refreshCount()).toBe(0)
+      expect(existsSync(target)).toBe(false)
+      expect(readFileSync(sidecar, 'utf8')).toBe('{"stale":true}')
+
+      await callTool('screenshot', { exportPath: 'shot.png', overwrite: true }, env.session)
+      expect(existsSync(target)).toBe(true)
+      expect(parseCropSidecarFromDisk(sidecar)).not.toBeNull()
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('writes nothing when capture fails after preflight', async () => {
+    const env = screenshotEnvironment()
+    try {
+      env.vice.refreshScreenshot = async () => {
+        throw new Error('capture failed')
+      }
+      await expect(
+        callTool('screenshot', { export: true, exportPath: 'shots/shot.png' }, env.session)
+      ).rejects.toThrow('capture failed')
+      expect(existsSync(join(env.projectDir, 'shots'))).toBe(false)
+      expect(existsSync(join(env.root, 'artifacts', 'frames'))).toBe(false)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('non-VIC screenshots default to native geometry and reject VIC crop modes pre-capture', async () => {
+    const nativePng = screenshotPng(568, 284)
+    const env = screenshotEnvironment({ machine: 'vic20', png: nativePng })
+    try {
+      const result = (await callTool(
+        'screenshot',
+        { export: true, includeImage: false },
+        env.session
+      )) as Record<string, unknown>
+      expect(result).toMatchObject({
+        width: 568,
+        height: 284,
+        machine: 'vic20',
+        videoStandard: 'PAL',
+        crop: {
+          mode: 'native',
+          topRasterLine: null,
+          bottomRasterLine: null,
+          rows: 284,
+          cols: 568
+        }
+      })
+      expect(result).not.toHaveProperty('rasterWindow')
+      const artifact = result.artifact as { path: string }
+      expect(parseCropSidecarFromDisk(`${artifact.path}.crop.json`)).toMatchObject({
+        crop: { mode: 'native', topRasterLine: null, bottomRasterLine: null },
+        rasterWindow: null
+      })
+
+      await expect(callTool('screenshot', { crop: 'standard' }, env.session)).rejects.toThrow(
+        /native|crop mode/i
+      )
+      expect(env.refreshCount()).toBe(1)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('C64 rejects native crop and full crop stores null rasterWindow', async () => {
+    const env = screenshotEnvironment()
+    try {
+      await expect(callTool('screenshot', { crop: 'native' }, env.session)).rejects.toThrow(
+        /native.*not supported/i
+      )
+      expect(env.refreshCount()).toBe(0)
+
+      const fullPng = screenshotPng(504, 312)
+      env.vice.screenshot = pngDataUrl(fullPng)
+      const result = (await callTool(
+        'screenshot',
+        { crop: 'full', export: true, includeImage: false },
+        env.session
+      )) as Record<string, unknown>
+      expect(result).toMatchObject({
+        width: 504,
+        height: 312,
+        crop: {
+          mode: 'full',
+          topRasterLine: null,
+          bottomRasterLine: null,
+          rows: 312,
+          cols: 504
+        }
+      })
+      const artifact = result.artifact as { path: string }
+      expect(parseCropSidecarFromDisk(`${artifact.path}.crop.json`)).toMatchObject({
+        crop: { mode: 'full', topRasterLine: null, bottomRasterLine: null },
+        rasterWindow: null
+      })
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  test('C128 exports use standard crop metadata and a null rasterWindow sidecar', async () => {
+    const env = screenshotEnvironment({ machine: 'c128' })
+    try {
+      const result = (await callTool(
+        'screenshot',
+        { exportPath: 'c128.png', includeImage: false },
+        env.session
+      )) as Record<string, unknown>
+
+      expect(result).toMatchObject({
+        width: 320,
+        height: 200,
+        machine: 'c128',
+        crop: {
+          mode: 'standard',
+          topRasterLine: null,
+          bottomRasterLine: null,
+          rows: 200,
+          cols: 320
+        }
+      })
+      const sidecar = parseCropSidecarFromDisk(join(env.projectDir, 'c128.png.crop.json'))
+      expect(sidecar).toMatchObject({
+        machine: 'c128',
+        crop: { mode: 'standard', topRasterLine: null, bottomRasterLine: null },
+        rasterWindow: null
+      })
+    } finally {
+      env.cleanup()
+    }
+  })
+})
+
+function parseCropSidecarFromDisk(path: string): ReturnType<typeof parseCropSidecar> {
+  return parseCropSidecar(JSON.parse(readFileSync(path, 'utf8')) as unknown)
+}
 
 describe('screen_text', () => {
   test('uses the configured machine geometry and screen base', async () => {
@@ -1075,6 +1900,19 @@ describe('type_text', () => {
     expect(() => tool.parse({ text: 'a'.repeat(1001) })).toThrow()
     expect(() => tool.parse({ text: 'a'.repeat(1000) })).not.toThrow()
   })
+
+  test('description documents the VICE KEYBOARD_FEED KERNAL-buffer limitation within 200 chars', () => {
+    const tool = findTool('type_text')
+    expect(tool.description.length).toBeLessThanOrEqual(200)
+    expect(tool.description).toContain('KEYBOARD_FEED')
+    expect(tool.description).toMatch(/KERNAL/i)
+    expect(tool.description).toMatch(/IRQ scanner/i)
+    expect(tool.description).toMatch(/BASIC\/editor/i)
+    expect(tool.description).toMatch(/cannot inject raw CIA/i)
+    expect(tool.description).toMatch(/matrix scan codes/i)
+    expect(tool.description).toMatch(/matrix-scanning programs/i)
+    expect(tool.description).not.toMatch(/drives? the keyboard matrix/i)
+  })
 })
 
 /** Reach the recorded fake through the opaque session type. */
@@ -1128,5 +1966,124 @@ describe('run/start build identity reporting', () => {
     const result = (await callTool('run', {}, session)) as Record<string, unknown>
 
     expect(result.build).toBeUndefined()
+  })
+})
+
+describe('screen_text shared decoder and resume contract', () => {
+  test('calls session.withResume exactly once while the reader has no withResume', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.state = 'running'
+    expect('withResume' in vice).toBe(false)
+    const original = session.withResume
+    const resumeSpy = vi.fn((fn: () => Promise<unknown>) => original(fn))
+    ;(session as unknown as { withResume: typeof resumeSpy }).withResume = resumeSpy
+    const tool = findTool('screen_text')
+
+    const result = (await tool.execute(tool.parse({}), context(session))) as Record<string, unknown>
+
+    expect(resumeSpy).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({
+      machine: 'c64',
+      source: 'vic',
+      capability: 'vic-live',
+      base: vice.memory.get(0xd018) === undefined ? expect.any(Number) : expect.any(Number),
+      stride: 40,
+      rowStart: 0
+    })
+    expect(result).not.toHaveProperty('vdcUnsupported')
+  })
+
+  test('screenshot forwards the selected crop mode to captureScreenshot', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.state = 'stopped'
+    vice.screenshot = 'data:image/png;base64,QkJDRA=='
+    const crop = {
+      mode: 'legacy' as const,
+      topRasterLine: 52,
+      bottomRasterLine: 251,
+      rows: 200,
+      cols: 320
+    }
+    const captureScreenshot = vi.fn(async () => ({
+      dataUrl: vice.screenshot,
+      crop,
+      display: {
+        debugWidth: 504,
+        debugHeight: 312,
+        offsetX: 136,
+        offsetY: 51,
+        innerWidth: 320,
+        innerHeight: 200,
+        machine: 'c64' as const,
+        videoStandard: 'PAL' as const
+      },
+      sidecar: {}
+    }))
+    ;(vice as unknown as { captureScreenshot: typeof captureScreenshot }).captureScreenshot =
+      captureScreenshot
+    const tool = findTool('screenshot')
+
+    const result = (await tool.execute(tool.parse({ crop: 'legacy' }), context(session))) as Record<
+      string,
+      unknown
+    >
+
+    expect(captureScreenshot).toHaveBeenCalledWith({ crop: 'legacy' })
+    expect(result).toMatchObject({
+      __mcpImage: { data: 'QkJDRA==', mimeType: 'image/png' },
+      width: 320,
+      height: 200,
+      machine: 'c64',
+      videoStandard: 'PAL',
+      crop
+    })
+    expect(result).not.toHaveProperty('rasterWindow')
+  })
+})
+
+describe('emulator tool liveness precedence', () => {
+  test('idle session reports call run first before capability checks', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.state = 'idle'
+    vice.screenshot = 'data:image/png;base64,AAAA'
+
+    await expect(callTool('run_until', {}, session)).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    await expect(callTool('screen_text', {}, session)).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    await expect(callTool('screenshot', {}, session)).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    expect(vice.count('refreshScreenshot')).toBe(0)
+    expect(vice.count('readMemory')).toBe(0)
+  })
+
+  test('live stopped textless keeps non-text emulator tools available', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.state = 'stopped'
+    vice.textAvailableValue = false
+
+    await expect(callTool('screen_text', {}, session)).resolves.toMatchObject({ rows: 25 })
+    expect(vice.count('readMemory')).toBe(3)
+  })
+
+  test('stopped-only operation while running reports The emulator is not stopped.', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.state = 'running'
+
+    await expect(callTool('run_until', {}, session)).rejects.toThrow('The emulator is not stopped.')
+  })
+
+  test('raw VICE errors never surface', async () => {
+    const { session, vice } = fakeEnvironment()
+    vice.state = 'idle'
+    const raw = new Error('ERROR -- Wrong syntax:\n  bogus')
+    vice.refreshScreenshot = async () => {
+      throw raw
+    }
+    vice.readMemory = async () => {
+      throw raw
+    }
+
+    const rejection = callTool('screenshot', {}, session)
+    await expect(rejection).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    await expect(rejection).rejects.not.toThrow(/ERROR --/)
+    expect(vice.count('refreshScreenshot')).toBe(0)
   })
 })

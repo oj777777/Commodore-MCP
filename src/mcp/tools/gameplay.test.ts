@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
@@ -17,6 +25,7 @@ import type {
   GameplayBackendContext,
   GameplayBackendHandle
 } from '../../core/main/vice/gameplay'
+import { classifyReportManifest } from '../../core/main/vice/reportManifest'
 import type { McpSession } from '../session'
 import { gameplayTestTool } from './gameplay'
 import type { McpToolContext } from './types'
@@ -163,6 +172,7 @@ async function makeHarness(
   options: {
     permissions?: ToolPermission[]
     withBuild?: boolean
+    frameBudget?: unknown
   } = {}
 ): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), 'cs-gameplay-tool-'))
@@ -176,7 +186,10 @@ async function makeHarness(
       schemaVersion: 1,
       name: 'gameplay-tool',
       machine: 'c64',
-      toolchain: '64tass'
+      toolchain: '64tass',
+      ...(options.frameBudget !== undefined
+        ? { testing: { frameBudget: options.frameBudget } }
+        : {})
     })
   )
   const permissions = new Set<ToolPermission>(
@@ -196,7 +209,7 @@ async function makeHarness(
     labels: LABELS,
     entryAddress: MAIN,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '3.0.0'
+    serverVersion: '4.0.0'
   })
   if (options.withBuild !== false) await storeBuild(store, identity, PRG, LABELS)
   const lastBuild: BuildResult = {
@@ -287,11 +300,31 @@ describe('gameplay_test tool metadata and schema', () => {
       reportName: { type: 'string' },
       exportPath: { type: 'string' },
       snapshot: { type: 'string' },
-      buildId: { type: 'string' }
+      buildId: { type: 'string' },
+      retry: { type: 'object' },
+      timeoutMs: { type: 'integer', minimum: 1000, maximum: 900000, default: 300000 },
+      vars: { type: 'object' }
     })
     const scenarios = parameters.properties.scenario as { oneOf?: unknown[] }
     expect(scenarios.oneOf?.length).toBe(2)
     const text = JSON.stringify(parameters)
+    for (const field of [
+      'retry',
+      'maxAttempts',
+      'falseStopRetries',
+      'timeoutMs',
+      'vars',
+      'memoryHash',
+      'variables',
+      'macros',
+      'ready',
+      'repeat',
+      'for',
+      'until',
+      'conditions'
+    ]) {
+      expect(text, field).toContain(field)
+    }
     for (const op of [
       'waitFrames',
       'waitUntil',
@@ -346,6 +379,204 @@ describe('gameplay_test tool validation', () => {
     expect(h.contexts).toHaveLength(0)
   })
 
+  test('validates v2 scenario/request fields and compiles inline plans before any backend', async () => {
+    const h = await makeHarness()
+    const parsed = h.tool.parse({
+      scenario: {
+        schemaVersion: 2,
+        vars: { greeting: 'hi', count: 1 },
+        macros: { m: { params: ['x'], steps: [{ op: 'label', text: '${x}' }] } },
+        ready: { frames: 1 },
+        steps: [
+          { op: 'macro', name: 'm', args: { x: '${greeting}' } },
+          { op: 'repeat', count: 2, body: [{ op: 'label', text: 'repeat ${count}' }] }
+        ]
+      },
+      vars: { count: 2 },
+      retry: { maxAttempts: 2 },
+      timeoutMs: 5000
+    }) as unknown as Record<string, unknown>
+    expect(parsed).toMatchObject({
+      timeoutMs: 5000,
+      retry: { maxAttempts: 2, falseStopRetries: 2 },
+      vars: { count: 2 }
+    })
+    expect(parsed.compiledScenario).toMatchObject({
+      schemaVersion: 2,
+      vars: { greeting: 'hi', count: 2 },
+      compiledSteps: 3
+    })
+    expect(() =>
+      h.tool.parse({
+        scenario: { schemaVersion: 2, vars: { known: 1 }, steps: [] },
+        vars: { unknown: 1 }
+      })
+    ).toThrow(/unknown.*declared|declared.*known/i)
+    expect(() =>
+      h.tool.parse({ scenario: { schemaVersion: 1, steps: [] }, timeoutMs: 999 })
+    ).toThrow(/timeoutMs/)
+    expect(() =>
+      h.tool.parse({ scenario: { schemaVersion: 1, steps: [] }, timeoutMs: 900001 })
+    ).toThrow(/timeoutMs/)
+    expect(() =>
+      h.tool.parse({ scenario: { schemaVersion: 1, steps: [] }, retry: { maxAttempts: 6 } })
+    ).toThrow(/maxAttempts/)
+    expect(() =>
+      h.tool.parse({ scenario: { schemaVersion: 1, steps: [] }, retry: { extra: 1 } })
+    ).toThrow()
+    expect(() =>
+      h.tool.parse({
+        scenario: { schemaVersion: 1, steps: [] },
+        vars: JSON.parse('{"__proto__":1}')
+      })
+    ).toThrow(/__proto__|reserved/)
+    expect(() =>
+      h.tool.parse({
+        scenario: { schemaVersion: 1, steps: [] },
+        vars: { bad: Number.NaN }
+      })
+    ).toThrow(/finite/)
+    expect(() =>
+      h.tool.parse({
+        scenario: { schemaVersion: 1, steps: [] },
+        vars: { bad: 'x'.repeat(1025) }
+      })
+    ).toThrow(/1024/)
+    expect(() =>
+      h.tool.parse({
+        scenario: {
+          schemaVersion: 2,
+          steps: [
+            {
+              op: 'waitUntil',
+              condition: { type: 'frame', frame: 1 },
+              retry: { maxAttempts: 1 }
+            }
+          ]
+        }
+      })
+    ).toThrow(/retry|unknown/i)
+    expect(() =>
+      h.tool.parse({
+        scenario: {
+          schemaVersion: 2,
+          steps: [
+            { op: 'measure', kind: 'budget', name: 'm', options: { frames: 10 } },
+            { op: 'endMeasure', name: 'm' }
+          ]
+        }
+      })
+    ).toThrow(/frames.*inline|not supported/i)
+    expect(h.contexts).toHaveLength(0)
+  })
+
+  test('accepts templated loop, until and macro container fields in v2 scenarios', async () => {
+    const h = await makeHarness()
+    const parsed = h.tool.parse({
+      scenario: {
+        schemaVersion: 2,
+        vars: { n: 2, step: 2, flag: true, timeout: 10, iters: 5, minFrames: 1 },
+        macros: {
+          m: {
+            params: ['n', 'timeout'],
+            steps: [
+              { op: 'repeat', count: '${n}', body: [{ op: 'label', text: 'mr' }] },
+              {
+                op: 'until',
+                condition: { type: 'frame', frame: 1 },
+                timeoutFrames: '${timeout}',
+                body: [{ op: 'label', text: 'mu' }]
+              }
+            ]
+          }
+        },
+        steps: [
+          { op: 'repeat', count: '${n}', body: [{ op: 'label', text: 'r' }] },
+          {
+            op: 'for',
+            var: 'i',
+            from: 1,
+            to: 5,
+            step: '${step}',
+            body: [{ op: 'label', text: 'f ${i}' }]
+          },
+          {
+            op: 'until',
+            condition: { type: 'frame', frame: 1 },
+            atLeastOnce: '${flag}',
+            timeoutFrames: '${timeout}',
+            maxIterations: '${iters}',
+            minFrames: '${minFrames}',
+            body: [{ op: 'label', text: 'u' }]
+          },
+          { op: 'macro', name: 'm', args: { n: 1, timeout: 7 } }
+        ]
+      }
+    }) as unknown as { compiledScenario: { steps: unknown[] } }
+    expect(parsed.compiledScenario.steps.length).toBeGreaterThan(0)
+    expect(() =>
+      h.tool.parse({
+        scenario: {
+          schemaVersion: 2,
+          vars: { n: 'two' },
+          steps: [{ op: 'repeat', count: '${n}', body: [{ op: 'label', text: 'r' }] }]
+        }
+      })
+    ).toThrow(/\/steps\/0\/count|count/)
+  })
+
+  test('accepts inline v1 input after frame 1200 with maxFrames larger than the default', async () => {
+    const h = await makeHarness()
+    const parsed = h.tool.parse({
+      maxFrames: 1500,
+      scenario: {
+        schemaVersion: 1,
+        steps: [
+          { op: 'waitFrames', count: 1300 },
+          { op: 'joystick', action: 'press', frames: 1, fire: true }
+        ]
+      }
+    }) as unknown as {
+      maxFrames: number
+      scenario: { schemaVersion: number; steps: unknown[] }
+      compiledScenario: { flags: { maxFrames: number }; steps: unknown[] }
+    }
+    expect(parsed.maxFrames).toBe(1500)
+    expect(parsed.compiledScenario.flags.maxFrames).toBe(1500)
+    expect(parsed.compiledScenario.steps).toHaveLength(2)
+    expect(parsed.scenario).toMatchObject({
+      schemaVersion: 1,
+      steps: [
+        { op: 'waitFrames', count: 1300 },
+        { op: 'joystick', action: 'press', frames: 1, fire: true }
+      ]
+    })
+    const boundary = h.tool.parse({
+      maxFrames: 1500,
+      scenario: {
+        schemaVersion: 1,
+        steps: [
+          { op: 'waitFrames', count: 1499 },
+          { op: 'joystick', action: 'press', frames: 1, fire: true }
+        ]
+      }
+    }) as unknown as { compiledScenario: { steps: unknown[] } }
+    expect(boundary.compiledScenario.steps).toHaveLength(2)
+    expect(() =>
+      h.tool.parse({
+        maxFrames: 1500,
+        scenario: {
+          schemaVersion: 1,
+          steps: [
+            { op: 'waitFrames', count: 1500 },
+            { op: 'joystick', action: 'press', frames: 1, fire: true }
+          ]
+        }
+      })
+    ).toThrow(/frame count|exceeds|frames/i)
+    expect(h.contexts).toHaveLength(0)
+  })
+
   test('rejects missing permissions before starting a backend', async () => {
     const h = await makeHarness({ permissions: ['read'] })
     await expect(
@@ -379,7 +610,7 @@ describe('gameplay_test tool execution and result shape', () => {
     expect(result).toMatchObject({
       ok: true,
       target: 'isolated',
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       scenario: {
         name: 'test scenario',
         stepsTotal: 3,
@@ -434,6 +665,194 @@ describe('gameplay_test tool execution and result shape', () => {
       scenario: { name: 'file scenario', stepsTotal: 1, stepsPassed: 1 }
     })
   })
+
+  test('executes v2 scenarios through the MCP seam and writes a classified flat gameplay report', async () => {
+    const h = await makeHarness()
+    const result = await h.call({
+      reportName: 'tool-v2-flat',
+      timeoutMs: 5000,
+      vars: { count: 2 },
+      includeImages: 'all',
+      scenario: {
+        schemaVersion: 2,
+        name: 'tool v2 scenario',
+        vars: { count: 1 },
+        ready: { frames: 1 },
+        steps: [
+          { op: 'repeat', count: '${count}', body: [{ op: 'label', text: 'tick' }] },
+          { op: 'waitFrames', count: 1 },
+          { op: 'capture', name: 'title', includeImage: true }
+        ]
+      }
+    })
+    expect(result).toMatchObject({
+      ok: true,
+      status: 'completed',
+      partial: false,
+      target: 'isolated',
+      framesAdvanced: 2,
+      metadata: { warmupFrames: 1, barrierFrameAdvanced: true },
+      scenario: {
+        schemaVersion: 2,
+        compiledSteps: 4,
+        stepsTotal: 4,
+        stepsPassed: 4,
+        stepsFailed: 0,
+        stepsSkipped: 0
+      }
+    })
+    expect(
+      (result.warnings as string[]).some((warning) =>
+        /startup barrier.*warmup frame/i.test(warning)
+      )
+    ).toBe(true)
+    expect(result.reportPath).toBe(join(h.store.root, 'reports', 'tool-v2-flat', 'report.json'))
+    expect((result.__mcpImages as unknown[]).length).toBe(1)
+    const report = JSON.parse(readFileSync(result.reportPath as string, 'utf8')) as Record<
+      string,
+      unknown
+    >
+    expect(report).toMatchObject({
+      schemaVersion: 1,
+      kind: 'gameplay_test',
+      tool: 'gameplay_test',
+      runId: 'tool-v2-flat',
+      status: 'completed',
+      ok: true
+    })
+    expect(typeof report.deterministicHash).toBe('string')
+    const classified = classifyReportManifest(report, 'reports/tool-v2-flat/report.json')
+    expect(classified.kind).toBe('gameplay_test')
+    expect(classified.warnings).toEqual([])
+    expect(readdirSync(join(h.store.root, 'reports', 'tool-v2-flat')).sort()).toEqual([
+      'assets',
+      'report.json'
+    ])
+  })
+
+  test('returns structured failed status for fatal maxFrames in v2 execution', async () => {
+    const h = await makeHarness()
+    const result = await h.call({
+      maxFrames: 1,
+      scenario: {
+        schemaVersion: 2,
+        steps: [
+          { op: 'waitFrames', count: 2 },
+          { op: 'label', text: 'never' }
+        ]
+      }
+    })
+    expect(result).toMatchObject({
+      ok: false,
+      status: 'failed',
+      partial: false,
+      failure: { kind: 'maxFrames', op: 'waitFrames' },
+      scenario: { stepsPassed: 0, stepsFailed: 1, stepsSkipped: 1 }
+    })
+    const report = JSON.parse(readFileSync(result.reportPath as string, 'utf8')) as Record<
+      string,
+      unknown
+    >
+    expect(report).toMatchObject({ kind: 'gameplay_test', status: 'failed', ok: false })
+  })
+})
+
+describe('gameplay_test active budget config compilation', () => {
+  test('inline measure compiles once with project frameBudget config defaults and overrides', async () => {
+    const h = await makeHarness({
+      frameBudget: {
+        mode: 'active',
+        active: {
+          subsystems: [
+            {
+              name: 'project-main',
+              start: { kind: 'pc', address: 0x0810 },
+              end: { kind: 'pc', address: 0x0812 }
+            }
+          ],
+          budgets: [{ name: 'project-budget', cycles: 19_656 }],
+          includeVicDmaEstimate: false
+        }
+      }
+    })
+    const result = await h.call({
+      scenario: {
+        schemaVersion: 2,
+        name: 'config-aware inline active measure',
+        steps: [
+          {
+            op: 'measure',
+            kind: 'budget',
+            name: 'inline-active',
+            options: {
+              subsystems: [
+                {
+                  name: 'inline-main',
+                  start: { kind: 'pc', address: 0x0810 },
+                  end: { kind: 'pc', address: 0x0812 }
+                }
+              ],
+              budgets: [{ name: 'inline-budget', cycles: 20_000 }],
+              includeVicDmaEstimate: true,
+              perFrame: true
+            }
+          },
+          { op: 'waitFrames', count: 2 },
+          { op: 'endMeasure', name: 'inline-active' }
+        ]
+      }
+    })
+    expect(result.ok).toBe(true)
+    expect(result.framesAdvanced).toBe(2)
+    const metric = (result.metrics as Array<Record<string, unknown>>)[0]!
+    expect(metric).toMatchObject({
+      name: 'inline-active',
+      kind: 'budget',
+      available: true,
+      mode: 'active',
+      framesRequested: 2,
+      ok: true,
+      vicDmaEstimate: { available: false }
+    })
+    const subsystems = metric.subsystems as Array<Record<string, unknown>>
+    expect(subsystems).toHaveLength(1)
+    expect(subsystems[0]).toMatchObject({ name: 'inline-main', start: { source: 'request' } })
+    expect((metric.budgets as Array<{ name: string }>).map((budget) => budget.name)).toEqual([
+      'inline-budget'
+    ])
+    expect(
+      (result.warnings as string[]).some((warning) =>
+        /optional VIC DMA estimate is unavailable/i.test(warning)
+      )
+    ).toBe(true)
+    expect(h.contexts).toHaveLength(1)
+
+    const defaults = await h.call({
+      scenario: {
+        schemaVersion: 2,
+        steps: [
+          { op: 'measure', kind: 'budget', name: 'config-defaults' },
+          { op: 'waitFrames', count: 1 },
+          { op: 'endMeasure', name: 'config-defaults' }
+        ]
+      }
+    })
+    expect(defaults.ok).toBe(true)
+    const defaultMetric = (defaults.metrics as Array<Record<string, unknown>>)[0]!
+    expect(defaultMetric).toMatchObject({
+      name: 'config-defaults',
+      mode: 'active',
+      subsystems: [
+        expect.objectContaining({
+          name: 'project-main',
+          start: expect.objectContaining({ source: 'project-config' })
+        })
+      ]
+    })
+    expect((defaultMetric.budgets as Array<{ name: string }>).map((budget) => budget.name)).toEqual(
+      ['project-budget']
+    )
+  })
 })
 
 describe('gameplay_test documentation', () => {
@@ -451,5 +870,10 @@ describe('gameplay_test documentation', () => {
     expect(manual).toContain('imagesOmitted')
     expect(manual).toContain('keyboard')
     expect(manual).toMatch(/ReDoS|safe regex/i)
+    expect(manual).toContain('schemaVersion: 2')
+    expect(manual).toContain('startup barrier')
+    expect(manual).toContain('deterministicHash')
+    expect(manual).toMatch(/untilTimeout|untilMaxIterations/)
+    expect(manual).toMatch(/status.*cancelled|cancelled.*status/i)
   })
 })

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { z } from 'zod'
 import { isAbsolute, resolve } from 'node:path'
+import { REPORT_KINDS, validateRunId, type ReportKind } from '../../core/main/vice/reportManifest'
 import {
   DEFAULT_MAX_ARTIFACT_BYTES,
   DEFAULT_REPORT_RETENTION_COUNT,
@@ -10,9 +11,10 @@ import {
   MAX_REPORT_NAME_LENGTH,
   MAX_REPORT_RESULTS,
   MAX_REPORT_SUMMARY_LENGTH,
-  MAX_REPORT_TITLE_LENGTH,
+  MAX_REPORT_TITLE_LENGTH_NEW,
   MAX_REPORT_WARNINGS,
   REPORT_EXPORT_PERMISSION_MESSAGE,
+  exportReportBundle,
   generateReportRunId,
   listTestReports,
   preflightReportExport,
@@ -70,17 +72,46 @@ const explicitResultSchema = z
   })
   .strict()
 
+const reportKindSchema = z.enum(REPORT_KINDS as [ReportKind, ...ReportKind[]])
+
+function exportPathSyntaxError(path: string): string | null {
+  if (path.includes('\0')) return 'Test report exportPath must not contain NUL bytes.'
+  if (path.trim().length === 0) {
+    return 'Test report exportPath must be a non-empty relative directory.'
+  }
+  if (isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path)) {
+    return 'Test report exportPath must be a relative path inside the project directory.'
+  }
+  const segments = path.replace(/\\/g, '/').split('/')
+  if (segments.includes('..')) {
+    return 'Test report exportPath must stay inside the project directory (traversal is not allowed).'
+  }
+  if (segments.some((segment) => segment.toLowerCase() === '.git')) {
+    return 'Test report exportPath must not contain a .git segment.'
+  }
+  if (segments.filter((segment) => segment.length > 0 && segment !== '.').length === 0) {
+    return 'Test report exportPath must name a directory inside the project.'
+  }
+  return null
+}
+
 const testReportArgs = z
   .object({
-    action: z.enum(['start', 'finish', 'abort', 'generate', 'list']),
+    action: z.enum(['start', 'finish', 'abort', 'generate', 'list', 'export']),
     name: z.string().min(1).max(MAX_REPORT_NAME_LENGTH).optional(),
-    title: z.string().min(1).max(MAX_REPORT_TITLE_LENGTH).optional(),
+    title: z.string().min(1).max(MAX_REPORT_TITLE_LENGTH_NEW).optional(),
     results: z.array(explicitResultSchema).max(MAX_REPORT_RESULTS).optional(),
     includeImages: z.boolean().optional(),
     maxArtifactBytes: z.number().int().min(0).max(MAX_MAX_ARTIFACT_BYTES).optional(),
     exportPath: z.string().min(1).max(4096).optional(),
     maxReports: z.number().int().min(1).max(200).optional(),
-    maxReportAgeDays: z.number().int().min(1).max(3650).optional()
+    maxReportAgeDays: z.number().int().min(1).max(3650).optional(),
+    kind: z
+      .union([reportKindSchema, z.array(reportKindSchema).min(1).max(REPORT_KINDS.length)])
+      .optional(),
+    runId: z.string().min(1).max(128).optional(),
+    includeEvidence: z.boolean().optional(),
+    overwrite: z.boolean().optional()
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -94,12 +125,14 @@ const testReportArgs = z
     if (
       value.exportPath !== undefined &&
       value.action !== 'finish' &&
-      value.action !== 'generate'
+      value.action !== 'generate' &&
+      value.action !== 'export'
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['exportPath'],
-        message: "Test report exportPath is only supported for actions 'finish' and 'generate'."
+        message:
+          "Test report exportPath is only supported for actions 'finish', 'generate' and 'export'."
       })
     }
     if (
@@ -112,6 +145,92 @@ const testReportArgs = z
         path: ['maxReports'],
         message: "Test report retention is only supported for actions 'finish' and 'generate'."
       })
+    }
+    if (value.kind !== undefined && value.action !== 'list') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['kind'],
+        message: "Test report kind filter is only supported for action 'list'."
+      })
+    }
+    if (Array.isArray(value.kind) && new Set(value.kind).size !== value.kind.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['kind'],
+        message: 'Test report kind filter must contain unique report kinds.'
+      })
+    }
+    if (value.runId !== undefined && value.action !== 'export') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['runId'],
+        message: "Test report runId is only supported for action 'export'."
+      })
+    }
+    if (value.includeEvidence !== undefined && value.action !== 'export') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['includeEvidence'],
+        message: "Test report includeEvidence is only supported for action 'export'."
+      })
+    }
+    if (value.overwrite !== undefined && value.action !== 'export') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['overwrite'],
+        message: "Test report overwrite is only supported for action 'export'."
+      })
+    }
+    if (value.action === 'export') {
+      if (value.runId === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['runId'],
+          message: "Test report action 'export' requires a runId."
+        })
+      } else {
+        try {
+          validateRunId(value.runId)
+        } catch (error) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['runId'],
+            message: error instanceof Error ? error.message : String(error)
+          })
+        }
+      }
+      if (value.exportPath === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['exportPath'],
+          message: "Test report action 'export' requires an exportPath directory."
+        })
+      } else {
+        const pathError = exportPathSyntaxError(value.exportPath)
+        if (pathError !== null) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['exportPath'],
+            message: pathError
+          })
+        }
+      }
+      for (const field of [
+        'name',
+        'title',
+        'results',
+        'includeImages',
+        'maxReports',
+        'maxReportAgeDays'
+      ] as const) {
+        if (value[field] !== undefined) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: `Test report ${field} is not supported for action 'export'.`
+          })
+        }
+      }
     }
   })
 
@@ -161,6 +280,21 @@ function primaryBuild(session: McpSession): BuildIdentity | null {
   return last?.ok === true ? (last.artifacts.build ?? null) : null
 }
 
+function manifestBuilds(manifest: PreparedTestReport['manifest']): BuildIdentity[] {
+  const builds: BuildIdentity[] = []
+  const seen = new Set<string>()
+  const add = (build: BuildIdentity | null): void => {
+    if (!build) return
+    const key = `${build.buildId}|${typeof build.prgSha256 === 'string' ? build.prgSha256 : ''}`
+    if (seen.has(key)) return
+    seen.add(key)
+    builds.push(build)
+  }
+  add(manifest.build as BuildIdentity | null)
+  for (const result of manifest.results) add(result.build as BuildIdentity | null)
+  return builds
+}
+
 function currentMachine(session: McpSession): MachineId {
   return session.config?.machine ?? 'c64'
 }
@@ -196,8 +330,7 @@ async function resolveExportTarget(
   const candidate = isAbsolute(exportPath) ? resolve(exportPath) : resolve(projectDir, exportPath)
   try {
     await preflightReportExport(candidate, projectDir, exportPath, prepared)
-    const resolved = ctx.session.artifacts.resolveWrite('reports', exportPath, true)
-    return { projectDir, target: resolved, label: exportPath }
+    return { projectDir, target: candidate, label: exportPath }
   } catch (error) {
     throw new Error(sentence(errorMessage(error)), { cause: error })
   }
@@ -230,7 +363,8 @@ async function exportReportOrRollback(
       exportTarget.projectDir,
       exportTarget.target,
       exportTarget.label,
-      prepared
+      prepared,
+      { overwrite: true }
     )
   } catch (error) {
     let rollbackError: unknown
@@ -278,15 +412,15 @@ export function testReportTool(
   return {
     name: 'test_report',
     description:
-      'Collect tool results in an active run or explicit list, then generate a self-contained HTML and JSON report under reports/.',
+      'Collect tool results in an active run or explicit list, generate HTML/JSON reports under reports/, list report kinds and export bundles.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['start', 'finish', 'abort', 'generate', 'list'],
+          enum: ['start', 'finish', 'abort', 'generate', 'list', 'export'],
           description:
-            'Action: start/finish/abort an in-memory run, generate an explicit report, or list stored reports.'
+            'Action: start/finish/abort an in-memory run, generate an explicit report, list stored reports by kind, or export a stored bundle.'
         },
         name: {
           type: 'string',
@@ -298,8 +432,8 @@ export function testReportTool(
         title: {
           type: 'string',
           minLength: 1,
-          maxLength: MAX_REPORT_TITLE_LENGTH,
-          description: 'Optional report title shown in the HTML header and JSON manifest.'
+          maxLength: MAX_REPORT_TITLE_LENGTH_NEW,
+          description: 'Optional report title (at most 200 characters) shown in HTML and JSON.'
         },
         results: {
           type: 'array',
@@ -351,14 +485,14 @@ export function testReportTool(
           maximum: MAX_MAX_ARTIFACT_BYTES,
           default: DEFAULT_MAX_ARTIFACT_BYTES,
           description:
-            'Total inline PNG evidence byte budget, 0-100 MiB (default 25 MiB); oversized images are referenced and warned, never truncated.'
+            'Total inline PNG evidence budget and export byte cap, 0-100 MiB (default 25 MiB); oversized images are referenced and warned, never truncated.'
         },
         exportPath: {
           type: 'string',
           minLength: 1,
           maxLength: 4096,
           description:
-            'Project directory for exporting report.html, report.json and assets/ (finish/generate only; requires write --project-write).'
+            'Project-relative directory to export report.html/report.json/assets/evidence (finish/generate/export; requires write --project-write).'
         },
         maxReports: {
           type: 'integer',
@@ -375,12 +509,43 @@ export function testReportTool(
           default: DEFAULT_REPORT_RETENTION_DAYS,
           description:
             'Prune test_report bundles older than this many days on finish/generate (default 30).'
+        },
+        kind: {
+          anyOf: [
+            { type: 'string', enum: [...REPORT_KINDS] },
+            {
+              type: 'array',
+              minItems: 1,
+              maxItems: REPORT_KINDS.length,
+              uniqueItems: true,
+              items: { type: 'string', enum: [...REPORT_KINDS] }
+            }
+          ],
+          description: 'List-only report kind filter: one kind or 1-6 unique kinds.'
+        },
+        runId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 128,
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$',
+          description: 'Export-only stored bundle runId.'
+        },
+        includeEvidence: {
+          type: 'boolean',
+          default: true,
+          description:
+            'Export-only: include permitted assets and referenced evidence (default true).'
+        },
+        overwrite: {
+          type: 'boolean',
+          default: false,
+          description: 'Export-only: replace conflicting planned files atomically (default false).'
         }
       },
       required: ['action'],
       additionalProperties: false,
       $comment:
-        "Runtime validation rejects results outside action 'generate' and exportPath/retention fields outside finish/generate; explicit result details are checked for 64 KiB size, depth 12 and plain JSON values; runId is generated safely and cannot be supplied."
+        'Runtime validation rejects results outside generate, retention outside finish/generate, kind outside list, runId/includeEvidence/overwrite outside export, and exportPath outside finish/generate/export; export requires safe runId and project-relative exportPath; explicit result details are checked for 64 KiB size, depth 12 and plain JSON values.'
     },
     permission: 'read',
     parse: (args) => testReportArgs.parse(args),
@@ -389,7 +554,10 @@ export function testReportTool(
       if (!projectDir) throw new Error(NO_PROJECT_MESSAGE)
 
       if (args.action === 'list') {
-        const listed = await listTestReports(ctx.session.artifacts)
+        const listed = await listTestReports(
+          ctx.session.artifacts,
+          args.kind !== undefined ? { kind: args.kind } : {}
+        )
         const active = ctx.session.activeTestReport
         return {
           action: 'list',
@@ -463,6 +631,31 @@ export function testReportTool(
         }
       }
 
+      if (args.action === 'export') {
+        if (!ctx.session.allows('write')) {
+          throw new Error(REPORT_EXPORT_PERMISSION_MESSAGE)
+        }
+        if (args.runId === undefined) {
+          throw new Error("Test report action 'export' requires a runId.")
+        }
+        if (args.exportPath === undefined) {
+          throw new Error("Test report action 'export' requires an exportPath directory.")
+        }
+        try {
+          return await exportReportBundle(ctx.session.artifacts, projectDir, {
+            runId: args.runId,
+            exportPath: args.exportPath,
+            includeEvidence: args.includeEvidence ?? true,
+            overwrite: args.overwrite ?? false,
+            ...(args.maxArtifactBytes !== undefined
+              ? { maxArtifactBytes: args.maxArtifactBytes }
+              : {})
+          })
+        } catch (error) {
+          throw new Error(sentence(errorMessage(error)), { cause: error })
+        }
+      }
+
       let exportTarget: ExportTarget | undefined
       if (args.action === 'finish') {
         if (ctx.session.activeTestReport === null) {
@@ -516,10 +709,8 @@ export function testReportTool(
           ok: true,
           runId: prepared.manifest.runId,
           title: prepared.manifest.title,
-          ...(prepared.manifest.build.primary !== null
-            ? { build: prepared.manifest.build.primary }
-            : { build: null }),
-          builds: prepared.manifest.build.list,
+          build: prepared.manifest.build,
+          builds: manifestBuilds(prepared.manifest),
           serverVersion: SERVER_VERSION,
           createdAt: prepared.manifest.createdAt,
           startedAt: active.startedAt,
@@ -577,8 +768,8 @@ export function testReportTool(
         ok: true,
         runId: prepared.manifest.runId,
         title: prepared.manifest.title,
-        build: prepared.manifest.build.primary,
-        builds: prepared.manifest.build.list,
+        build: prepared.manifest.build,
+        builds: manifestBuilds(prepared.manifest),
         serverVersion: SERVER_VERSION,
         createdAt,
         startedAt: createdAt,

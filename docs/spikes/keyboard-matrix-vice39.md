@@ -112,7 +112,14 @@ No verified public VICE 3.9 mechanism drives the CIA1 keyboard matrix.
 
 Consequently `keyboard_matrix` is implemented as an honest capability tool
 returning an unsupported result (`keyboardMatrixTool`, registered in 3.0.0,
-static permission `emulator-control`, never batch-allowlisted). Every
+static permission `emulator-control`, never batch-allowlisted).
+
+**Historical note:** the 3.0.0 registration statement above is historical. In
+4.0.0 this probe remains the basis of the MCP-014 **WONTFIX** ruling: the
+tool stays structured unsupported (`{supported:false,machine,reason}`), and the
+normative migration entry is recorded in [`../migration-v4.md`](../migration-v4.md)
+(row `keyboard_matrix` and row `type_text`/keyboard) and in the manual keyboard matrix and limitations sections (manual section 9.1 and 9.19).
+No raw matrix injection through `type_text` is supported on VICE 3.9. Every
 schema-valid request on any
 machine returns `{supported: false, machine, reason}` with a reason naming
 VICE 3.9, `$dc00/$dc01`, `KEYBOARD_FEED`, `type_text` for KERNAL/BASIC input,

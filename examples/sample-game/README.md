@@ -3,7 +3,7 @@
 # Orbit Scoop — original sample game
 
 Orbit Scoop is a small, original C64 game written for this repository to
-exercise the Commodore Studio MCP 3.0.0 deterministic workflow. It is licensed
+exercise the Commodore Studio MCP 4.0.0 deterministic workflow. It is licensed
 under **GPL-3.0-or-later**. All code, design, text and screen art in this
 directory are original to this repository; no third-party code or assets are
 included. The game is intentionally tiny so every mechanism fits in a single
@@ -29,17 +29,17 @@ included. The game is intentionally tiny so every mechanism fits in a single
 
 ## Files
 
-| Path                                                        | What it is                                                                                   |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `main.asm`                                                  | 64tass source: BASIC `SYS 2064` stub, game logic, title/HUD screen codes.                    |
-| `commodore-studio.json`                                     | `schemaVersion: 1` project config (`c64`, `64tass`, `frame_tick` markers).                   |
-| `tests/scenarios/gameplay.json`                             | 12-step deterministic `gameplay_test` scenario.                                              |
-| `tests/replays/orbit-demo.json`                             | Real recorded joystick replay with a memory checkpoint at `$c000-$c006`.                     |
-| `tests/visual/title.png` + `title.json`                     | Approved `visual_regression` baseline for the title screen.                                  |
-| `benchmarks/orbit-scoop.json` + `orbit-scoop-<buildId>.prg` | Committed copy of a real `performance_regression save_baseline` baseline and its pinned PRG. |
-| `reports/orbit-scoop-sample-20261216-125619-3819372b/`      | Real `test_report finish` bundle: `report.html`, `report.json`, `assets/`.                   |
-| `scripts/run-sample.mjs`                                    | Runs the whole committed workflow over MCP stdio in a temporary project copy.                |
-| `scripts/capture-showcase.mjs`                              | Regenerates `docs/assets/` demo GIF/gallery stills from real VICE frames.                    |
+| Path                                                        | What it is                                                                                                 |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `main.asm`                                                  | 64tass source: BASIC `SYS 2064` stub, game logic, title/HUD screen codes.                                  |
+| `commodore-studio.json`                                     | `schemaVersion: 1` project config (`c64`, `64tass`, `frame_tick` markers).                                 |
+| `tests/scenarios/gameplay.json`                             | Deterministic `schemaVersion:2` `gameplay_test` scenario (13 leaf steps; `ready`, `repeat`, `memoryHash`). |
+| `tests/replays/orbit-demo.json`                             | Real recorded joystick replay with a memory checkpoint at `$c000-$c006`.                                   |
+| `tests/visual/title.png` + `title.json`                     | Approved `visual_regression` baseline for the title screen.                                                |
+| `benchmarks/orbit-scoop.json` + `orbit-scoop-<buildId>.prg` | Committed copy of a real `performance_regression save_baseline` baseline and its pinned PRG.               |
+| `reports/orbit-scoop-v4-sample/`                            | Real `test_report finish` bundle under the fixed run id (`report.html`, `report.json`, `assets/`).         |
+| `scripts/run-sample.mjs`                                    | Runs the whole committed workflow over MCP stdio in a temporary project copy.                              |
+| `scripts/capture-showcase.mjs`                              | Regenerates `docs/assets/` demo GIF/gallery stills from real VICE frames.                                  |
 
 The committed scenario, replay, visual baseline, benchmark and report were
 produced by real VICE 3.9 through the MCP tools in this repository; no hash,
@@ -64,11 +64,15 @@ Expected results per MCP tool call:
 2. `run {}` — starts the title screen in a headless VICE. Expected
    `state: "running"` and the same `build.buildId`.
 3. `gameplay_test { "scenario": "tests/scenarios/gameplay.json", "includeImages": "all" }`
-   — runs in a fresh isolated VICE, default target `isolated`. Expected
-   `ok: true`, `scenario: { stepsTotal: 12, stepsPassed: 12, stepsFailed: 0, stepsSkipped: 0 }`,
-   `framesAdvanced: 97` (the title capture, fire press, two 40-frame waits and
-   the 9-frame left press), two screenshots (`title.png`, `playfield.png`) and
-   a per-run JSON report under `reports/gameplay-orbit-scoop-catch-…/report.json`.
+   — runs the `schemaVersion:2` scenario in a fresh isolated VICE, default
+   target `isolated`. The `ready` barrier advances 5 frames; a `repeat` count 2
+   exercises a SHA-256 `memoryHash` assertion over `$c000-$c006` (the same
+   7-byte state hashed by the replay checkpoint). Expected `ok: true`,
+   `scenario: { schemaVersion: 2, stepsTotal: 13, stepsPassed: 13, stepsFailed: 0, stepsSkipped: 0 }` (`13/13` leaf steps),
+   `framesAdvanced: 97` (ready 5, fire 3, two 40-frame waits and the 9-frame
+   left press), the isolated startup-barrier warning, two screenshots
+   (`title.png`, `playfield.png`) and a per-run JSON report under
+   `reports/gameplay-orbit-scoop-catch-…/report.json`.
 4. `visual_regression { "action": "approve", "name": "title", "after": { "frames": 2, "align": true } }`
    — captures the live primary title screen and atomically writes
    `tests/visual/title.png` + `title.json`. Only run this to refresh the
@@ -100,17 +104,25 @@ Expected results per MCP tool call:
    store artifacts; to use them in a fresh session, copy both files into
    `<artifact-dir>/benchmarks/` (the sample test and `run-sample.mjs` do this).
 7. Test report:
-   `test_report { "action": "start", "name": "orbit-scoop-sample", "title": "Orbit Scoop sample workflow" }`,
+   `test_report { "action": "start", "name": "orbit-scoop-v4-sample", "title": "Orbit Scoop sample workflow" }`,
    then run `gameplay_test`, `visual_regression compare`, `input_replay verify`
    and `performance_regression compare` while the run is active, then
    `test_report { "action": "finish", "includeImages": true, "exportPath": "reports/<runId>" }`.
-   Expected `summary: { total: 4, pass: 3, fail: 0, warn: 1 }`; the warn is the
-   performance result's two documented warnings. The bundle contains
-   `report.html` (self-contained, JavaScript-free, strict CSP), `report.json`
-   and `assets/` with the captured screenshots/diff PNG.
+   `run-sample.mjs` sets the internal child-server env
+   `COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID=orbit-scoop-v4-sample` so the run id
+   is deterministic (`test_report`'s public request schema is unchanged and
+   still has no user-supplied runId). Expected
+   `summary: { total: 4, pass: 2, fail: 0, warn: 2 }`: the gameplay result
+   carries the isolated startup-barrier warning and the performance result
+   carries its two documented warnings. The committed bundle at
+   `reports/orbit-scoop-v4-sample/` contains `report.html` (self-contained,
+   JavaScript-free, strict CSP), `report.json` and `assets/` with the captured
+   screenshots/diff PNG.
 
 One command runs this verification in a temporary copy without changing the
-sample directory:
+sample directory (committed `reports/` and `build/` are excluded from the
+temporary project copy, and `--out` is replaced atomically from a clean
+staging directory):
 
 ```bash
 node examples/sample-game/scripts/run-sample.mjs \
@@ -150,5 +162,9 @@ The script drives a temporary copy through `build`, `run`, `joystick_input`,
   committed baseline; the `frame_tick` game-tick marker is configured and can
   be used for manual `pal_ntsc_test` recipes.
 - `performance_regression` reports its two documented warnings (total VIC-II
-  bus-cycle geometry model, and the 32-row per-frame profile cap) and the
-  report summary therefore shows 1 `warn` alongside 3 passes and 0 failures.
+  bus-cycle geometry model, and the 32-row per-frame profile cap); the
+  gameplay result also carries the isolated startup-barrier warning, so the
+  report summary shows 2 `warn` alongside 2 passes and 0 failures.
+- The committed `replay` stays v1 without `cropMode` (effective legacy crop)
+  and the pinned PRG/visual/benchmark identities are unchanged; only the
+  scenario/report/docs changed in v4.

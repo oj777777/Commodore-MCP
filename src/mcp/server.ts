@@ -283,7 +283,7 @@ export class McpServer {
     }
 
     if (request.method === 'ping') return resultReply(request.id, {})
-    if (request.method === 'initialize') return this.initializeRequest(request)
+    if (request.method === 'initialize') return await this.initializeRequest(request)
 
     if (!this.initializedValue) {
       return errorReply(request.id, RPC_ERRORS.invalidRequest, 'Server not initialized.')
@@ -312,13 +312,14 @@ export class McpServer {
     }
   }
 
-  private initializeRequest(request: JsonRpcRequest): string[] | null {
+  private async initializeRequest(request: JsonRpcRequest): Promise<string[] | null> {
     const params = isRecord(request.params) ? request.params : {}
     const negotiated = negotiateVersion(params.protocolVersion)
     if (!negotiated.ok) {
       return errorReply(request.id, RPC_ERRORS.invalidParams, negotiated.message)
     }
 
+    await this.session.waitForStartupCleanup()
     this.initializedValue = true
     return resultReply(request.id, {
       protocolVersion: negotiated.version,

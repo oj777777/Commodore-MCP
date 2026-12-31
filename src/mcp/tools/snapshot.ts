@@ -4,7 +4,8 @@ import type { McpToolDef } from './types'
 
 const snapshotSaveArgs = z.object({
   name: z.string().min(1).max(115).optional(),
-  path: z.string().min(1).optional()
+  path: z.string().min(1).optional(),
+  base: z.string().min(1).max(115).optional()
 })
 
 type SnapshotSaveArgs = z.infer<typeof snapshotSaveArgs>
@@ -40,6 +41,10 @@ export function snapshotSaveTool(): McpToolDef<SnapshotSaveArgs> {
           description:
             'Optional project .vsf export path. An extensionless path gets .vsf; ' +
             '.json and other extensions are rejected. Requires write permission.'
+        },
+        base: {
+          type: 'string',
+          description: 'Optional base name recorded in the snapshot manifest.'
         }
       },
       required: []

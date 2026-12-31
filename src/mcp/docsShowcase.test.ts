@@ -125,7 +125,7 @@ describe('README showcase, docs assets and manual', () => {
     expect(svg).toContain('</svg>')
     for (const text of [mermaid, svg]) {
       expect(text).toContain(`${TOOL_COUNT} tools`)
-      expect(TOOL_COUNT).toBe(55)
+      expect(TOOL_COUNT).toBe(62)
       expect(text).toContain(VERSION)
       expect(text.toLowerCase()).toContain('client')
       expect(text.toLowerCase()).toContain('json-rpc')
@@ -144,7 +144,7 @@ describe('README showcase, docs assets and manual', () => {
     const readme = readFileSync(README, 'utf8')
     expect(readme.startsWith('<!-- SPDX-License-Identifier: GPL-3.0-or-later -->')).toBe(true)
     expect(readme).toContain(
-      `# commodore-mcp\n\nA headless [Model Context Protocol](https://modelcontextprotocol.io) server for Commodore. Version ${VERSION} exposes 55 tools`
+      `# commodore-mcp\n\nA headless [Model Context Protocol](https://modelcontextprotocol.io) server for Commodore. Version ${VERSION} exposes 62 tools`
     )
     expect(readme).not.toContain('{{version}}')
     expect(readme).not.toContain('45 tools')
@@ -227,7 +227,7 @@ describe('README showcase, docs assets and manual', () => {
     if (standalone) return
     const readme = readFileSync(README, 'utf8')
     expect(readme).toContain('A headless Model Context Protocol server for Commodore.')
-    expect(readme).toContain(`Version ${VERSION} exposes 55 tools`)
+    expect(readme).toContain(`Version ${VERSION} exposes 62 tools`)
     expect(readme).not.toContain('45 tools')
     expect(readme.replace(/\s+/g, ' ')).not.toMatch(/not yet (?:been )?pushed|not pushed yet/i)
     expect(readme).toContain('https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736')
@@ -263,7 +263,7 @@ describe('README showcase, docs assets and manual', () => {
 
   test('manual documents the sample workflow and honest limitations in both layouts', () => {
     const manual = readFileSync(MANUAL, 'utf8')
-    expect(manual).toContain(`Version ${VERSION} ships **55 tools**`)
+    expect(manual).toContain(`Version ${VERSION} ships **62 tools**`)
     expect(manual).not.toContain('{{version}}')
     for (const snippet of [
       'examples/sample-game',
@@ -279,6 +279,24 @@ describe('README showcase, docs assets and manual', () => {
     ]) {
       expect(manual, snippet).toContain(snippet)
     }
+  })
+
+  test('v4 documentation links migration, development workflow and sample report from their required locations', () => {
+    const readme = readFileSync(README, 'utf8')
+    expect(readme).toContain('docs/migration-v4.md')
+    expect(readme).toContain('docs/development-workflow.md')
+    expect(readme).toContain('examples/sample-game/reports/orbit-scoop-v4-sample/report.html')
+    expect(readme).not.toContain('orbit-scoop-sample-20261216-125619-3819372b')
+    const manual = readFileSync(MANUAL, 'utf8')
+    expect(manual).toContain('migration-v4.md')
+    expect(manual).toContain('verification.md')
+    expect(manual).toContain(
+      standalone ? 'docs/spikes/keyboard-matrix-vice39.md' : 'spikes/keyboard-matrix-vice39.md'
+    )
+    const migrationPath = join(ROOT, 'docs', 'migration-v4.md')
+    expect(existsSync(migrationPath)).toBe(true)
+    expect(readFileSync(migrationPath, 'utf8')).toContain('No-opt-out changes')
+    expect(existsSync(join(ROOT, 'docs', 'development-workflow.md'))).toBe(true)
   })
 
   test('verification doc states local evidence, published CI results and pinned toolchain checksums', () => {

@@ -1,29 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import {
   chmod,
-  link,
   lstat,
   mkdir,
-  open,
   readFile,
   readdir,
   realpath,
   rename,
   rm,
-  unlink,
-  writeFile
+  unlink
 } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { BuildIdentity, BuildResult, FrameBudgetMarker, MachineId } from '../../shared/types'
 import { parseFrameBudgetMarker } from '../../shared/types'
 import { canonicalJson, computeLabelsSha256, validateLabels } from '../build/identity'
 import type { ArtifactStore } from './artifacts'
 import { validateBuildIdentityObject, verifyBuildArtifact, readBuildManifest } from './buildStore'
+import { artifactTempName, preflightProjectPath, writeProjectExport } from './projectExport'
 import type { CheckpointOptions, ViceInfo, ViceRegisterMap, ViceResource } from './client'
 import { rasterCondition } from './conditions'
+import {
+  createOwnedCheckpoint,
+  deleteOwnedCheckpoint,
+  supportsRunToEntry,
+  type InternalCheckpointOwner
+} from './checkpoints'
 import {
   analyzeFrameBudget,
   resolveFrameBudgetMarker,
@@ -31,7 +35,14 @@ import {
 } from './frameBudget'
 import { FrameStepper, type FrameAdvanceResult, type FrameHost, type FrameStop } from './frames'
 import { frameBoundaryFor, machineProfile, type VideoStandard } from './machineProfiles'
-import { parseProfileFlat, type ProfileRow } from './profiler'
+import {
+  mergeProfileAttributions,
+  parseProfileWithAttribution,
+  type ProfileAttribution,
+  type ProfileContextRow,
+  type ProfileParseOptions,
+  type ProfileRow
+} from './profiler'
 import {
   DEFAULT_UNSUPPORTED_KEYBOARD,
   KEYBOARD_MATRIX_UNAVAILABLE_MESSAGE,
@@ -65,7 +76,6 @@ export const MAX_PERFORMANCE_TIMEOUT_MS = 120_000
 const PERFORMANCE_TIMEOUT_FLOOR_MS = 10_000
 const PERFORMANCE_TIMEOUT_FACTOR = 2
 const PERFORMANCE_TIMEOUT_MARGIN_MS = 10_000
-const FILE_MODE = 0o600
 const DIRECTORY_MODE = 0o700
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
 const SAFE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -88,6 +98,7 @@ const JOYPORT_IO_SIMULATION_DEVICE = 37
 
 export type PerformanceAction = 'compare' | 'save_baseline' | 'list' | 'delete'
 export type PerformanceCandidateSource = 'last_build' | 'running' | 'build_id'
+export type PerformanceReportFormat = 'json' | 'html' | 'csv'
 export type PerformanceMetricName = (typeof METRIC_NAMES)[number]
 export type PerformanceWorkloadKind = 'frames' | 'replay' | 'scenario'
 
@@ -147,6 +158,9 @@ export interface PerformanceProfileMetric {
   profiledCycles: number
   routineCount: number
   routines: PerformanceProfileRoutine[]
+  attribution: 'vice-function-context'
+  contextRows: ProfileContextRow[]
+  warnings: string[]
   perFrame?: PerformanceProfilePerFrame[]
   perFrameTruncated?: boolean
   coverageNote?: string
@@ -306,9 +320,16 @@ export interface PerformanceSession {
   registers(): Promise<ViceRegisterMap>
   readMemory(start: number, end: number, io?: boolean): Promise<number[]>
   setCheckpoint(options: CheckpointOptions): Promise<number>
-  setCondition(checkpoint: number, expression: string): Promise<void>
+  createInternalCheckpoint?(
+    owner: InternalCheckpointOwner,
+    options: CheckpointOptions,
+    options2?: { rearmable?: boolean; meta?: Record<string, unknown> }
+  ): Promise<number>
+  deleteInternalCheckpoint?(checkpoint: number, owner: InternalCheckpointOwner): Promise<void>
   removeBreakpoint(checkpoint: number): Promise<void>
+  setCondition(checkpoint: number, expression: string): Promise<void>
   waitForStop(timeoutMs?: number): Promise<StopInfo>
+  runToEntry?(timeoutMs?: number): Promise<{ pc: number; registers: ViceRegisterMap }>
   step?(): Promise<void>
   getViceInfo(): Promise<ViceInfo>
   textCommand?(
@@ -1354,6 +1375,39 @@ function validateProfileRoutines(
   })
 }
 
+function validateProfileContextRows(raw: unknown, label: string): ProfileContextRow[] {
+  if (!Array.isArray(raw)) throw new Error(`${label} must be an array.`)
+  return raw.map((entry, index) => {
+    if (!isRecord(entry)) throw new Error(`${label}[${index}] must be an object.`)
+    rejectUnknown(
+      entry,
+      ['rawAddress', 'rawSymbol', 'mappedBy', 'withinPayload'],
+      `${label}[${index}]`
+    )
+    const mappedBy = entry.mappedBy
+    if (mappedBy !== 'address-range' && mappedBy !== 'unresolved') {
+      throw new Error(`${label}[${index}] mappedBy must be "address-range" or "unresolved".`)
+    }
+    let rawSymbol: string | null
+    if (entry.rawSymbol === null) rawSymbol = null
+    else rawSymbol = requireString(entry.rawSymbol, `${label}[${index}] rawSymbol`)
+    if (typeof entry.withinPayload !== 'boolean') {
+      throw new Error(`${label}[${index}] withinPayload must be a boolean.`)
+    }
+    return {
+      rawAddress: requireInteger(entry.rawAddress, `${label}[${index}] rawAddress`, 0, 0xffff),
+      rawSymbol,
+      mappedBy,
+      withinPayload: entry.withinPayload
+    }
+  })
+}
+
+function validateProfileWarnings(raw: unknown, label: string): string[] {
+  if (!Array.isArray(raw)) throw new Error(`${label} must be an array.`)
+  return raw.map((entry, index) => requireString(entry, `${label}[${index}]`))
+}
+
 function validateMetricsSnapshot(raw: unknown, label: string): PerformanceMetricsSnapshot {
   if (!isRecord(raw)) throw new Error(`${label} must be an object.`)
   rejectUnknown(
@@ -1452,6 +1506,9 @@ function validateMetricsSnapshot(raw: unknown, label: string): PerformanceMetric
           'profiledCycles',
           'routineCount',
           'routines',
+          'attribution',
+          'contextRows',
+          'warnings',
           'perFrame',
           'perFrameTruncated',
           'coverageNote'
@@ -1464,6 +1521,18 @@ function validateMetricsSnapshot(raw: unknown, label: string): PerformanceMetric
         `${label} profile routines`,
         MAX_PROFILE_ROUTINES
       )
+      const attribution = record.attribution ?? 'vice-function-context'
+      if (attribution !== 'vice-function-context') {
+        throw new Error(`${label} profile attribution must be "vice-function-context".`)
+      }
+      const contextRows =
+        record.contextRows === undefined
+          ? []
+          : validateProfileContextRows(record.contextRows, `${label} profile contextRows`)
+      const profileWarnings =
+        record.warnings === undefined
+          ? []
+          : validateProfileWarnings(record.warnings, `${label} profile warnings`)
       const profile: PerformanceProfileMetric = {
         available: true,
         frames: requireInteger(record.frames, `${label} profile frames`, 1, MAX_PERFORMANCE_FRAMES),
@@ -1485,7 +1554,10 @@ function validateMetricsSnapshot(raw: unknown, label: string): PerformanceMetric
           0,
           Number.MAX_SAFE_INTEGER
         ),
-        routines
+        routines,
+        attribution,
+        contextRows,
+        warnings: profileWarnings
       }
       if (record.perFrame !== undefined) {
         if (!Array.isArray(record.perFrame))
@@ -2067,37 +2139,6 @@ export async function loadPerformanceBaseline(
   }
 }
 
-async function installExclusive(
-  source: string,
-  target: string,
-  data: Buffer,
-  label: string
-): Promise<void> {
-  try {
-    await link(source, target)
-    await chmod(target, FILE_MODE).catch(() => undefined)
-    return
-  } catch (error) {
-    const code = errorCode(error)
-    if (code !== 'EPERM' && code !== 'EACCES' && code !== 'ENOSYS' && code !== 'EXDEV') {
-      if (code === 'EEXIST') throw new Error(label, { cause: error })
-      throw error
-    }
-  }
-  let handle
-  try {
-    handle = await open(target, 'wx', FILE_MODE)
-    await handle.writeFile(data)
-    await handle.chmod(FILE_MODE).catch(() => undefined)
-  } catch (error) {
-    await handle?.close().catch(() => undefined)
-    if (errorCode(error) === 'EEXIST') throw new Error(label, { cause: error })
-    await unlink(target).catch(() => undefined)
-    throw error
-  }
-  await handle.close().catch(() => undefined)
-}
-
 async function preflightBaselineName(store: ArtifactStore, name: string): Promise<void> {
   const validated = validatePerformanceName(name)
   const directory = await benchmarksDirectory(store, false).catch((error: unknown) => {
@@ -2167,28 +2208,21 @@ export async function savePerformanceBaselineArtifact(
     throw new Error(existsError)
   }
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
-  const tempPrg = join(directory, `.${manifest.pinnedPrg.file}.tmp-${randomUUID()}`)
-  const tempManifest = join(directory, `.${manifest.name}.json.tmp-${randomUUID()}`)
   let prgInstalled = false
   try {
-    await writeFile(tempPrg, prgBytes, { mode: FILE_MODE, flag: 'wx' })
-    await chmod(tempPrg, FILE_MODE).catch(() => undefined)
-    await writeFile(tempManifest, manifestBytes, { mode: FILE_MODE, flag: 'wx' })
-    await chmod(tempManifest, FILE_MODE).catch(() => undefined)
-    await installExclusive(tempPrg, prgPath, prgBytes, existsError)
+    await preflightProjectPath(store.root, manifestRef, { expected: 'file' })
+    await preflightProjectPath(store.root, prgRef, { expected: 'file' })
+    await writeProjectExport(store.root, prgRef, prgBytes, { overwrite: false })
     prgInstalled = true
-    await installExclusive(tempManifest, manifestPath, manifestBytes, existsError)
+    await writeProjectExport(store.root, manifestRef, manifestBytes, { overwrite: false })
   } catch (error) {
     if (prgInstalled) await unlink(prgPath).catch(() => undefined)
     const message = errorMessage(error)
-    if (message === existsError) throw error
+    if (/already exists/i.test(message)) throw error
     throw new Error(
       `Could not save performance baseline "${manifest.name}": ${sentence(message)}`,
       { cause: error }
     )
-  } finally {
-    await unlink(tempPrg).catch(() => undefined)
-    await unlink(tempManifest).catch(() => undefined)
   }
   return {
     manifestPath,
@@ -2342,7 +2376,7 @@ export async function deletePerformanceBaseline(
   const moved: Array<{ target: string; temporary: string }> = []
   try {
     for (const target of targets) {
-      const temporary = join(directory, `.${basename(target)}.del-${randomUUID()}`)
+      const temporary = join(directory, artifactTempName('del'))
       await rename(target, temporary)
       moved.push({ target, temporary })
     }
@@ -2887,20 +2921,11 @@ async function resumeAndWaitOnce(
   }
 }
 
-function profileToRoutine(
-  row: ProfileRow,
-  symbols: SymbolIndex,
-  programStart: number,
-  programEnd: number
-): PerformanceProfileRoutine {
-  const symbol =
-    row.address >= programStart && row.address < programEnd
-      ? symbols.nearest(row.address)
-      : undefined
+function profileToRoutine(row: ProfileRow): PerformanceProfileRoutine {
   return {
     address: row.address,
-    ...(symbol !== undefined ? { symbol: symbol.name } : {}),
-    ...(symbol !== undefined ? { offset: symbol.offset ?? 0 } : {}),
+    ...(row.symbol !== undefined ? { symbol: row.symbol } : {}),
+    ...(row.offset !== undefined ? { offset: row.offset } : {}),
     totalCycles: row.totalCycles,
     selfCycles: row.selfCycles,
     totalPercent: row.totalPercent,
@@ -3169,7 +3194,7 @@ export async function runPerformanceMeasurement(
   const deadline = Date.now() + budgetMs
   const warnings: string[] = []
   const session = deps.createSession()
-  const toDelete = new Set<number>()
+  const toDelete = new Map<number, InternalCheckpointOwner>()
   const markerCheckpoints = new Set<number>()
   let entryCheckpointRemoved = false
   let joystick: TempJoystickController | undefined
@@ -3207,26 +3232,41 @@ export async function runPerformanceMeasurement(
     )
     const entryCheckpoint = session.checkpoint
     if (entryCheckpoint !== undefined) {
-      toDelete.add(entryCheckpoint)
-      if (runAddress !== undefined) {
+      toDelete.set(entryCheckpoint, 'entry')
+      if (runAddress !== undefined && supportsRunToEntry(session)) {
         try {
-          await waitForPerformanceEntryStop(session, entryCheckpoint, deadline, budgetMs)
-        } catch (error) {
-          if (isStopTimeout(error) || Date.now() >= deadline) {
-            throw timeoutError(budgetMs, 'waiting for the program entry')
-          }
-          throw error
+          await awaitWithinDeadline(
+            () => session.runToEntry!(Math.max(1, deadline - Date.now())),
+            deadline,
+            budgetMs,
+            'waiting for the program entry'
+          )
+        } finally {
+          // runToEntry owns entry cleanup on both success and failure.
+          toDelete.delete(entryCheckpoint)
         }
-      }
-      if (!entryCheckpointRemoved) {
-        await awaitWithinDeadline(
-          () => session.removeBreakpoint(entryCheckpoint),
-          deadline,
-          budgetMs,
-          'removing the entry checkpoint'
-        )
-        toDelete.delete(entryCheckpoint)
         entryCheckpointRemoved = true
+      } else {
+        if (runAddress !== undefined) {
+          try {
+            await waitForPerformanceEntryStop(session, entryCheckpoint, deadline, budgetMs)
+          } catch (error) {
+            if (isStopTimeout(error) || Date.now() >= deadline) {
+              throw timeoutError(budgetMs, 'waiting for the program entry')
+            }
+            throw error
+          }
+        }
+        if (!entryCheckpointRemoved) {
+          await awaitWithinDeadline(
+            () => deleteOwnedCheckpoint(session, 'entry', entryCheckpoint),
+            deadline,
+            budgetMs,
+            'removing the entry checkpoint'
+          )
+          toDelete.delete(entryCheckpoint)
+          entryCheckpointRemoved = true
+        }
       }
     } else if (runAddress === undefined) {
       await awaitWithinDeadline(
@@ -3249,8 +3289,13 @@ export async function runPerformanceMeasurement(
     const events: FrameBudgetMarkerEvent[] = []
     let measurementStartStepperFrame = request.warmupFrames
     const symbols = new SymbolIndex(request.labels)
-    const programStart = request.build.loadAddress
-    const programEnd = request.build.loadAddress + request.build.payloadLength
+    const profileParseOptions: ProfileParseOptions = {
+      symbols,
+      payload: {
+        loadAddress: request.build.loadAddress,
+        payloadLength: request.build.payloadLength
+      }
+    }
 
     const host: FrameHost = {
       timing: async (): Promise<TimingSnapshot> => {
@@ -3278,19 +3323,24 @@ export async function runPerformanceMeasurement(
       createBoundaryCheckpoint: async () => {
         const id = await awaitWithinDeadline(
           () =>
-            session.setCheckpoint({
-              start: 0x0000,
-              end: 0xffff,
-              operation: 0x04,
-              stop: true,
-              enabled: true,
-              temporary: false
-            }),
+            createOwnedCheckpoint(
+              session,
+              'performance',
+              {
+                start: 0x0000,
+                end: 0xffff,
+                operation: 0x04,
+                stop: true,
+                enabled: true,
+                temporary: false
+              },
+              { rearmable: true }
+            ),
           deadline,
           budgetMs,
           'arming the boundary checkpoint'
         )
-        toDelete.add(id)
+        toDelete.set(id, 'performance')
         return id
       },
       setBoundary: (checkpoint, line) =>
@@ -3345,7 +3395,7 @@ export async function runPerformanceMeasurement(
       },
       deleteCheckpoint: async (checkpoint) => {
         await awaitWithinDeadline(
-          () => session.removeBreakpoint(checkpoint),
+          () => deleteOwnedCheckpoint(session, 'performance', checkpoint),
           deadline,
           budgetMs,
           'removing the boundary checkpoint'
@@ -3400,19 +3450,24 @@ export async function runPerformanceMeasurement(
       for (const spec of resolvedMarker.checkpoints) {
         const id = await awaitWithinDeadline(
           () =>
-            session.setCheckpoint({
-              start: spec.start,
-              end: spec.end,
-              operation: spec.operation,
-              stop: true,
-              enabled: true,
-              temporary: false
-            }),
+            createOwnedCheckpoint(
+              session,
+              'performance',
+              {
+                start: spec.start,
+                end: spec.end,
+                operation: spec.operation,
+                stop: true,
+                enabled: true,
+                temporary: false
+              },
+              { rearmable: true }
+            ),
           deadline,
           budgetMs,
           'arming marker checkpoints'
         )
-        toDelete.add(id)
+        toDelete.set(id, 'performance')
         markerCheckpoints.add(id)
         if (spec.condition !== undefined) {
           await awaitWithinDeadline(
@@ -3438,8 +3493,9 @@ export async function runPerformanceMeasurement(
     let perFrameRoutinesTruncated = false
     const profileAccumulator = new Map<number, PerformanceProfileRoutine>()
     const profilePerFrame: PerformanceProfilePerFrame[] = []
+    const profileAttributionParts: ProfileAttribution[] = []
     const accumulateRows = (rows: readonly ProfileRow[]): PerformanceProfileRoutine[] => {
-      const converted = rows.map((row) => profileToRoutine(row, symbols, programStart, programEnd))
+      const converted = rows.map((row) => profileToRoutine(row))
       for (const row of converted) {
         const existing = profileAccumulator.get(row.address)
         if (existing === undefined) {
@@ -3554,8 +3610,9 @@ export async function runPerformanceMeasurement(
           if (onThisFrame && profileAvailable) {
             try {
               const raw = await profileCommand('profile flat 500')
-              const parsedRows = parseProfileFlat(raw)
-              const routines = accumulateRows(parsedRows)
+              const parsedProfile = parseProfileWithAttribution(raw, profileParseOptions)
+              profileAttributionParts.push(parsedProfile)
+              const routines = accumulateRows(parsedProfile.rows)
               await profileCommand('profile off')
               profileOn = false
               onThisFrame = false
@@ -3611,7 +3668,11 @@ export async function runPerformanceMeasurement(
       if (!continuousProfileOn) return
       try {
         const raw = await profileCommand('profile flat 500')
-        if (profileAvailable) accumulateRows(parseProfileFlat(raw))
+        if (profileAvailable) {
+          const parsedProfile = parseProfileWithAttribution(raw, profileParseOptions)
+          profileAttributionParts.push(parsedProfile)
+          accumulateRows(parsedProfile.rows)
+        }
         await profileCommand('profile off')
         profileOn = false
         continuousProfileOn = false
@@ -3787,6 +3848,8 @@ export async function runPerformanceMeasurement(
           profiledCycles !== totalCycles
             ? `Profile self cycles (${profiledCycles}) differ from total emulated cycles (${totalCycles}); coverage may be partial.`
             : undefined
+        const attribution = mergeProfileAttributions(profileAttributionParts, profileParseOptions)
+        for (const warning of attribution.warnings) warnings.push(warning)
         const profileMetric: PerformanceProfileMetric = {
           available: true,
           frames: request.frames,
@@ -3794,6 +3857,9 @@ export async function runPerformanceMeasurement(
           profiledCycles,
           routineCount,
           routines,
+          attribution: attribution.attribution,
+          contextRows: attribution.contextRows,
+          warnings: attribution.warnings,
           ...(profilePerFrame.length > 0 ? { perFrame: profilePerFrame } : {}),
           ...(perFrameTruncated ? { perFrameTruncated: true } : {}),
           ...(coverageNote !== undefined ? { coverageNote } : {})
@@ -3884,7 +3950,7 @@ export async function runPerformanceMeasurement(
       }
     }
   }
-  for (const id of [...toDelete].reverse()) {
+  for (const [id, owner] of [...toDelete].reverse()) {
     const left = cleanupDeadline - Date.now()
     if (left <= 0) {
       if (cleanupFailure === undefined) {
@@ -3895,7 +3961,7 @@ export async function runPerformanceMeasurement(
       break
     }
     try {
-      await awaitWithinTimeout(left, () => session.removeBreakpoint(id))
+      await awaitWithinTimeout(left, () => deleteOwnedCheckpoint(session, owner, id))
     } catch (error) {
       if (cleanupFailure === undefined) {
         cleanupFailure = new Error(
@@ -3964,6 +4030,259 @@ function measurementRunner(options: {
 
 function reportFor<T extends Record<string, unknown>>(result: T): string {
   return `${JSON.stringify({ schemaVersion: 1, tool: 'performance_regression', ...result }, null, 2)}\n`
+}
+
+export function resolvePerformanceExportFormat(
+  format: unknown,
+  exportPath: string | undefined
+): PerformanceReportFormat {
+  let explicit: PerformanceReportFormat | undefined
+  if (format !== undefined) {
+    if (format !== 'json' && format !== 'html' && format !== 'csv') {
+      throw new Error('Performance regression export format must be json, html or csv.')
+    }
+    explicit = format
+  }
+  if (exportPath === undefined) {
+    if (explicit !== undefined) {
+      throw new Error('Performance regression format requires exportPath.')
+    }
+    return 'json'
+  }
+  const normalized = exportPath.replace(/\\/g, '/')
+  const base = normalized.slice(normalized.lastIndexOf('/') + 1).toLowerCase()
+  const inferred: PerformanceReportFormat = base.endsWith('.csv')
+    ? 'csv'
+    : base.endsWith('.html')
+      ? 'html'
+      : 'json'
+  if (explicit !== undefined && explicit !== inferred) {
+    throw new Error(
+      `Performance regression export format "${explicit}" does not match exportPath "${exportPath}" (resolved format "${inferred}"); use a matching .json, .html or .csv path or omit format.`
+    )
+  }
+  return inferred
+}
+
+/** Canonical decimal string for report values without float artefacts. */
+export function formatPerformanceNumber(value: number): string {
+  if (!Number.isFinite(value)) {
+    throw new Error('Performance regression report numbers must be finite.')
+  }
+  if (value === 0) return '0'
+  if (Number.isSafeInteger(value)) return String(value)
+  const rounded = Number(value.toPrecision(15))
+  const text = String(rounded)
+  if (!/[eE]/.test(text)) return text
+  const match = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(text)
+  if (!match) return text
+  const sign = match[1] ?? ''
+  const integer = match[2] ?? '0'
+  const fraction = match[3] ?? ''
+  const exponent = Number(match[4])
+  const digits = `${integer}${fraction}`
+  const point = integer.length + exponent
+  if (point <= 0) return `${sign}0.${'0'.repeat(-point)}${digits}`
+  if (point >= digits.length) return `${sign}${digits}${'0'.repeat(point - digits.length)}`
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`
+}
+
+function performanceCsvField(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
+}
+
+function performanceCsvNumber(value: number | 'unavailable' | null | undefined): string {
+  if (value === null || value === undefined || value === 'unavailable') return 'unavailable'
+  return formatPerformanceNumber(value)
+}
+
+function performanceCsvNullableNumber(value: number | null): string {
+  return value === null ? '' : formatPerformanceNumber(value)
+}
+
+export function renderPerformanceCsv(entries: readonly PerformanceRegressionEntry[]): string {
+  const header = 'metric,baseline,candidate,delta,percent,threshold,severity,note'
+  const rows = entries.map((entry) =>
+    [
+      entry.metric,
+      performanceCsvNumber(entry.baseline),
+      performanceCsvNumber(entry.candidate),
+      performanceCsvNullableNumber(entry.delta),
+      performanceCsvNullableNumber(entry.percent),
+      formatPerformanceNumber(entry.threshold),
+      entry.severity,
+      entry.note ?? ''
+    ]
+      .map(performanceCsvField)
+      .join(',')
+  )
+  return `${[header, ...rows].join('\n')}\n`
+}
+
+function escapePerformanceHtml(value: unknown): string {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function performanceHtmlValue(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return JSON.stringify(value)
+}
+
+function identityMetadataRows(prefix: string, identity: BuildIdentity): Array<[string, unknown]> {
+  const rows: Array<[string, unknown]> = [
+    [`${prefix}.buildId`, identity.buildId],
+    [`${prefix}.prgSha256`, identity.prgSha256],
+    [`${prefix}.prgBytes`, identity.prgBytes],
+    [`${prefix}.loadAddress`, identity.loadAddress],
+    [`${prefix}.payloadLength`, identity.payloadLength],
+    [`${prefix}.entryFile`, identity.entryFile],
+    [`${prefix}.machine`, identity.machine],
+    [`${prefix}.toolchain`, identity.toolchain],
+    ...(identity.toolchainVersion !== undefined
+      ? [[`${prefix}.toolchainVersion`, identity.toolchainVersion] as [string, unknown]]
+      : []),
+    ...(identity.entryAddress !== undefined
+      ? [[`${prefix}.entryAddress`, identity.entryAddress] as [string, unknown]]
+      : []),
+    ...(identity.labelsSha256 !== undefined
+      ? [[`${prefix}.labelsSha256`, identity.labelsSha256] as [string, unknown]]
+      : []),
+    [`${prefix}.createdAt`, identity.createdAt],
+    [`${prefix}.serverVersion`, identity.serverVersion]
+  ]
+  return rows
+}
+
+function metadataTable(rows: ReadonlyArray<[string, unknown]>): string {
+  const e = escapePerformanceHtml
+  const body = rows
+    .map(
+      ([label, value]) => `<tr><th>${e(label)}</th><td>${e(performanceHtmlValue(value))}</td></tr>`
+    )
+    .join('')
+  return `<table><tbody>${body}</tbody></table>`
+}
+
+export function renderPerformanceHtml(
+  result: PerformanceCompareResult | PerformanceSaveBaselineResult
+): string {
+  const e = escapePerformanceHtml
+  const baseline = result.baseline
+  const candidate = 'candidate' in result ? result.candidate : undefined
+  const entries: readonly PerformanceRegressionEntry[] =
+    'regressions' in result ? result.regressions : []
+  const baselineRows: Array<[string, unknown]> = [
+    ...identityMetadataRows('baseline', baseline.identity),
+    ['baseline.viceVersion', baseline.viceVersion],
+    ...(baseline.measuredViceVersion !== undefined
+      ? [['baseline.measuredViceVersion', baseline.measuredViceVersion] as [string, unknown]]
+      : []),
+    ['baseline.machine', baseline.machine],
+    ...(baseline.model !== undefined
+      ? [['baseline.model', baseline.model] as [string, unknown]]
+      : []),
+    ['baseline.videoStandard', baseline.videoStandard],
+    ['baseline.workloadHash', baseline.workloadHash],
+    ['baseline.createdAt', baseline.createdAt],
+    ['baseline.manifestRef', baseline.artifactRef.manifestRef],
+    ['baseline.prgRef', baseline.artifactRef.prgRef]
+  ]
+  const candidateRows: Array<[string, unknown]> | undefined =
+    candidate === undefined
+      ? undefined
+      : [
+          ...identityMetadataRows('candidate', candidate.identity),
+          ['candidate.viceVersion', candidate.viceVersion],
+          ['candidate.machine', candidate.machine],
+          ...(candidate.model !== undefined
+            ? [['candidate.model', candidate.model] as [string, unknown]]
+            : []),
+          ['candidate.videoStandard', candidate.videoStandard],
+          ['candidate.workloadHash', candidate.workloadHash]
+        ]
+  const summaryRows: Array<[string, unknown]> = [
+    ['schemaVersion', 1],
+    ['tool', 'performance_regression'],
+    ['action', result.action],
+    ['ok', result.ok],
+    ['serverVersion', result.serverVersion]
+  ]
+  const workloadRows = Object.entries(
+    result.workload as unknown as Record<string, unknown>
+  ) as Array<[string, unknown]>
+  const thresholdRows = Object.entries(
+    result.thresholds as unknown as Record<string, unknown>
+  ) as Array<[string, unknown]>
+  const tableRows = entries
+    .map((entry) => {
+      const cells = [
+        entry.metric,
+        performanceCsvNumber(entry.baseline),
+        performanceCsvNumber(entry.candidate),
+        performanceCsvNullableNumber(entry.delta),
+        performanceCsvNullableNumber(entry.percent),
+        formatPerformanceNumber(entry.threshold),
+        entry.severity,
+        entry.note ?? ''
+      ]
+      return `<tr>${cells.map((cell) => `<td>${e(cell)}</td>`).join('')}</tr>`
+    })
+    .join('')
+  const warnings =
+    result.warnings.length > 0
+      ? `<h2>Warnings</h2><ul>${result.warnings.map((warning) => `<li>${e(warning)}</li>`).join('')}</ul>`
+      : ''
+  const parts = [
+    '<!DOCTYPE html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
+    '<title>Performance regression report</title>',
+    '<style>body{font-family:system-ui,sans-serif;margin:2rem;color:#111;background:#fff}table{border-collapse:collapse;margin:1rem 0}th,td{border:1px solid #999;padding:.35rem .6rem;text-align:left;vertical-align:top}code,pre{white-space:pre-wrap;word-break:break-word}</style>',
+    '</head>',
+    '<body>',
+    '<h1>Performance regression report</h1>',
+    '<h2 id="summary">Summary</h2>',
+    metadataTable(summaryRows),
+    '<h2 id="baseline">Baseline build</h2>',
+    metadataTable(baselineRows),
+    ...(candidateRows !== undefined
+      ? ['<h2 id="candidate">Candidate build</h2>', metadataTable(candidateRows)]
+      : []),
+    '<h2 id="workload">Workload</h2>',
+    metadataTable(workloadRows),
+    '<h2 id="thresholds">Thresholds</h2>',
+    metadataTable(thresholdRows),
+    '<h2 id="diff">Diff table</h2>',
+    '<table><thead><tr><th>Metric</th><th>Baseline</th><th>Candidate</th><th>Delta</th><th>Percent</th><th>Threshold</th><th>Severity</th><th>Note</th></tr></thead>',
+    `<tbody>${tableRows}</tbody></table>`,
+    warnings,
+    '</body>',
+    '</html>'
+  ]
+  return `${parts.filter((part) => part.length > 0).join('\n')}\n`
+}
+
+export function renderPerformanceExport(
+  result: PerformanceCompareResult | PerformanceSaveBaselineResult,
+  format: PerformanceReportFormat,
+  reportJson?: string
+): string {
+  if (format === 'json') {
+    return reportJson ?? reportFor(result as unknown as Record<string, unknown>)
+  }
+  if (format === 'csv') {
+    return renderPerformanceCsv('regressions' in result ? result.regressions : [])
+  }
+  return renderPerformanceHtml(result)
 }
 
 function candidateContextFor(options: {

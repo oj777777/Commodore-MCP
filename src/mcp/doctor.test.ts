@@ -687,7 +687,7 @@ describe('host, version and toolchain checks', () => {
     writeFileSync(join(driftRoot, 'src', 'mcp', 'MCP_VERSION'), '3.0.1\n')
     writeFileSync(
       join(driftRoot, 'src', 'mcp', 'version.ts'),
-      "export const SERVER_VERSION = '3.0.0'\n"
+      "export const SERVER_VERSION = '4.0.0'\n"
     )
     writeFileSync(
       join(driftRoot, 'package.json'),
@@ -703,7 +703,7 @@ describe('host, version and toolchain checks', () => {
 
     const standalone = writeVersionFixture(join(root, 'standalone-case'), {
       layout: 'standalone',
-      packageVersion: '3.0.1'
+      packageVersion: '4.0.1'
     })
     const standaloneDrift = await runDoctor(
       optionsFor(projectDir),
@@ -752,10 +752,10 @@ describe('host, version and toolchain checks', () => {
     writeProject(projectDir)
     const fakeRoot = join(root, 'not-the-mcp-package')
     mkdirSync(fakeRoot, { recursive: true })
-    writeFileSync(join(fakeRoot, 'VERSION'), '3.0.0\n')
+    writeFileSync(join(fakeRoot, 'VERSION'), '4.0.0\n')
     writeFileSync(
       join(fakeRoot, 'package.json'),
-      `${JSON.stringify({ name: 'unrelated-app', version: '3.0.0' })}\n`
+      `${JSON.stringify({ name: 'unrelated-app', version: '4.0.0' })}\n`
     )
     const summary = await runDoctor(
       optionsFor(projectDir),

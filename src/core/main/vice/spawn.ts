@@ -2,7 +2,14 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 import type { MachineId } from '../../shared/types'
-import { buildViceArgs, findViceBinary, probeGtkBackend, VICE_BINARIES } from './discovery'
+import type { SidModel } from './cpuFlags'
+import {
+  buildViceArgs,
+  findViceBinary,
+  probeGtkBackend,
+  sidModelToViceArg,
+  VICE_BINARIES
+} from './discovery'
 import { viceSpawnEnv } from './roms'
 
 export const HEADLESS_UNSUPPORTED_MESSAGE =
@@ -100,8 +107,14 @@ export interface SpawnViceOptions {
   soundDevice?: string
   soundArg?: string
   videoStandard?: 'pal' | 'ntsc'
+  /** C128 borderless VIC-IIe alignment argument forwarded to buildViceArgs. */
+  viciiBorders?: 3
   /** Explicit VICE machine model passed as `-model`. */
   model?: string
+  /** Explicit SID chip model passed as `-sidmodel` after `-model`. */
+  sidModel?: SidModel
+  /** Enable VICE warp mode at startup (`-warp`) when true. */
+  warp?: boolean
   /** Called immediately after the VICE child is spawned, before monitor setup. */
   onSpawned?: (child: ChildProcess) => void
 }
@@ -131,6 +144,11 @@ export function hasDisplay(
  * spawned. Callers retry the monitor connection until the emulator is ready.
  */
 export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceResult> {
+  if (options.viciiBorders !== undefined && options.machine !== 'c128') {
+    throw new Error(
+      `-VICIIborders is only supported for C128 machines, not ${options.machine}; omit viciiBorders or use machine "c128".`
+    )
+  }
   const binary = options.binary ?? findViceBinary(options.machine)
   if (!binary) {
     throw new Error(
@@ -175,7 +193,10 @@ export async function spawnVice(options: SpawnViceOptions): Promise<SpawnViceRes
     soundDevice: options.soundDevice,
     soundArg: options.soundArg,
     videoStandard: options.videoStandard,
-    model: options.model
+    ...(options.viciiBorders !== undefined ? { viciiBorders: options.viciiBorders } : {}),
+    model: options.model,
+    ...(options.sidModel !== undefined ? { sidModel: sidModelToViceArg(options.sidModel) } : {}),
+    ...(options.warp !== undefined ? { warp: options.warp } : {})
   })
   const child = spawn(binary, args, {
     shell: false,

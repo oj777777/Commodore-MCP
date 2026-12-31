@@ -10,15 +10,21 @@ import {
   readFile,
   readdir,
   realpath,
-  unlink,
-  writeFile
+  unlink
 } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { BuildIdentity, MachineId } from '../../shared/types'
 import type { ArtifactStore } from './artifacts'
 import { verifyBuildArtifact, validateBuildIdentityObject } from './buildStore'
+import { writeProjectExport } from './projectExport'
 import type { CheckpointOptions, ViceRegisterMap, ViceResource } from './client'
 import { rasterCondition } from './conditions'
+import {
+  createOwnedCheckpoint,
+  deleteOwnedCheckpoint,
+  supportsRunToEntry,
+  type InternalCheckpointOwner
+} from './checkpoints'
 import type {
   ControlFrameAdvanceObservation,
   ControlJoystickObservation,
@@ -27,6 +33,14 @@ import type {
 import { FrameStepper, type FrameHost, type FrameStop } from './frames'
 import { machineProfile, type MachineProfile, type VideoStandard } from './machineProfiles'
 import type { StopInfo, ViceSessionStartOptions } from './session'
+import { parseSnapshotManifest, type SnapshotManifest } from './snapshot'
+import { cpuFlagsEqual } from './cpuFlags'
+import {
+  expandReplayEvents,
+  serializeReplayCompact,
+  validateReplayEvents,
+  validateReplayKeys
+} from './replayEvents'
 
 export const REPLAY_SCHEMA_VERSION = 1
 export const MAX_REPLAY_FRAMES = 1_000_000
@@ -36,7 +50,7 @@ export const MAX_REPLAY_PRESS_FRAMES = 600
 export const MAX_REPLAY_ID_LENGTH = 80
 export const MAX_REPLAY_NAME_LENGTH = 120
 export const KEYBOARD_MATRIX_UNAVAILABLE_MESSAGE =
-  'Keyboard replay requires a verified keyboard_matrix capability, which is unavailable in this VICE build; use joystick-only replays.'
+  'Keyboard replay requires a verified keyboard_matrix capability, which is unavailable in this VICE build because KEYBOARD_FEED only fills the KERNAL keyboard buffer and there is no verified public matrix injection; use joystick-only replays or type_text for BASIC/editor input.'
 
 const MACHINES: ReadonlySet<MachineId> = new Set(['c64', 'c128', 'vic20', 'pet', 'plus4'])
 const VIDEO_STANDARDS: ReadonlySet<VideoStandard> = new Set(['PAL', 'NTSC'])
@@ -44,7 +58,6 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/
 const REPLAY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const REPLAY_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._ -]*$/
 const SNAPSHOT_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/
-const KEY_PATTERN = /^[A-Za-z0-9_+\-*.]{1,32}$/
 const REGISTER_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,31}$/
 const FILE_MODE = 0o600
 const DIRECTORY_MODE = 0o700
@@ -59,6 +72,7 @@ const REPLAY_FIELDS = [
   'machine',
   'videoStandard',
   'model',
+  'cropMode',
   'boundaryLine',
   'start',
   'frames',
@@ -81,10 +95,6 @@ const BUILD_FIELDS = [
   'createdAt',
   'serverVersion'
 ] as const
-const EVENT_FIELDS: Record<'joystick' | 'keyboard', readonly string[]> = {
-  joystick: ['frame', 'sequence', 'type', 'port', 'action', 'mask', 'frames'],
-  keyboard: ['frame', 'sequence', 'type', 'action', 'keys', 'frames']
-}
 const CHECKPOINT_FIELDS = ['frame', 'memory', 'screenSha256', 'registers'] as const
 const MEMORY_HASH_FIELDS = ['start', 'end', 'sha256'] as const
 
@@ -98,6 +108,10 @@ export interface ReplayEvent {
   mask?: number
   keys?: string[]
   frames?: number
+  /** Compact v2 repeat count (1..1000, default 1). */
+  repeat?: number
+  /** Compact v2 repeat spacing, required iff repeat > 1. */
+  everyFrames?: number
 }
 
 export interface ReplayMemoryHash {
@@ -123,7 +137,7 @@ export type ReplayStart =
     }
 
 export interface InputReplay {
-  schemaVersion: 1
+  schemaVersion: 1 | 2
   id: string
   name?: string
   createdAt: string
@@ -132,6 +146,7 @@ export interface InputReplay {
   machine: MachineId
   videoStandard: VideoStandard
   model?: string
+  cropMode?: 'legacy' | 'standard'
   boundaryLine: number
   start: ReplayStart
   frames: number
@@ -169,7 +184,7 @@ export interface ReplayRuntime {
   advanceFrames(count: number): Promise<void>
   readMemory(start: number, end: number): Promise<Buffer>
   registers(): Promise<Record<string, number>>
-  screenshot(): Promise<Buffer>
+  screenshot(cropMode?: 'legacy' | 'standard'): Promise<Buffer>
   releaseInputs?(): Promise<void>
 }
 
@@ -335,105 +350,6 @@ function validateStart(value: unknown): ReplayStart {
   throw new Error('Replay start kind must be "fresh" or "snapshot".')
 }
 
-function validateKeys(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error(`${label} keys must be a non-empty array of key names.`)
-  }
-  if (value.length > 64) {
-    throw new Error(`${label} keys may contain at most 64 key names.`)
-  }
-  const keys: string[] = []
-  const seen = new Set<string>()
-  for (const entry of value) {
-    if (typeof entry !== 'string' || !KEY_PATTERN.test(entry)) {
-      throw new Error(`${label} keys must be safe key names of at most 32 characters.`)
-    }
-    if (seen.has(entry)) throw new Error(`${label} keys must not contain duplicates.`)
-    seen.add(entry)
-    keys.push(entry)
-  }
-  return keys
-}
-
-function validateEvents(value: unknown, frames: number): ReplayEvent[] {
-  if (!Array.isArray(value)) throw new Error('Replay events must be an array.')
-  if (value.length > MAX_REPLAY_EVENTS) {
-    throw new Error(`Replay events may contain at most ${MAX_REPLAY_EVENTS} entries.`)
-  }
-  const events: ReplayEvent[] = []
-  let previousFrame = -1
-  let frameSequences = new Set<number>()
-  for (let index = 0; index < value.length; index += 1) {
-    const label = `Replay event ${index}`
-    const raw = assertObject(value[index], label)
-    if (raw.type !== 'joystick' && raw.type !== 'keyboard') {
-      throw new Error(`${label} type must be "joystick" or "keyboard".`)
-    }
-    const type = raw.type
-    rejectUnknown(raw, EVENT_FIELDS[type], label)
-    const frame = requireInteger(raw.frame, `${label} frame`, 0, frames)
-    const sequence = requireInteger(raw.sequence, `${label} sequence`, 0, Number.MAX_SAFE_INTEGER)
-    if (frame < previousFrame) {
-      throw new Error(`${label} frame must not be less than the previous event frame.`)
-    }
-    if (frame !== previousFrame) frameSequences = new Set<number>()
-    if (frameSequences.has(sequence)) {
-      throw new Error(`${label} sequence must be unique within a frame.`)
-    }
-    frameSequences.add(sequence)
-    if (raw.action !== 'set' && raw.action !== 'press' && raw.action !== 'release') {
-      throw new Error(`${label} action must be "set", "press" or "release".`)
-    }
-    const action = raw.action
-    let framesValue: number | undefined
-    if (action === 'press') {
-      framesValue = requireInteger(raw.frames, `${label} frames`, 1, MAX_REPLAY_PRESS_FRAMES)
-      if (frame + framesValue > frames) {
-        throw new Error(`${label} press frames must finish within the replay frame count.`)
-      }
-    } else if (raw.frames !== undefined) {
-      throw new Error(`${label} frames is only allowed for press events.`)
-    }
-
-    if (type === 'joystick') {
-      const port = raw.port === undefined ? undefined : raw.port
-      if (port !== undefined && port !== 1 && port !== 2) {
-        throw new Error(`${label} port must be 1 or 2.`)
-      }
-      const mask = raw.mask
-      if (action === 'release') {
-        if (mask !== undefined && mask !== 0) {
-          throw new Error(`${label} release mask must be 0 when present.`)
-        }
-      } else {
-        if (mask === undefined) throw new Error(`${label} mask is required for ${action}.`)
-        requireInteger(mask, `${label} mask`, 0, 31)
-      }
-      events.push({
-        frame,
-        sequence,
-        type,
-        ...(port !== undefined ? { port } : {}),
-        action,
-        ...(mask !== undefined ? { mask: mask as number } : {}),
-        ...(framesValue !== undefined ? { frames: framesValue } : {})
-      })
-    } else {
-      const keys = validateKeys(raw.keys, label)
-      events.push({
-        frame,
-        sequence,
-        type,
-        action,
-        keys,
-        ...(framesValue !== undefined ? { frames: framesValue } : {})
-      })
-    }
-    previousFrame = frame
-  }
-  return events
-}
-
 function validateCheckpoints(value: unknown, frames: number): ReplayCheckpoint[] {
   if (value === undefined) return []
   if (!Array.isArray(value)) throw new Error('Replay checkpoints must be an array.')
@@ -495,29 +411,13 @@ function validateCheckpoints(value: unknown, frames: number): ReplayCheckpoint[]
   return checkpoints
 }
 
-function sortedValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortedValue)
-  if (typeof value === 'object' && value !== null) {
-    const record = value as Record<string, unknown>
-    const sorted: Record<string, unknown> = {}
-    for (const key of Object.keys(record).sort()) {
-      if (record[key] !== undefined) sorted[key] = sortedValue(record[key])
-    }
-    return sorted
-  }
-  return value
-}
-
-function stableReplayJson(value: unknown): string {
-  return `${JSON.stringify(sortedValue(value), null, 2)}\n`
-}
-
 function normalizeReplay(value: unknown): InputReplay {
   const record = assertObject(value, 'Input replay')
   rejectUnknown(record, REPLAY_FIELDS, 'Input replay')
-  if (record.schemaVersion !== REPLAY_SCHEMA_VERSION) {
-    throw new Error('Replay schemaVersion must be 1.')
+  if (record.schemaVersion !== 1 && record.schemaVersion !== 2) {
+    throw new Error('Replay schemaVersion must be 1 or 2.')
   }
+  const schemaVersion = record.schemaVersion as 1 | 2
   const id = validateReplayId(record.id)
   const name = record.name === undefined ? undefined : validateReplayName(record.name)
   const createdAt = requireString(record.createdAt, 'Replay createdAt')
@@ -553,10 +453,23 @@ function normalizeReplay(value: unknown): InputReplay {
   const boundaryLine = requireInteger(record.boundaryLine, 'Replay boundaryLine', 1, maxBoundary)
   const start = validateStart(record.start)
   const frames = requireInteger(record.frames, 'Replay frames', 0, MAX_REPLAY_FRAMES)
-  const events = validateEvents(record.events, frames)
+  let cropMode: 'legacy' | 'standard' | undefined
+  if (record.cropMode !== undefined) {
+    if (record.cropMode !== 'legacy' && record.cropMode !== 'standard') {
+      throw new Error('Replay cropMode must be "legacy" or "standard".')
+    }
+    cropMode = record.cropMode
+  } else if (schemaVersion === 2) {
+    cropMode = 'standard'
+  }
+  const events = validateReplayEvents(record.events as readonly unknown[], {
+    maxFrames: frames,
+    schemaVersion,
+    maxJsonBytes: MAX_REPLAY_JSON_BYTES
+  })
   const checkpoints = validateCheckpoints(record.checkpoints, frames)
   const replay: InputReplay = {
-    schemaVersion: 1,
+    schemaVersion,
     id,
     ...(name !== undefined ? { name } : {}),
     createdAt,
@@ -565,13 +478,14 @@ function normalizeReplay(value: unknown): InputReplay {
     machine,
     videoStandard,
     ...(model !== undefined ? { model } : {}),
+    ...(cropMode !== undefined ? { cropMode } : {}),
     boundaryLine,
     start,
     frames,
     events,
     checkpoints
   }
-  const bytes = Buffer.byteLength(stableReplayJson(replay), 'utf8')
+  const bytes = Buffer.byteLength(serializeReplayCompact(replay), 'utf8')
   if (bytes > MAX_REPLAY_JSON_BYTES) {
     throw new Error('Input replay JSON exceeds the 16 MB limit.')
   }
@@ -582,8 +496,18 @@ export function validateInputReplay(value: unknown): InputReplay {
   return normalizeReplay(value)
 }
 
+/**
+ * Effective screen crop for a replay: old v1 manifests without cropMode use
+ * legacy compatibility, while v2 defaults to standard.
+ */
+export function effectiveReplayCropMode(
+  replay: Pick<InputReplay, 'schemaVersion' | 'cropMode'>
+): 'legacy' | 'standard' {
+  return replay.cropMode ?? (replay.schemaVersion === 2 ? 'standard' : 'legacy')
+}
+
 export function serializeInputReplay(replay: InputReplay): string {
-  return stableReplayJson(normalizeReplay(replay))
+  return serializeReplayCompact(normalizeReplay(replay))
 }
 
 export function parseInputReplayJson(input: string | Buffer): InputReplay {
@@ -617,44 +541,18 @@ export function orderReplayEvents(events: readonly ReplayEvent[]): ReplayEvent[]
       (left, right) =>
         left.frame - right.frame ||
         typeRank(left.type) - typeRank(right.type) ||
-        left.sequence - right.sequence
+        left.sequence - right.sequence ||
+        ((left as { repeatIndex?: number }).repeatIndex ?? 0) -
+          ((right as { repeatIndex?: number }).repeatIndex ?? 0)
     )
 }
 
 export function expandReplayTimeline(events: readonly ReplayEvent[]): ReplayTimelineEvent[] {
-  const expanded: ReplayTimelineEvent[] = events.map((event) => ({ ...event }))
-  const existingReleases = new Set(
-    events
-      .filter((event) => event.action === 'release')
-      .map((event) => `${event.frame}:${event.type}:${joystickKey(event)}:${keyKey(event)}`)
-  )
-  for (const event of events) {
-    if (event.action !== 'press' || event.frames === undefined) continue
-    const releaseFrame = event.frame + event.frames
-    const key = `${releaseFrame}:${event.type}:${joystickKey(event)}:${keyKey(event)}`
-    if (existingReleases.has(key)) continue
-    existingReleases.add(key)
-    const release: ReplayTimelineEvent = {
-      frame: releaseFrame,
-      sequence: event.sequence,
-      type: event.type,
-      ...(event.port !== undefined ? { port: event.port } : {}),
-      action: 'release',
-      ...(event.type === 'joystick' ? { mask: 0 } : {}),
-      ...(event.keys !== undefined ? { keys: [...event.keys] } : {}),
-      synthetic: true
-    }
-    expanded.push(release)
-  }
-  return orderReplayEvents(expanded) as ReplayTimelineEvent[]
-}
-
-function joystickKey(event: ReplayEvent): string {
-  return event.type === 'joystick' ? String(event.port ?? 2) : ''
-}
-
-function keyKey(event: ReplayEvent): string {
-  return event.type === 'keyboard' ? [...(event.keys ?? [])].sort().join(',') : ''
+  return expandReplayEvents(events, {
+    maxFrames: MAX_REPLAY_FRAMES,
+    schemaVersion: 1,
+    maxJsonBytes: MAX_REPLAY_JSON_BYTES
+  })
 }
 
 function lookupRegister(raw: Record<string, number>, name: string): number | undefined {
@@ -713,7 +611,13 @@ export function compareReplayCheckpoint(
     for (const name of Object.keys(checkpoint.registers).sort()) {
       const expected = checkpoint.registers[name] as number
       const value = lookupRegister(actualRegisters, name)
-      if (value !== expected) {
+      // VICE 3.9 sets FL bit 5 during undump even though snapshots do not
+      // store that bit; normalize only FL so all other register bits stay exact.
+      const matches =
+        name.toUpperCase() === 'FL'
+          ? value !== undefined && cpuFlagsEqual(expected, value)
+          : value === expected
+      if (!matches) {
         mismatches.push({
           frame: checkpoint.frame,
           checkpointIndex,
@@ -881,24 +785,21 @@ export async function writeReplayArtifact(
     const target = join(directory, `${id}.json`)
     await assertNoSymlinkPath(store.root, target, `Replay "${id}"`)
     const existing = await lstatIfExists(target)
-    if (existing) continue
+    if (existing) {
+      if (existing.isSymbolicLink()) {
+        throw new Error(`Replay "${id}" target is a symlink, which is not allowed.`)
+      }
+      continue
+    }
     const candidate: InputReplay = { ...validated, id }
     const text = serializeInputReplay(candidate)
     const data = Buffer.from(text, 'utf8')
-    const temporary = join(directory, `.${id}.json.tmp-${randomUUID()}`)
     try {
-      await writeFile(temporary, data, { mode: FILE_MODE, flag: 'wx' })
-      await chmod(temporary, FILE_MODE).catch(() => undefined)
-      try {
-        await installExclusiveFile(temporary, target, data)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
-        throw error
-      }
-    } finally {
-      await unlink(temporary).catch(() => undefined)
+      await writeProjectExport(store.root, `replays/${id}.json`, data, { overwrite: false })
+    } catch (error) {
+      if (error instanceof Error && /already exists/i.test(error.message)) continue
+      throw error
     }
-    await chmod(target, FILE_MODE).catch(() => undefined)
     return {
       replay: candidate,
       path: target,
@@ -984,24 +885,12 @@ export async function deleteReplayArtifact(
   return { id, path }
 }
 
-export interface ReplaySnapshotManifest {
-  name: string
-  file: string
-  bytes: number
-  sha256: string
-  createdAt: string
-  machine: MachineId
-  videoStandard: VideoStandard
-  model?: string
-  build?: BuildIdentity
-  loadingMethod?: 'prg' | 'hot_reload'
-  previousBuildId?: string
-}
+export type ReplaySnapshotManifest = SnapshotManifest
 
 export async function resolveReplaySnapshot(
   store: ArtifactStore,
   replay: InputReplay
-): Promise<{ path: string; sha256: string; manifest: ReplaySnapshotManifest }> {
+): Promise<{ path: string; sha256: string; manifest: ReplaySnapshotManifest; warnings: string[] }> {
   if (replay.start.kind !== 'snapshot') {
     throw new Error('Replay does not start from a snapshot.')
   }
@@ -1043,7 +932,13 @@ export async function resolveReplaySnapshot(
       cause: error
     })
   }
-  const manifest = parseReplaySnapshotManifest(manifestValue, ref)
+  const parsedManifest = parseSnapshotManifest(manifestValue, ref)
+  const manifest = parsedManifest.manifest
+  if (manifest.file !== basename(snapshotPath)) {
+    throw new Error(
+      `Replay snapshot manifest for "${ref}" file "${manifest.file}" does not match snapshot "${basename(snapshotPath)}".`
+    )
+  }
   const bytes = await readFile(snapshotPath)
   if (bytes.length !== manifest.bytes) {
     throw new Error(
@@ -1061,83 +956,7 @@ export async function resolveReplaySnapshot(
       `Replay snapshot "${ref}" SHA-256 ${sha256} does not match the replay snapshotSha256 ${replay.start.snapshotSha256}.`
     )
   }
-  return { path: snapshotPath, sha256, manifest }
-}
-
-function parseReplaySnapshotManifest(value: unknown, ref: string): ReplaySnapshotManifest {
-  const record = assertObject(value, `Replay snapshot manifest "${ref}"`)
-  const problems: string[] = []
-  if (record.schema !== 1) problems.push('schema must be 1')
-  if (typeof record.name !== 'string' || record.name.length === 0) {
-    problems.push('name must be a non-empty string')
-  }
-  if (typeof record.file !== 'string' || record.file.length === 0) {
-    problems.push('file must be a non-empty string')
-  }
-  if (!Number.isInteger(record.bytes) || (record.bytes as number) < 0) {
-    problems.push('bytes must be a non-negative integer')
-  }
-  if (typeof record.sha256 !== 'string' || !SHA256_PATTERN.test(record.sha256)) {
-    problems.push('sha256 must be 64 lowercase hexadecimal characters')
-  }
-  if (typeof record.createdAt !== 'string' || Number.isNaN(Date.parse(record.createdAt))) {
-    problems.push('createdAt must be a valid date')
-  }
-  if (typeof record.machine !== 'string' || !MACHINES.has(record.machine as MachineId)) {
-    problems.push('machine is not a supported machine ID')
-  }
-  if (
-    typeof record.videoStandard !== 'string' ||
-    !VIDEO_STANDARDS.has(record.videoStandard as VideoStandard)
-  ) {
-    problems.push('videoStandard must be PAL or NTSC')
-  }
-  let build: BuildIdentity | undefined
-  if (record.build !== undefined) {
-    try {
-      build = validateBuild(record.build)
-    } catch (error) {
-      problems.push(
-        `build is invalid: ${(error instanceof Error ? error.message : String(error)).replace(/[.!?]$/, '')}`
-      )
-    }
-  }
-  if (
-    record.loadingMethod !== undefined &&
-    record.loadingMethod !== 'prg' &&
-    record.loadingMethod !== 'hot_reload'
-  ) {
-    problems.push('loadingMethod must be "prg" or "hot_reload"')
-  }
-  if (
-    record.previousBuildId !== undefined &&
-    (typeof record.previousBuildId !== 'string' || !SHA256_PATTERN.test(record.previousBuildId))
-  ) {
-    problems.push('previousBuildId must be 64 lowercase hexadecimal characters')
-  }
-  if (record.model !== undefined && (typeof record.model !== 'string' || record.model === '')) {
-    problems.push('model must be a non-empty string when present')
-  }
-  if (problems.length > 0) {
-    throw new Error(`Replay snapshot manifest "${ref}" is invalid: ${problems.join('; ')}.`)
-  }
-  return {
-    name: record.name as string,
-    file: record.file as string,
-    bytes: record.bytes as number,
-    sha256: record.sha256 as string,
-    createdAt: record.createdAt as string,
-    machine: record.machine as MachineId,
-    videoStandard: record.videoStandard as VideoStandard,
-    ...(record.model !== undefined ? { model: record.model as string } : {}),
-    ...(build !== undefined ? { build } : {}),
-    ...(record.loadingMethod !== undefined
-      ? { loadingMethod: record.loadingMethod as 'prg' | 'hot_reload' }
-      : {}),
-    ...(record.previousBuildId !== undefined
-      ? { previousBuildId: record.previousBuildId as string }
-      : {})
-  }
+  return { path: snapshotPath, sha256, manifest, warnings: parsedManifest.warnings }
 }
 
 function decodeScreenshotDataUrl(dataUrl: string): Buffer {
@@ -1155,7 +974,8 @@ export interface ReplayCheckpointActual {
 
 async function captureCheckpoint(
   runtime: ReplayRuntime,
-  checkpoint: ReplayCheckpoint
+  checkpoint: ReplayCheckpoint,
+  cropMode: 'legacy' | 'standard'
 ): Promise<ReplayCheckpointActual> {
   const memory: Array<{ start: number; end: number; sha256: string }> = []
   for (const range of checkpoint.memory ?? []) {
@@ -1164,7 +984,7 @@ async function captureCheckpoint(
   }
   const actual: ReplayCheckpointActual = { frame: checkpoint.frame, memory }
   if (checkpoint.screenSha256 !== undefined) {
-    actual.screenSha256 = sha256Hex(await runtime.screenshot())
+    actual.screenSha256 = sha256Hex(await runtime.screenshot(cropMode))
   }
   if (checkpoint.registers !== undefined) {
     actual.registers = await runtime.registers()
@@ -1180,7 +1000,11 @@ export async function executeReplay(options: {
 }): Promise<ReplayExecutionSummary> {
   const replay = normalizeReplay(options.replay)
   const verify = options.verify === true
-  const timeline = expandReplayTimeline(replay.events)
+  const timeline = expandReplayEvents(replay.events, {
+    maxFrames: replay.frames,
+    schemaVersion: replay.schemaVersion === 2 ? 2 : 1,
+    maxJsonBytes: MAX_REPLAY_JSON_BYTES
+  })
   if (timeline.some((event) => event.type === 'keyboard')) {
     if (!options.keyboard || !options.keyboard.supported) {
       throw new Error(KEYBOARD_MATRIX_UNAVAILABLE_MESSAGE)
@@ -1244,7 +1068,11 @@ export async function executeReplay(options: {
 
       if (verify) {
         for (const entry of checkpointsByFrame.get(currentFrame) ?? []) {
-          const actual = await captureCheckpoint(options.runtime, entry.checkpoint)
+          const actual = await captureCheckpoint(
+            options.runtime,
+            entry.checkpoint,
+            effectiveReplayCropMode(replay)
+          )
           checkpointsChecked += 1
           mismatches.push(...compareReplayCheckpoint(entry.checkpoint, actual, entry.index))
         }
@@ -1319,11 +1147,18 @@ export interface ReplayTempSession {
   run(): Promise<void>
   registers(): Promise<ViceRegisterMap>
   readMemory(start: number, end: number, io?: boolean): Promise<number[]>
-  refreshScreenshot(): Promise<string>
+  refreshScreenshot(options?: { crop?: 'legacy' | 'standard' }): Promise<string>
   setCheckpoint(options: CheckpointOptions): Promise<number>
-  setCondition(checkpoint: number, expression: string): Promise<void>
+  createInternalCheckpoint?(
+    owner: InternalCheckpointOwner,
+    options: CheckpointOptions,
+    options2?: { rearmable?: boolean; meta?: Record<string, unknown> }
+  ): Promise<number>
+  deleteInternalCheckpoint?(checkpoint: number, owner: InternalCheckpointOwner): Promise<void>
   removeBreakpoint(checkpoint: number): Promise<void>
+  setCondition(checkpoint: number, expression: string): Promise<void>
   waitForStop(timeoutMs?: number): Promise<StopInfo>
+  runToEntry?(timeoutMs?: number): Promise<{ pc: number; registers: ViceRegisterMap }>
   step(): Promise<void>
   undumpSnapshot(path: string): Promise<number>
   getResource(name: string): Promise<ViceResource>
@@ -1612,6 +1447,7 @@ export async function createIsolatedReplayRuntime(options: {
   const timeoutMs = options.timeoutMs ?? replayFrameBudgetMs(replay.frames, profile)
   const model =
     options.snapshotPath !== undefined ? (replay.model ?? options.snapshotModel) : replay.model
+  const cropMode = effectiveReplayCropMode(replay)
   let started = false
   try {
     if (options.snapshotPath !== undefined) {
@@ -1620,6 +1456,7 @@ export async function createIsolatedReplayRuntime(options: {
         headless: true,
         textMonitor: false,
         videoStandard: replay.videoStandard === 'PAL' ? 'pal' : 'ntsc',
+        crop: cropMode,
         ...(model !== undefined ? { model } : {})
       })
       started = true
@@ -1632,6 +1469,7 @@ export async function createIsolatedReplayRuntime(options: {
         headless: true,
         textMonitor: false,
         videoStandard: replay.videoStandard === 'PAL' ? 'pal' : 'ntsc',
+        crop: cropMode,
         build: options.candidateBuild,
         buildStore: options.store,
         ...(runAddress !== undefined ? { runAddress, breakpointAddr: runAddress } : {}),
@@ -1640,8 +1478,12 @@ export async function createIsolatedReplayRuntime(options: {
       started = true
       const entryCheckpoint = session.checkpoint
       if (runAddress !== undefined && entryCheckpoint !== undefined) {
-        await waitForReplayEntryStop(session, entryCheckpoint, timeoutMs)
-        await session.removeBreakpoint(entryCheckpoint)
+        if (supportsRunToEntry(session)) {
+          await session.runToEntry(timeoutMs)
+        } else {
+          await waitForReplayEntryStop(session, entryCheckpoint, timeoutMs)
+          await deleteOwnedCheckpoint(session, 'entry', entryCheckpoint)
+        }
       } else {
         await session.run()
       }
@@ -1654,14 +1496,19 @@ export async function createIsolatedReplayRuntime(options: {
         return replayTiming(profile, stepperRef.current?.frame ?? 0, replay.boundaryLine, registers)
       },
       createBoundaryCheckpoint: () =>
-        session.setCheckpoint({
-          start: 0x0000,
-          end: 0xffff,
-          operation: 0x04,
-          stop: true,
-          enabled: true,
-          temporary: false
-        }),
+        createOwnedCheckpoint(
+          session,
+          'replay',
+          {
+            start: 0x0000,
+            end: 0xffff,
+            operation: 0x04,
+            stop: true,
+            enabled: true,
+            temporary: false
+          },
+          { rearmable: true }
+        ),
       setBoundary: (checkpoint, line) => session.setCondition(checkpoint, rasterCondition(line)),
       resumeAndWait: async (waitTimeout): Promise<FrameStop> => {
         const stop: StopInfo = await replayResumeAndWait(session, waitTimeout)
@@ -1671,7 +1518,7 @@ export async function createIsolatedReplayRuntime(options: {
           registers: stop.registers
         }
       },
-      deleteCheckpoint: (checkpoint) => session.removeBreakpoint(checkpoint),
+      deleteCheckpoint: (checkpoint) => deleteOwnedCheckpoint(session, 'replay', checkpoint),
       stepInstruction: () => session.step(),
       halt: async () => {
         await session.registers()
@@ -1732,7 +1579,10 @@ export async function createIsolatedReplayRuntime(options: {
         return Buffer.concat(chunks)
       },
       registers: () => session.registers(),
-      screenshot: async () => decodeScreenshotDataUrl(await session.refreshScreenshot()),
+      screenshot: async (crop) =>
+        decodeScreenshotDataUrl(
+          await session.refreshScreenshot(crop !== undefined ? { crop } : {})
+        ),
       releaseInputs: () => joystick.releaseAll()
     }
     return {
@@ -1866,8 +1716,13 @@ export class ReplayRecorder {
     this.createdAt = now.toISOString()
   }
 
-  get id(): string {
+  /** Requested base id before any collision suffix is assigned on write. */
+  get baseId(): string {
     return this.requestedId
+  }
+
+  get id(): string {
+    return this.baseId
   }
 
   get recordedAt(): string {
@@ -1993,7 +1848,7 @@ export class ReplayRecorder {
     ) {
       throw new Error('Keyboard replay action must be "set", "press" or "release".')
     }
-    const keys = validateKeys(observation.keys, 'Keyboard replay')
+    const keys = validateReplayKeys(observation.keys, 'Keyboard replay')
     const frame = this.relative(observation.frameBefore)
     const events: ReplayEvent[] = []
     if (observation.action === 'press') {
@@ -2077,6 +1932,7 @@ export class ReplayRecorder {
       machine: this.machine,
       videoStandard: this.videoStandard,
       ...(this.model !== undefined ? { model: this.model } : {}),
+      cropMode: 'standard',
       boundaryLine: this.boundaryLine,
       start: this.start,
       frames: effectiveFrames,

@@ -221,7 +221,10 @@ class ToolSession implements SidAnalyzerSession {
       pending.resolve({
         pc: 0x0810,
         checkpoint: this.entryCheckpoint,
-        registers: { PC: 0x0810, LIN: 0, CYC: 0 }
+        registers: { PC: 0x0810, LIN: 0, CYC: 0 },
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'entry'
       })
       return Promise.resolve()
     }
@@ -231,7 +234,10 @@ class ToolSession implements SidAnalyzerSession {
       pending.resolve({
         pc: 0x0810,
         checkpoint: 999,
-        registers: { PC: 0x0810, LIN: 0, CYC: 0 }
+        registers: { PC: 0x0810, LIN: 0, CYC: 0 },
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'foreign'
       })
       return Promise.resolve()
     }
@@ -242,7 +248,10 @@ class ToolSession implements SidAnalyzerSession {
     pending.resolve({
       pc: 0x0810,
       checkpoint: this.samplingCheckpoint,
-      registers: { PC: 0x0810, LIN: line, CYC: 0 }
+      registers: { PC: 0x0810, LIN: line, CYC: 0 },
+      seq: 0,
+      cause: 'checkpoint',
+      source: 'target-checkpoint'
     })
     return Promise.resolve()
   }
@@ -298,7 +307,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels,
     entryAddress: 0x0810,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '3.0.0'
+    serverVersion: '4.0.0'
   })
   const permissions = new Set<ToolPermission>(
     options.permissions ?? ['read', 'write', 'emulator-control', 'emulator-write']
@@ -321,7 +330,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       labels,
       entryAddress: 0x0810,
       createdAt: '2026-01-02T00:00:00.000Z',
-      serverVersion: '3.0.0'
+      serverVersion: '4.0.0'
     })
     await storeBuild(store, secondIdentity, secondPrg, labels)
   }
@@ -387,6 +396,20 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
   const recordSidAudio = vi.fn(
     async (_deps: AudioDeps, audioOptions: AudioRecordOptions): Promise<AudioRecordResult> => {
       if (options.audioError !== undefined) throw options.audioError
+      const frames = audioOptions.frames ?? 1
+      const nominalSampleFrames = Math.round((frames * 8000) / 50.125)
+      const recorded = {
+        sampleRate: 8000,
+        channels: 1,
+        seconds: 6 / 16000,
+        frames,
+        nominalSeconds: frames / 50.125,
+        sampleFrames: 3,
+        nominalSampleFrames,
+        preambleSamples: 3 - nominalSampleFrames,
+        snapshotUsed: _deps.snapshotPath,
+        warnings: ['actual-duration-differs-from-nominal']
+      }
       if (audioOptions.path !== undefined) {
         const target = join(
           projectDir,
@@ -395,25 +418,15 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
         mkdirSync(dirname(target), { recursive: true })
         writeFileSync(target, readFileSync(fixtureWav))
         return {
+          ...recorded,
           path: target,
-          seconds: audioOptions.frames !== undefined ? audioOptions.frames / 50.125 : 1,
-          frames: audioOptions.frames ?? 1,
-          sampleRate: 8000,
-          channels: 1,
-          bytes: readFileSync(fixtureWav).length,
-          snapshotUsed: _deps.snapshotPath,
-          warnings: []
+          bytes: 6
         }
       }
       return {
+        ...recorded,
         path: fixtureWav,
-        seconds: audioOptions.frames !== undefined ? audioOptions.frames / 50.125 : 1,
-        frames: audioOptions.frames ?? 1,
-        sampleRate: 8000,
-        channels: 1,
-        bytes: readFileSync(fixtureWav).length,
-        snapshotUsed: _deps.snapshotPath,
-        warnings: []
+        bytes: 6
       }
     }
   )
@@ -593,7 +606,7 @@ describe('sid_analyzer tool execution', () => {
     const result = await h.invoke({ target: 'isolated', frames: 1 })
     expect(result).toMatchObject({
       build: h.identity,
-      serverVersion: '3.0.0',
+      serverVersion: '4.0.0',
       machine: 'c64',
       videoStandard: 'PAL',
       model: '8580',
@@ -902,6 +915,13 @@ describe('sid_analyzer tool execution', () => {
       channels: number
       peak: number
       rms: number
+      seconds: number
+      frames: number
+      nominalSeconds: number
+      sampleFrames: number
+      nominalSampleFrames: number
+      preambleSamples: number
+      warnings: string[]
       analysis: { audioDerived: boolean; peak: number; rms: number; silent: boolean }
     }
     expect(audio.path).toBe(h.fixtureWav)
@@ -909,11 +929,19 @@ describe('sid_analyzer tool execution', () => {
     expect(audio.channels).toBe(1)
     expect(audio.peak).toBeCloseTo(1, 6)
     expect(audio.rms).toBeCloseTo(Math.sqrt((0 + 0.25 + 1) / 3), 6)
+    expect(audio.seconds).toBeCloseTo(6 / 16000, 12)
+    expect(audio.frames).toBe(51)
+    expect(audio.nominalSeconds).toBeCloseTo(51 / 50.125, 12)
+    expect(audio.sampleFrames).toBe(3)
+    expect(audio.nominalSampleFrames).toBe(Math.round((51 * 8000) / 50.125))
+    expect(audio.preambleSamples).toBe(3 - Math.round((51 * 8000) / 50.125))
+    expect(audio.warnings).toEqual(['actual-duration-differs-from-nominal'])
     expect(audio.analysis).toMatchObject({ audioDerived: true, silent: false })
     expect(audio.analysis.peak).toBeCloseTo(1, 6)
     expect(audio.analysis.rms).toBeCloseTo(Math.sqrt((0 + 0.25 + 1) / 3), 6)
     expect(JSON.stringify(result.audio)).toMatch(/audio-derived/i)
     expect((result.warnings as string[]).join(' ')).toMatch(/audio-derived/i)
+    expect((result.warnings as string[]).join(' ')).toMatch(/actual-duration-differs-from-nominal/)
     expect(h.wrappers[0]!.state).toBe('idle')
     expect(h.wrappers[0]!.stopCalls).toBe(1)
     expect(h.wrappers[0]!.removed).toEqual([99, 100])

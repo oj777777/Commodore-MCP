@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
@@ -38,6 +46,16 @@ const V3_TOOL_NAMES = [
   'performance_regression',
   'keyboard_matrix',
   'test_report'
+] as const
+
+const V4_TOOL_NAMES = [
+  'artifact',
+  'memory_checksum',
+  'memory_compare',
+  'run_frames',
+  'sid_compare',
+  'snapshot_fork',
+  'sprite_mux_check'
 ] as const
 
 interface RpcError {
@@ -222,7 +240,24 @@ describe('initialize lifecycle', () => {
     expect(server.initialized).toBe(true)
   })
 
-  test('advertises the canonical 3.0.0 serverInfo version on initialize', async () => {
+  test('awaits startup orphan cleanup on initialize and preserves user files', async () => {
+    const artifacts = join(root, 'artifacts')
+    mkdirSync(artifacts, { recursive: true })
+    const stale = join(artifacts, '.tmp-run-12345678-1234-4123-8123-123456789abc')
+    const user = join(artifacts, 'user.txt')
+    writeFileSync(stale, 'partial')
+    writeFileSync(user, 'keep')
+    const old = new Date('2020-01-01T00:00:00.000Z')
+    utimesSync(stale, old, old)
+
+    const { server } = makeServer()
+    const response = await initialize(server)
+    expect(response.error).toBeUndefined()
+    expect(existsSync(stale)).toBe(false)
+    expect(readFileSync(user, 'utf8')).toBe('keep')
+  })
+
+  test('advertises the canonical 4.0.0 serverInfo version on initialize', async () => {
     const { server } = makeServer({ version: CANONICAL_SERVER_VERSION })
     const response = await request(server, 'init-version', 'initialize', {
       protocolVersion: '2025-06-18'
@@ -230,7 +265,7 @@ describe('initialize lifecycle', () => {
 
     expect(response.error).toBeUndefined()
     expect(response.result).toMatchObject({
-      serverInfo: { name: SERVER_NAME, version: '3.0.0' }
+      serverInfo: { name: SERVER_NAME, version: '4.0.0' }
     })
   })
 
@@ -431,14 +466,14 @@ describe('tool registry wiring', () => {
     return tools.map((tool) => tool.name)
   }
 
-  test('lists all 55 registry tools when every permission is granted', async () => {
+  test('lists all 62 registry tools when every permission is granted', async () => {
     const registryNames = buildToolRegistry().map((tool) => tool.name)
     const names = await listedNames(ALL_PERMISSIONS)
 
-    expect(names).toHaveLength(55)
-    expect(new Set(names).size).toBe(55)
+    expect(names).toHaveLength(62)
+    expect(new Set(names).size).toBe(62)
     expect(new Set(names)).toEqual(new Set(registryNames))
-    for (const name of V3_TOOL_NAMES) {
+    for (const name of [...V3_TOOL_NAMES, ...V4_TOOL_NAMES]) {
       expect(names, name).toContain(name)
     }
   })
@@ -472,8 +507,18 @@ describe('tool registry wiring', () => {
     expect(readOnly).not.toContain('file_write')
     expect(readOnly).not.toContain('run')
     expect(readOnly).not.toContain('memory_write')
-    for (const name of ['input_replay', 'visual_regression', 'test_report']) {
+    for (const name of [
+      'input_replay',
+      'visual_regression',
+      'test_report',
+      'artifact',
+      'memory_checksum',
+      'memory_compare'
+    ]) {
       expect(readOnly, name).toContain(name)
+    }
+    for (const name of ['run_frames', 'snapshot_fork', 'sprite_mux_check', 'sid_compare']) {
+      expect(readOnly, name).not.toContain(name)
     }
     for (const name of [
       'gameplay_test',
@@ -494,13 +539,20 @@ describe('tool registry wiring', () => {
       'sprite_conflicts',
       'sid_analyzer',
       'performance_regression',
-      'keyboard_matrix'
+      'keyboard_matrix',
+      'run_frames',
+      'snapshot_fork',
+      'sprite_mux_check',
+      'sid_compare'
     ]) {
       expect(control, name).toContain(name)
     }
     expect(control).not.toContain('test_report')
     expect(control).not.toContain('visual_regression')
     expect(control).not.toContain('input_replay')
+    expect(control).not.toContain('artifact')
+    expect(control).not.toContain('memory_checksum')
+    expect(control).not.toContain('memory_compare')
   })
 
   test('batch_execute denied steps name the step, tool and enabling flags', async () => {
@@ -532,16 +584,24 @@ describe('tool registry wiring', () => {
     expect(payload.steps[1].error).toContain('--full or --agent')
   })
 
-  test('batch_execute rejects every new v3 tool without executing it', async () => {
+  test('batch_execute rejects every new v3 and non-allowlisted v4 tool without executing it', async () => {
     const { server } = makeServer({
       permissions: ALL_PERMISSIONS,
       tools: buildToolRegistry()
     })
     await initialize(server)
+    const blocked = [
+      ...V3_TOOL_NAMES,
+      'artifact',
+      'run_frames',
+      'snapshot_fork',
+      'sprite_mux_check',
+      'sid_compare'
+    ]
     const response = await request(server, 1, 'tools/call', {
       name: 'batch_execute',
       arguments: {
-        steps: V3_TOOL_NAMES.map((tool) => ({ tool })),
+        steps: blocked.map((tool) => ({ tool })),
         continueOnError: true
       }
     })
@@ -552,7 +612,7 @@ describe('tool registry wiring', () => {
       steps: Array<{ tool: string; ok: boolean; error?: string }>
       summary: { ok: number; failed: number }
     }
-    expect(payload.summary).toEqual({ ok: 0, failed: V3_TOOL_NAMES.length })
+    expect(payload.summary).toEqual({ ok: 0, failed: blocked.length })
     for (const [index, name] of V3_TOOL_NAMES.entries()) {
       expect(payload.steps[index]).toEqual({
         tool: name,
@@ -1208,6 +1268,71 @@ describe('cancellation', () => {
     const ping = await request(server, 1, 'ping')
     expect(ping.result).toEqual({})
   })
+
+  test('cancellation returns isError true with exact Run cancelled text after tool cleanup and next queued tool runs', async () => {
+    const order: string[] = []
+    let releaseCleanup: () => void = () => undefined
+    const cleanupGate = new Promise<void>((resolve) => {
+      releaseCleanup = resolve
+    })
+    let markStarted: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    let markAborted: () => void = () => undefined
+    const aborted = new Promise<void>((resolve) => {
+      markAborted = resolve
+    })
+    const tools = [
+      fakeTool({
+        name: 'abortable',
+        execute: async (_args, ctx) => {
+          order.push('first:start')
+          markStarted()
+          await new Promise<void>((resolve) => {
+            ctx.signal.addEventListener(
+              'abort',
+              () => {
+                order.push('first:abort')
+                markAborted()
+                void cleanupGate.then(() => {
+                  order.push('first:cleanup-done')
+                  resolve()
+                })
+              },
+              { once: true }
+            )
+          })
+          return { ok: true }
+        }
+      }),
+      fakeTool({
+        name: 'queued',
+        execute: async () => {
+          order.push('second:start')
+          return { ok: true }
+        }
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+
+    const first = request(server, 21, 'tools/call', { name: 'abortable', arguments: {} })
+    await started
+    const second = request(server, 22, 'tools/call', { name: 'queued', arguments: {} })
+    await notify(server, 'notifications/cancelled', { requestId: 21 })
+    await aborted
+
+    expect(order).toEqual(['first:start', 'first:abort'])
+    releaseCleanup()
+    const [firstResponse, secondResponse] = await Promise.all([first, second])
+
+    expect(order).toEqual(['first:start', 'first:abort', 'first:cleanup-done', 'second:start'])
+    expect(callResult(firstResponse).isError).toBe(true)
+    expect(firstText(firstResponse)).toBe('Run cancelled.')
+    expect(callResult(secondResponse).isError).toBeUndefined()
+    expect(JSON.parse(firstText(secondResponse))).toEqual({ ok: true })
+  })
 })
 
 describe('resources', () => {
@@ -1406,7 +1531,7 @@ function parseManualToolRows(manual: string): ManualToolRow[] {
 }
 
 describe('documentation', () => {
-  test('the manual covers all 55 tools, v2/v3 flags, artifacts, timing and the text-monitor bind address', () => {
+  test('the manual covers all 62 tools, v2/v3/v4 flags, artifacts, timing and the text-monitor bind address', () => {
     const manualPath = existsSync(join(process.cwd(), 'docs', 'mcp-manual.md'))
       ? join(process.cwd(), 'docs', 'mcp-manual.md')
       : join(process.cwd(), 'MANUAL.md')
@@ -1414,8 +1539,8 @@ describe('documentation', () => {
     const registry = buildToolRegistry()
 
     const rows = parseManualToolRows(manual)
-    expect(rows).toHaveLength(55)
-    expect(new Set(rows.map((row) => row.name)).size).toBe(55)
+    expect(rows).toHaveLength(62)
+    expect(new Set(rows.map((row) => row.name)).size).toBe(62)
     expect(new Map(rows.map((row) => [row.name, row.permission]))).toEqual(
       new Map(registry.map((tool) => [tool.name, tool.permission]))
     )
@@ -1438,13 +1563,13 @@ describe('documentation', () => {
     expect(manual).toContain('17,095')
     expect(manual).toContain('127.0.0.1')
     expect(manual).toContain('r pc=<addr>')
-    expect(manual).toContain('Version 3.0.0 ships **55 tools**')
+    expect(manual).toContain('Version 4.0.0 ships **62 tools**')
     expect(manual).not.toContain('45 tools')
     expect(manual).not.toContain('45-tool')
     expect(manual).not.toContain('unregistered until')
     expect(manual).not.toContain('registry wiring for the new v3')
-    expect(manual).toContain('commodore-studio-mcp --version\n# 3.0.0')
-    expect(manual).toContain('Version 3.0.0 tools are tested against VICE 3.9')
+    expect(manual).toContain('commodore-studio-mcp --version\n# 4.0.0')
+    expect(manual).toContain('Version 4.0.0 tools are tested against VICE 3.9')
     expect(manual).not.toContain('Version 2.0')
     expect(manual).toContain('equal_time')
     expect(manual).toContain('durationMs')
@@ -1462,12 +1587,12 @@ describe('documentation', () => {
   test('README guidance covers v2/v3 tools, flags, artifact paths and text-monitor limits', () => {
     const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8')
 
-    expect(readme).toContain('Version 3.0.0 exposes 55 tools')
+    expect(readme).toContain('Version 4.0.0 exposes 62 tools')
     expect(readme).not.toContain('Version 2.0')
     expect(readme).not.toContain('45 tools')
     expect(readme).not.toContain('45-tool')
-    expect(readme).toContain('55')
-    for (const name of V3_TOOL_NAMES) {
+    expect(readme).toContain('62')
+    for (const name of [...V3_TOOL_NAMES, ...V4_TOOL_NAMES]) {
       expect(readme, name).toContain(name)
     }
     for (const directory of ['builds/', 'replays/', 'reports/', 'benchmarks/']) {
@@ -1526,5 +1651,91 @@ describe('dispose', () => {
 
     await server.dispose()
     expect(viceCalls.stop).toBe(1)
+  })
+
+  test('dispose aborts in-flight tools awaits queue and disposes session', async () => {
+    const events: string[] = []
+    let releaseCleanup: () => void = () => undefined
+    const cleanupGate = new Promise<void>((resolve) => {
+      releaseCleanup = resolve
+    })
+    let markStarted: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    let markAborted: () => void = () => undefined
+    const aborted = new Promise<void>((resolve) => {
+      markAborted = resolve
+    })
+    const tools = [
+      fakeTool({
+        name: 'inflight',
+        execute: async (_args, ctx) => {
+          events.push('inflight:start')
+          markStarted()
+          await new Promise<void>((resolve) => {
+            ctx.signal.addEventListener(
+              'abort',
+              () => {
+                events.push('inflight:abort')
+                markAborted()
+                void cleanupGate.then(() => {
+                  events.push('inflight:cleanup-done')
+                  resolve()
+                })
+              },
+              { once: true }
+            )
+          })
+          return { ok: true }
+        }
+      }),
+      fakeTool({
+        name: 'queued',
+        execute: async () => {
+          events.push('queued:start')
+          return { ok: true }
+        }
+      })
+    ]
+    const vice = {
+      state: 'idle' as ViceSessionState,
+      async stop(): Promise<void> {
+        events.push('session:dispose')
+      }
+    } as unknown as ViceSession
+    const session = new McpSession({
+      projectDir,
+      headless: true,
+      permissions: READ_ONLY,
+      artifactDir: join(root, 'artifacts'),
+      vice
+    })
+    const server = new McpServer({ session, tools, version: SERVER_VERSION })
+    await initialize(server)
+
+    const first = request(server, 31, 'tools/call', { name: 'inflight', arguments: {} })
+    await started
+    const second = request(server, 32, 'tools/call', { name: 'queued', arguments: {} })
+    const disposing = server.dispose()
+    await aborted
+
+    expect(events).toEqual(['inflight:start', 'inflight:abort'])
+    releaseCleanup()
+    await disposing
+    const [firstResponse, secondResponse] = await Promise.all([first, second])
+
+    expect(events).toEqual([
+      'inflight:start',
+      'inflight:abort',
+      'inflight:cleanup-done',
+      'session:dispose'
+    ])
+    expect(callResult(firstResponse).isError).toBe(true)
+    expect(firstText(firstResponse)).toBe('Run cancelled.')
+    expect(callResult(secondResponse).isError).toBe(true)
+    expect(firstText(secondResponse)).toBe('Run cancelled.')
+    await server.dispose()
+    expect(events.filter((event) => event === 'session:dispose')).toHaveLength(1)
   })
 })

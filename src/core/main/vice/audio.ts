@@ -2,12 +2,19 @@
 import { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
-import { basename, dirname, extname, join } from 'node:path'
+import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, extname, join } from 'node:path'
 import type { MachineId } from '../../shared/types'
 import type { ArtifactStore } from './artifacts'
 import type { ViceClient, ViceRegisterMap } from './client'
+import { SID_MODELS, type SidModel } from './cpuFlags'
+import {
+  InternalCheckpointRegistry,
+  createClientInternalCheckpoint,
+  deleteClientInternalCheckpoint
+} from './checkpoints'
 import { rasterCondition } from './conditions'
+import { artifactTempName } from './projectExport'
 import {
   frameBoundaryFor,
   machineProfile,
@@ -41,6 +48,17 @@ export interface AudioRecordOptions {
   path?: string
 }
 
+/** Options for one fresh PRG-build SID recording (sid_compare). */
+export interface SidPrgAudioOptions {
+  prgPath: string
+  runAddress: number
+  machine: MachineId
+  videoStandard: 'PAL' | 'NTSC'
+  sidModel: '6581' | '8580' | '8580-digiboost'
+  frames: number
+  path?: string
+}
+
 /** Injection seams and context for a temporary recording process. */
 export interface AudioDeps {
   machine: MachineId
@@ -51,20 +69,35 @@ export interface AudioDeps {
   store: ArtifactStore
   /** Optional VICE -model from a snapshot manifest. */
   model?: string
+  /** Optional SID chip model passed to VICE as `-sidmodel` after `-model`. */
+  sidModel?: SidModel
   /** Test seam for the per-stop wait; defaults to 10 seconds. */
   stopTimeoutMs?: number
   /** Test seam for waiting for the child after graceful Quit; defaults to 10 seconds. */
   quitTimeoutMs?: number
+  /** Optional cooperative cancellation for the fresh PRG recorder. */
+  signal?: AbortSignal
 }
 
 /** Metadata for one stored WAV recording. */
 export interface AudioRecordResult {
   path: string
+  /** Actual WAV data duration: data bytes divided by the WAV byte rate. */
   seconds: number
+  /** Requested whole frames. */
   frames: number
+  /** Nominal duration: requested frames divided by the profile refresh rate. */
+  nominalSeconds: number
   sampleRate: number
   channels: number
+  /** WAV data chunk size in bytes. */
   bytes: number
+  /** Actual sample frames: data bytes divided by channels times bytes per sample. */
+  sampleFrames: number
+  /** Nominal sample frames: round(frames * sampleRate / refreshHz). */
+  nominalSampleFrames: number
+  /** Audio preamble samples: sampleFrames - nominalSampleFrames. */
+  preambleSamples: number
   snapshotUsed: string
   warnings: string[]
 }
@@ -197,7 +230,7 @@ function resolveOutputPath(store: ArtifactStore, requested: string | undefined):
 
 /** A unique same-directory file so VICE never writes over a user's output. */
 function temporaryAudioPath(finalPath: string): string {
-  return join(dirname(finalPath), `.${basename(finalPath)}.tmp-${randomUUID()}.wav`)
+  return join(dirname(finalPath), artifactTempName('tmp', '.wav'))
 }
 
 /**
@@ -448,7 +481,7 @@ export function validateWav(buffer: Buffer): {
  * emit the register snapshot and the breakpoint event in the same socket tick,
  * so the listeners stay armed until the next setImmediate has seen both.
  */
-function waitForStop(client: ViceClient, timeoutMs: number): StopWaiter {
+function waitForStop(client: ViceClient, timeoutMs: number, signal?: AbortSignal): StopWaiter {
   let registers: ViceRegisterMap = {}
   let checkpoint: number | undefined
   let settled = false
@@ -459,6 +492,10 @@ function waitForStop(client: ViceClient, timeoutMs: number): StopWaiter {
     client.removeListener('stopped', onStopped)
     client.removeListener('breakpointHit', onHit)
     client.removeListener('disconnected', onDisconnected)
+    signal?.removeEventListener('abort', onAbort)
+  }
+  const onAbort = (): void => {
+    fail(new Error('SID PRG recording was cancelled.'))
   }
   const finish = (): void => {
     if (settled) return
@@ -501,6 +538,11 @@ function waitForStop(client: ViceClient, timeoutMs: number): StopWaiter {
   client.on('stopped', onStopped)
   client.on('breakpointHit', onHit)
   client.on('disconnected', onDisconnected)
+  if (signal?.aborted) {
+    onAbort()
+  } else {
+    signal?.addEventListener('abort', onAbort, { once: true })
+  }
 
   return {
     promise,
@@ -509,8 +551,12 @@ function waitForStop(client: ViceClient, timeoutMs: number): StopWaiter {
 }
 
 /** Resume and wait for the armed checkpoint's raster condition. */
-async function runToBoundary(client: ViceClient, timeoutMs: number): Promise<StopInfo> {
-  const waiter = waitForStop(client, timeoutMs)
+async function runToBoundary(
+  client: ViceClient,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<StopInfo> {
+  const waiter = waitForStop(client, timeoutMs, signal)
   try {
     await client.run()
   } catch (error) {
@@ -559,6 +605,7 @@ export async function recordSidAudio(
   let child: ChildProcess | undefined
   let client: ViceClient | undefined
   let checkpoint: number | undefined
+  const internalCheckpoints = new InternalCheckpointRegistry()
 
   try {
     await mkdir(dirname(outputPath), { recursive: true, mode: 0o700 })
@@ -569,7 +616,8 @@ export async function recordSidAudio(
       soundDevice: 'wav',
       soundArg: temporaryPath,
       videoStandard: deps.videoStandard === 'PAL' ? 'pal' : 'ntsc',
-      ...(deps.model !== undefined ? { model: deps.model } : {})
+      ...(deps.model !== undefined ? { model: deps.model } : {}),
+      ...(deps.sidModel !== undefined ? { sidModel: deps.sidModel } : {})
     })
     child = spawned.child
     client = await deps.connect(spawned.port)
@@ -578,16 +626,22 @@ export async function recordSidAudio(
 
     let operationFailure: unknown
     try {
-      checkpoint = await client.setCheckpoint({
-        start: 0x0000,
-        end: 0xffff,
-        // OP 4 is an execution checkpoint. Not temporary: VICE 3.9 deletes a
-        // temporary checkpoint on its first hit.
-        operation: 0x04,
-        stop: true,
-        enabled: true,
-        temporary: false
-      })
+      checkpoint = await createClientInternalCheckpoint(
+        client,
+        internalCheckpoints,
+        'audio',
+        {
+          start: 0x0000,
+          end: 0xffff,
+          // OP 4 is an execution checkpoint. Not temporary: VICE 3.9 deletes a
+          // temporary checkpoint on its first hit.
+          operation: 0x04,
+          stop: true,
+          enabled: true,
+          temporary: false
+        },
+        { rearmable: true }
+      )
 
       // Align once without counting a frame, unless the CPU is already on the
       // boundary line.
@@ -615,7 +669,7 @@ export async function recordSidAudio(
     let cleanupFailure: unknown
     if (checkpoint !== undefined) {
       try {
-        await client.deleteCheckpoint(checkpoint)
+        await deleteClientInternalCheckpoint(client, internalCheckpoints, checkpoint, 'audio')
       } catch (error) {
         cleanupFailure = error
       }
@@ -652,11 +706,18 @@ export async function recordSidAudio(
 
     const wav = parseWav(await readFile(temporaryPath))
     const actualSeconds = wav.bytes / wav.byteRate
-    const expectedSeconds = frames / refreshHz
-    if (actualSeconds < expectedSeconds * SHORT_RECORDING_RATIO) {
+    const nominalSeconds = frames / refreshHz
+    const sampleFrames = wav.bytes / (wav.channels * (wav.bitsPerSample / 8))
+    const nominalSampleFrames = Math.round((frames * wav.sampleRate) / refreshHz)
+    const preambleSamples = sampleFrames - nominalSampleFrames
+    const warnings: string[] = []
+    if (Math.abs(actualSeconds - nominalSeconds) > 1 / refreshHz) {
+      warnings.push('actual-duration-differs-from-nominal')
+    }
+    if (actualSeconds < nominalSeconds * SHORT_RECORDING_RATIO) {
       throw new Error(
         `The WAV recording is too short (${actualSeconds.toFixed(3)} s) for the requested ` +
-          `${expectedSeconds.toFixed(3)} s; VICE did not start the SID audio stream.`
+          `${nominalSeconds.toFixed(3)} s; VICE did not start the SID audio stream.`
       )
     }
     if (actualSeconds > MAX_SECONDS + LONG_RECORDING_MARGIN_SECONDS) {
@@ -669,19 +730,377 @@ export async function recordSidAudio(
     await replaceFile(temporaryPath, outputPath)
     return {
       path: outputPath,
-      seconds: frames / refreshHz,
+      seconds: actualSeconds,
       frames,
+      nominalSeconds,
       sampleRate: wav.sampleRate,
       channels: wav.channels,
       bytes: wav.bytes,
+      sampleFrames,
+      nominalSampleFrames,
+      preambleSamples,
       snapshotUsed: deps.snapshotPath,
-      warnings: []
+      warnings
     }
   } catch (error) {
     if (child !== undefined) await terminateChild(child).catch(() => undefined)
     // Only the temporary output belongs to this call; a pre-existing final
     // path must survive every failure mode.
     await rm(temporaryPath, { force: true }).catch(() => undefined)
+    throw error
+  }
+}
+
+function scratchAddressFor(loadAddress: number, end: number): number {
+  const candidates = [0x033c, 0x02a0, 0x0370, 0x0388, 0x03c0, 0x03f0, 0x03f8]
+  for (const candidate of candidates) {
+    if (candidate + 2 < loadAddress || candidate >= end) return candidate
+  }
+  throw new Error(
+    'Could not find a safe 3-byte RAM scratch address for deterministic PRG audio entry alignment.'
+  )
+}
+
+/**
+ * VICE starts writing the WAV at process start, so boot duration leaves a
+ * variable leading prefix before the requested boundary-aligned frames. Keep
+ * only the final requested nominal sample frames after the sound-rate phase
+ * reset so same-model WAV hashes are stable across host load while the audio
+ * remains VICE-derived and the standard WAV header/finalisation path is kept.
+ */
+function canonicalPrgWav(buffer: Buffer, wav: WavInfo, nominalSampleFrames: number): Buffer {
+  const sampleFrames = wav.bytes / wav.blockAlign
+  if (sampleFrames <= nominalSampleFrames) return buffer
+  const dropFrames = sampleFrames - nominalSampleFrames
+  const start = wav.dataOffset + dropFrames * wav.blockAlign
+  const data = buffer.subarray(start, wav.dataOffset + wav.bytes)
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0, 'ascii')
+  header.writeUInt32LE(36 + data.length, 4)
+  header.write('WAVE', 8, 'ascii')
+  header.write('fmt ', 12, 'ascii')
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(PCM_FORMAT, 20)
+  header.writeUInt16LE(wav.channels, 22)
+  header.writeUInt32LE(wav.sampleRate, 24)
+  header.writeUInt32LE(wav.byteRate, 28)
+  header.writeUInt16LE(wav.blockAlign, 32)
+  header.writeUInt16LE(wav.bitsPerSample, 34)
+  header.write('data', 36, 'ascii')
+  header.writeUInt32LE(data.length, 40)
+  return Buffer.concat([header, data])
+}
+
+interface ValidatedPrgAudio {
+  bytes: Buffer
+  loadAddress: number
+  payload: Buffer
+  end: number
+  frames: number
+  refreshHz: number
+  boundaryLine: number
+}
+
+async function validatePrgAudioOptions(options: SidPrgAudioOptions): Promise<ValidatedPrgAudio> {
+  if (options.machine !== 'c64') {
+    throw new Error(
+      `SID PRG recording is only supported on c64; verified PRG entry is not supported on ${options.machine}.`
+    )
+  }
+  if (options.videoStandard !== 'PAL' && options.videoStandard !== 'NTSC') {
+    throw new Error('SID PRG recording videoStandard must be "PAL" or "NTSC".')
+  }
+  if (!(SID_MODELS as readonly string[]).includes(options.sidModel)) {
+    throw new Error(`SID PRG recording sidModel must be one of ${SID_MODELS.join(', ')}.`)
+  }
+  if (
+    !Number.isInteger(options.runAddress) ||
+    options.runAddress < 0 ||
+    options.runAddress > 0xffff
+  ) {
+    throw new Error('SID PRG recording runAddress must be an integer between 0 and 65535.')
+  }
+  if (!Number.isInteger(options.frames) || options.frames < 1 || options.frames > 1800) {
+    throw new Error('SID PRG recording frames must be an integer between 1 and 1800.')
+  }
+  if (typeof options.prgPath !== 'string' || options.prgPath.length === 0) {
+    throw new Error('SID PRG recording requires a non-empty prgPath.')
+  }
+  if (options.prgPath.includes('\0')) {
+    throw new Error('SID PRG recording prgPath must not contain NUL bytes.')
+  }
+  const profile = machineProfile(options.machine, options.videoStandard)
+  if (!profile.supportsSid || profile.refreshHz === null) {
+    throw new Error(
+      `SID PRG recording is only supported on c64; verified PRG entry is not supported on ${options.machine}.`
+    )
+  }
+  let info: Awaited<ReturnType<typeof lstat>>
+  try {
+    info = await lstat(options.prgPath)
+  } catch (error) {
+    throw new Error(`Could not read the PRG at "${options.prgPath}" for SID audio.`, {
+      cause: error
+    })
+  }
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new Error(
+      `The PRG at "${options.prgPath}" is a symlink or not a regular file; use a verified PRG copy.`
+    )
+  }
+  let bytes: Buffer
+  try {
+    bytes = await readFile(options.prgPath)
+  } catch (error) {
+    throw new Error(`Could not read the PRG at "${options.prgPath}" for SID audio.`, {
+      cause: error
+    })
+  }
+  if (bytes.length < 3) {
+    throw new Error('The PRG is too short to contain a load address and program payload.')
+  }
+  const loadAddress = bytes.readUInt16LE(0)
+  const payload = bytes.subarray(2)
+  const end = loadAddress + payload.length
+  if (end > 0x10000) {
+    throw new Error('The PRG payload overflows the 16-bit address space.')
+  }
+  if (options.runAddress < loadAddress || options.runAddress >= end) {
+    throw new Error(
+      `The PRG entry runAddress $${options.runAddress.toString(16).padStart(4, '0')} is outside the loaded PRG range $${loadAddress.toString(16).padStart(4, '0')}-$${(end - 1).toString(16).padStart(4, '0')}.`
+    )
+  }
+  return {
+    bytes,
+    loadAddress,
+    payload,
+    end,
+    frames: options.frames,
+    refreshHz: profile.refreshHz,
+    boundaryLine: frameBoundaryFor(profile)
+  }
+}
+
+/**
+ * Record a fresh isolated PRG run to a WAV with the requested SID model. The
+ * child is spawned with `-model <machine>` before `-sidmodel <id>`, never
+ * loads a snapshot, and reuses the snapshot recorder's deterministic boundary
+ * alignment, graceful VICE quit and WAV validation path.
+ */
+export async function recordSidAudioFromPrg(
+  deps: AudioDeps,
+  options: SidPrgAudioOptions
+): Promise<AudioRecordResult> {
+  if (deps.signal?.aborted) throw new Error('SID PRG recording was cancelled.')
+  const validated = await validatePrgAudioOptions(options)
+  if (deps.signal?.aborted) throw new Error('SID PRG recording was cancelled.')
+  const scratchAddress = scratchAddressFor(validated.loadAddress, validated.end)
+  const outputPath = resolveOutputPath(deps.store, options.path)
+  const temporaryPath = temporaryAudioPath(outputPath)
+  const stopTimeoutMs = deps.stopTimeoutMs ?? STOP_TIMEOUT_MS
+  const quitTimeoutMs = deps.quitTimeoutMs ?? QUIT_TIMEOUT_MS
+
+  let child: ChildProcess | undefined
+  let client: ViceClient | undefined
+  let checkpoint: number | undefined
+  const internalCheckpoints = new InternalCheckpointRegistry()
+  const warnings: string[] = []
+
+  try {
+    await mkdir(dirname(outputPath), { recursive: true, mode: 0o700 })
+
+    const spawned = await deps.spawnVice({
+      machine: options.machine,
+      headless: true,
+      soundDevice: 'wav',
+      soundArg: temporaryPath,
+      videoStandard: options.videoStandard === 'PAL' ? 'pal' : 'ntsc',
+      model: options.machine,
+      sidModel: options.sidModel
+    })
+    child = spawned.child
+    client = await deps.connect(spawned.port)
+    if (typeof client.reset === 'function') await client.reset()
+    if (typeof client.setResource === 'function') {
+      try {
+        await client.setResource('Sound', 0)
+        await client.setResource('SoundSampleRate', 44100)
+        await client.setResource('SoundSampleRate', 48000)
+        await client.setResource('Sound', 1)
+      } catch {
+        warnings.push('sound-rate-reset-unavailable')
+        await client.setResource('Sound', 1).catch(() => undefined)
+      }
+    }
+    await client.memSet(validated.loadAddress, validated.payload)
+    await client.memSet(
+      scratchAddress,
+      Buffer.from([0x4c, scratchAddress & 0xff, (scratchAddress >> 8) & 0xff])
+    )
+    await client.setRegisters({ PC: scratchAddress, SP: 0xfd, FL: 0x24 })
+
+    let operationFailure: unknown
+    try {
+      checkpoint = await createClientInternalCheckpoint(
+        client,
+        internalCheckpoints,
+        'audio',
+        {
+          start: 0x0000,
+          end: 0xffff,
+          operation: 0x04,
+          stop: true,
+          enabled: true,
+          temporary: false
+        },
+        { rearmable: true }
+      )
+
+      const line = registerLine(await client.getRegisters())
+      if (line !== validated.boundaryLine) {
+        await client.setCondition(checkpoint, rasterCondition(validated.boundaryLine))
+        assertOwnCheckpoint(await runToBoundary(client, stopTimeoutMs, deps.signal), checkpoint)
+      }
+      await client.setRegisters({ PC: options.runAddress, SP: 0xfd, FL: 0x24 })
+
+      for (let index = 0; index < validated.frames; index += 1) {
+        await client.setCondition(checkpoint, rasterCondition(validated.boundaryLine - 1))
+        assertOwnCheckpoint(await runToBoundary(client, stopTimeoutMs, deps.signal), checkpoint)
+
+        await client.setCondition(checkpoint, rasterCondition(validated.boundaryLine))
+        assertOwnCheckpoint(await runToBoundary(client, stopTimeoutMs, deps.signal), checkpoint)
+      }
+    } catch (error) {
+      operationFailure = error
+    }
+
+    let cleanupFailure: unknown
+    if (checkpoint !== undefined) {
+      const toDelete = checkpoint
+      checkpoint = undefined
+      try {
+        await deleteClientInternalCheckpoint(client, internalCheckpoints, toDelete, 'audio')
+      } catch (error) {
+        cleanupFailure = error
+      }
+    }
+    if (operationFailure !== undefined && cleanupFailure !== undefined) {
+      const original =
+        operationFailure instanceof Error ? operationFailure : new Error(String(operationFailure))
+      const cleanupMessage =
+        cleanupFailure instanceof Error ? cleanupFailure.message : String(cleanupFailure)
+      throw new Error(`${original.message} Cleanup failed: ${cleanupMessage}`, {
+        cause: original
+      })
+    }
+    if (operationFailure !== undefined) throw operationFailure
+    if (cleanupFailure !== undefined) throw cleanupFailure
+
+    await client.quitVice()
+    client = undefined
+    const exitedNaturally = await waitForChildExit(child, quitTimeoutMs)
+    if (!exitedNaturally) {
+      await terminateChild(child)
+      child = undefined
+      throw new Error(
+        `VICE did not exit within ${quitTimeoutMs} ms after the graceful quit command; ` +
+          'the recording may be incomplete.'
+      )
+    }
+    child = undefined
+
+    let size: number
+    try {
+      size = (await stat(temporaryPath)).size
+    } catch (error) {
+      throw new Error(`VICE did not write the recording to ${temporaryPath}.`, { cause: error })
+    }
+    if (size > MAX_AUDIO_BYTES) {
+      throw new Error(`The WAV recording is ${size} bytes; recordings are capped at 100 MB.`)
+    }
+
+    const rawBuffer = await readFile(temporaryPath)
+    const rawWav = parseWav(rawBuffer)
+    const rawActualSeconds = rawWav.bytes / rawWav.byteRate
+    const nominalSeconds = validated.frames / validated.refreshHz
+    if (rawActualSeconds < nominalSeconds * SHORT_RECORDING_RATIO) {
+      throw new Error(
+        `The WAV recording is too short (${rawActualSeconds.toFixed(3)} s) for the requested ` +
+          `${nominalSeconds.toFixed(3)} s; VICE did not start the SID audio stream.`
+      )
+    }
+    if (rawActualSeconds > MAX_SECONDS + LONG_RECORDING_MARGIN_SECONDS) {
+      throw new Error(
+        `The WAV recording is too long (${rawActualSeconds.toFixed(1)} s); the limit is ` +
+          `${MAX_SECONDS + LONG_RECORDING_MARGIN_SECONDS} seconds.`
+      )
+    }
+    const nominalSampleFramesForRaw = Math.round(
+      (validated.frames * rawWav.sampleRate) / validated.refreshHz
+    )
+    const canonicalBuffer = canonicalPrgWav(rawBuffer, rawWav, nominalSampleFramesForRaw)
+    if (canonicalBuffer !== rawBuffer) {
+      await writeFile(temporaryPath, canonicalBuffer, { mode: 0o600 })
+    }
+    const wav = parseWav(canonicalBuffer)
+    const actualSeconds = wav.bytes / wav.byteRate
+    const sampleFrames = wav.bytes / (wav.channels * (wav.bitsPerSample / 8))
+    const nominalSampleFrames = Math.round(
+      (validated.frames * wav.sampleRate) / validated.refreshHz
+    )
+    const preambleSamples = sampleFrames - nominalSampleFrames
+    if (Math.abs(actualSeconds - nominalSeconds) > 1 / validated.refreshHz) {
+      warnings.push('actual-duration-differs-from-nominal')
+    }
+
+    await replaceFile(temporaryPath, outputPath)
+    return {
+      path: outputPath,
+      seconds: actualSeconds,
+      frames: validated.frames,
+      nominalSeconds,
+      sampleRate: wav.sampleRate,
+      channels: wav.channels,
+      bytes: wav.bytes,
+      sampleFrames,
+      nominalSampleFrames,
+      preambleSamples,
+      snapshotUsed: '',
+      warnings
+    }
+  } catch (error) {
+    const cleanupIssues: string[] = []
+    if (client !== undefined && checkpoint !== undefined) {
+      try {
+        await deleteClientInternalCheckpoint(client, internalCheckpoints, checkpoint, 'audio')
+      } catch (cleanupError) {
+        cleanupIssues.push(
+          `remove audio checkpoint: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+        )
+      }
+    }
+    if (child !== undefined) {
+      try {
+        await terminateChild(child)
+      } catch (cleanupError) {
+        cleanupIssues.push(
+          `terminate temporary VICE child: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+        )
+      }
+    }
+    try {
+      await rm(temporaryPath, { force: true })
+    } catch (cleanupError) {
+      cleanupIssues.push(
+        `remove temporary WAV: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+      )
+    }
+    if (cleanupIssues.length > 0) {
+      const original = error instanceof Error ? error.message : String(error)
+      throw new Error(`${original} Cleanup failed: ${cleanupIssues.join('; ')}`, {
+        cause: error
+      })
+    }
     throw error
   }
 }

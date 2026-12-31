@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import type { CheckpointOptions } from '../core/main/vice/client'
 import type { ViceSession } from '../core/main/vice/session'
 import { VICE_SESSION_EVENT } from '../core/main/vice/session'
-import type { ViceSessionState } from '../core/shared/types'
+import { NO_VICE_SESSION_MESSAGE, SESSION_NOT_STOPPED_MESSAGE } from '../core/main/vice/sessionErrors'
+import type {
+  ViceBreakpoint,
+  ViceSessionState,
+  ViceStateEvent,
+  ViceStopInfo,
+  ViceWatchpoint
+} from '../core/shared/types'
 import {
   RUN_UNTIL_DEFAULT_MS,
   RUN_UNTIL_MAX_MS,
@@ -17,6 +27,13 @@ import {
 
 type RegisterMap = Record<string, number>
 
+interface FakeInternalRecord {
+  id: number
+  owner: string
+  options: CheckpointOptions
+  meta: Record<string, unknown>
+}
+
 /**
  * EventEmitter fake for a stopped ViceSession. It records when `run()` is
  * called relative to listener registration so the run-until ordering test can
@@ -25,16 +42,49 @@ type RegisterMap = Record<string, number>
 class FakeVice extends EventEmitter {
   state: ViceSessionState = 'stopped'
   lastRegisters?: RegisterMap
+  breakpoints: ViceBreakpoint[] = []
+  watchpoints: ViceWatchpoint[] = []
+  readonly internal = new Map<number, FakeInternalRecord>()
+  readonly deletedInternal: Array<{ id: number; owner: string }> = []
   runCalls = 0
   registerCalls = 0
+  pauseCalls = 0
   listenerCountAtRun: number | null = null
-  runBody: () => Promise<void> = async () => undefined
+  runBody: (fake: FakeVice) => Promise<void> | void = () => undefined
   registersBody: () => Promise<RegisterMap> = async () => ({ PC: 0x1234 })
+  private nextInternalId = 100
+  private seq = 0
+
+  get live(): boolean {
+    return this.state === 'running' || this.state === 'stopped'
+  }
+
+  async createInternalCheckpoint(
+    owner: string,
+    options: CheckpointOptions,
+    options2: { rearmable?: boolean; meta?: Record<string, unknown> } = {}
+  ): Promise<number> {
+    const id = this.nextInternalId
+    this.nextInternalId += 1
+    this.internal.set(id, { id, owner, options, meta: options2.meta ?? {} })
+    return id
+  }
+
+  async deleteInternalCheckpoint(id: number, owner: string): Promise<void> {
+    const record = this.internal.get(id)
+    if (!record) throw new Error(`Internal checkpoint ${id} is not registered.`)
+    if (record.owner !== owner) {
+      throw new Error(`Internal checkpoint ${id} belongs to owner "${record.owner}".`)
+    }
+    this.internal.delete(id)
+    this.deletedInternal.push({ id, owner })
+  }
 
   async run(): Promise<void> {
     this.runCalls += 1
     this.listenerCountAtRun = this.listenerCount(VICE_SESSION_EVENT)
-    await this.runBody()
+    this.state = 'running'
+    await this.runBody(this)
   }
 
   async registers(): Promise<RegisterMap> {
@@ -42,8 +92,49 @@ class FakeVice extends EventEmitter {
     return this.registersBody()
   }
 
+  async pause(): Promise<void> {
+    this.pauseCalls += 1
+    if (this.state !== 'running') return
+    this.lastRegisters = await this.registersBody()
+    this.state = 'stopped'
+  }
+
+  latestRunUntilInternal(): FakeInternalRecord | undefined {
+    return [...this.internal.values()].filter((record) => record.owner === 'run_until').at(-1)
+  }
+
+  emitCheckpointStop(
+    checkpoint: number,
+    pc: number,
+    registers: RegisterMap,
+    checkpointKind: NonNullable<ViceStopInfo['checkpointKind']>,
+    source: ViceStopInfo['source']
+  ): void {
+    const fullRegisters = { ...registers, PC: pc }
+    this.emitStopped(fullRegisters, {
+      seq: ++this.seq,
+      pc,
+      registers: fullRegisters,
+      checkpoint,
+      checkpointKind,
+      cause: 'checkpoint',
+      source
+    })
+  }
+
+  emitStopped(registers?: RegisterMap, stopInfo?: ViceStopInfo): void {
+    this.state = 'stopped'
+    if (registers) this.lastRegisters = registers
+    const event: ViceStateEvent = {
+      state: 'stopped',
+      ...(registers ? { registers } : {}),
+      ...(stopInfo ? { stopInfo } : {})
+    }
+    this.emit(VICE_SESSION_EVENT, event)
+  }
+
   stopAt(registers?: RegisterMap): void {
-    this.emit(VICE_SESSION_EVENT, { state: 'stopped', registers })
+    this.emitStopped(registers)
   }
 }
 
@@ -155,8 +246,7 @@ describe('screenText', () => {
 
       expect(fake.reads).toEqual([{ start: base, end: base + cols * rows - 1, io: false }])
       expect(lines).toHaveLength(rows)
-      expect(lines.every((line) => line.length === cols)).toBe(true)
-      expect(text.endsWith('\n')).toBe(false)
+      expect(lines.every((line) => line.length <= cols && line === line.trimEnd())).toBe(true)
     }
   )
 
@@ -168,8 +258,8 @@ describe('screenText', () => {
     const fake = new FakeMemoryVice((start, end) => cells.slice(start - 0x0400, end - 0x0400 + 1))
     const text = await screenText(asMemoryVice(fake), 'c64')
     const lines = text.split('\n')
-    expect(lines[0]).toBe(`HELLO${' '.repeat(35)}`)
-    expect(lines[1]).toBe(`A${' '.repeat(39)}`)
+    expect(lines[0]).toBe('HELLO')
+    expect(lines[1]).toBe('A')
   })
 
   test('forwards the io flag', async () => {
@@ -179,9 +269,10 @@ describe('screenText', () => {
   })
 
   test('chunks reads above 4096 cells without losing order', async () => {
-    const original = SCREEN_BASES.c64
+    const bases = SCREEN_BASES as Record<string, { base: number; cols: number; rows: number }>
+    const original = bases.c64
     try {
-      SCREEN_BASES.c64 = { base: 0x0400, cols: 100, rows: 50 }
+      bases.c64 = { base: 0x0400, cols: 100, rows: 50 }
       const fake = new FakeMemoryVice((start, end) =>
         Array.from({ length: end - start + 1 }, (_, index) => (start - 0x0400 + index) & 0x7f)
       )
@@ -201,7 +292,7 @@ describe('screenText', () => {
         Array.from({ length: 100 }, (_, index) => screenCodeToChar((4900 + index) & 0x7f)).join('')
       )
     } finally {
-      SCREEN_BASES.c64 = original
+      bases.c64 = original
     }
   })
 })
@@ -302,47 +393,164 @@ describe('disassembleAt', () => {
 })
 
 describe('runUntil', () => {
-  test('requires a stopped emulator', async () => {
-    const fake = new FakeVice()
-    fake.state = 'running'
-    await expect(runUntil(asVice(fake))).rejects.toThrow('The emulator is not stopped.')
-    expect(fake.runCalls).toBe(0)
-    expect(fake.listenerCount(VICE_SESSION_EVENT)).toBe(0)
+  test('delegates to the core helper without a duplicate listener implementation', () => {
+    const source = readFileSync(fileURLToPath(new URL('./debug.ts', import.meta.url)), 'utf8')
+    expect(source).toContain("from '../core/main/vice/runUntil'")
+    expect(source).not.toMatch(/\bVICE_SESSION_EVENT\b/)
+    expect(source).not.toMatch(/setTimeout\s*\(/)
+    expect(source).not.toMatch(/RUN_UNTIL_NOT_STOPPED_MESSAGE/)
   })
 
-  test('resolves a breakpoint when the stopped PC matches the requested address', async () => {
+  test('requires a live stopped emulator with canonical liveness messages', async () => {
+    const idle = new FakeVice()
+    idle.state = 'idle'
+    await expect(runUntil(asVice(idle))).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    expect(idle.runCalls).toBe(0)
+    expect(idle.listenerCount(VICE_SESSION_EVENT)).toBe(0)
+
+    const running = new FakeVice()
+    running.state = 'running'
+    await expect(runUntil(asVice(running))).rejects.toThrow(SESSION_NOT_STOPPED_MESSAGE)
+    expect(running.runCalls).toBe(0)
+    expect(running.listenerCount(VICE_SESSION_EVENT)).toBe(0)
+  })
+
+  test('address with existing user BP at target reuses it and keeps it intact', async () => {
     vi.useFakeTimers()
     const fake = new FakeVice()
-    fake.runBody = async () => fake.stopAt({ PC: 0x0810 })
+    fake.breakpoints = [{ id: 7, addr: 0x0810 }]
+    fake.runBody = (self) =>
+      self.emitCheckpointStop(7, 0x0810, { PC: 0x0810 }, 'user-exec', 'user-checkpoint')
 
     const result = await runUntil(asVice(fake), { address: 0x0810 })
 
-    expect(result.reason).toBe('breakpoint')
-    expect(result.pc).toBe(0x0810)
-    expect(result.registers.pc).toBe(0x0810)
-    expect(result.registers.raw).toEqual({ PC: 0x0810 })
+    expect(result).toMatchObject({
+      reason: 'breakpoint',
+      pc: 0x0810,
+      address: 0x0810,
+      matchedAddress: true,
+      cause: 'requested-address',
+      autoArmed: false,
+      targetCheckpoint: 7,
+      stoppedByCheckpoint: 7
+    })
+    expect(fake.breakpoints).toEqual([{ id: 7, addr: 0x0810 }])
+    expect(fake.internal.size).toBe(0)
+    expect(fake.deletedInternal).toEqual([])
     expect(fake.listenerCountAtRun).toBe(1)
     expect(fake.listenerCount(VICE_SESSION_EVENT)).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  test('resolves stopped for a stop when no address was requested', async () => {
+  test('address without user BP auto-arms, stops immediately, and removes its internal checkpoint', async () => {
+    vi.useFakeTimers()
+    const fake = new FakeVice()
+    let targetId = -1
+    fake.runBody = (self) => {
+      const record = self.latestRunUntilInternal()
+      targetId = record?.id as number
+      self.emitCheckpointStop(targetId, 0x0810, { PC: 0x0810 }, 'internal', 'target-checkpoint')
+    }
+
+    const result = await runUntil(asVice(fake), { address: 0x0810 })
+
+    expect(result).toMatchObject({
+      reason: 'breakpoint',
+      pc: 0x0810,
+      address: 0x0810,
+      matchedAddress: true,
+      cause: 'requested-address',
+      autoArmed: true,
+      targetCheckpoint: targetId,
+      autoCheckpointRemoved: true,
+      stoppedByCheckpoint: targetId
+    })
+    expect(result.registers.pc).toBe(0x0810)
+    expect(result.registers.raw).toEqual({ PC: 0x0810 })
+    expect(fake.listenerCountAtRun).toBe(1)
+    expect(fake.internal.size).toBe(0)
+    expect(fake.deletedInternal).toEqual([{ id: targetId, owner: 'run_until' }])
+    expect(fake.listenerCount(VICE_SESSION_EVENT)).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  test('other breakpoint stop returns immediately as other-checkpoint and cleans the target', async () => {
+    vi.useFakeTimers()
+    const fake = new FakeVice()
+    fake.breakpoints = [{ id: 9, addr: 0x0900 }]
+    let targetId = -1
+    fake.runBody = async (self) => {
+      targetId = self.latestRunUntilInternal()?.id as number
+      await new Promise<void>((resolve) => setTimeout(resolve, 10))
+      self.emitCheckpointStop(9, 0x0900, { PC: 0x0900 }, 'user-exec', 'user-checkpoint')
+    }
+
+    const promise = runUntil(asVice(fake), { address: 0x0810, timeoutMs: 5000 })
+    await vi.advanceTimersByTimeAsync(10)
+    const result = await promise
+
+    expect(result).toMatchObject({
+      reason: 'breakpoint',
+      pc: 0x0900,
+      address: 0x0810,
+      matchedAddress: false,
+      cause: 'other-checkpoint',
+      autoArmed: true,
+      targetCheckpoint: targetId,
+      autoCheckpointRemoved: true,
+      stoppedByCheckpoint: 9,
+      elapsedMs: 10
+    })
+    expect(result.elapsedMs).toBeLessThan(5000 / 100)
+    expect(fake.breakpoints).toEqual([{ id: 9, addr: 0x0900 }])
+    expect(fake.internal.size).toBe(0)
+    expect(fake.runCalls).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  test('address absent checkpoint stop returns breakpoint other-checkpoint', async () => {
+    const fake = new FakeVice()
+    fake.runBody = (self) =>
+      self.emitCheckpointStop(8, 0x0810, { PC: 0x0810, A: 7 }, 'watchpoint', 'watchpoint')
+
+    const result = await runUntil(asVice(fake))
+
+    expect(result).toMatchObject({
+      reason: 'breakpoint',
+      pc: 0x0810,
+      cause: 'other-checkpoint',
+      autoArmed: false,
+      stoppedByCheckpoint: 8
+    })
+    expect(result.registers.a).toBe(7)
+    expect('address' in result).toBe(false)
+    expect('matchedAddress' in result).toBe(false)
+    expect(fake.internal.size).toBe(0)
+    expect(fake.deletedInternal).toEqual([])
+  })
+
+  test('address absent halt returns stopped with cause halt', async () => {
     vi.useFakeTimers()
     const fake = new FakeVice()
     fake.runBody = async () => fake.stopAt({ PC: 0x2222, A: 7 })
 
     const result = await runUntil(asVice(fake))
 
-    expect(result.reason).toBe('stopped')
-    expect(result.pc).toBe(0x2222)
+    expect(result).toMatchObject({
+      reason: 'stopped',
+      pc: 0x2222,
+      cause: 'halt',
+      autoArmed: false
+    })
     expect(result.registers.a).toBe(7)
+    expect('address' in result).toBe(false)
+    expect('matchedAddress' in result).toBe(false)
     expect(fake.registerCalls).toBe(0)
     expect(fake.listenerCount(VICE_SESSION_EVENT)).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 
   test('falls back to registers() when the stop event carries none', async () => {
-    vi.useFakeTimers()
     const fake = new FakeVice()
     fake.registersBody = async () => ({ PC: 0x3333, X: 9 })
     fake.runBody = async () => fake.stopAt()
@@ -350,23 +558,9 @@ describe('runUntil', () => {
     const result = await runUntil(asVice(fake))
 
     expect(result.reason).toBe('stopped')
+    expect(result.cause).toBe('halt')
     expect(result.pc).toBe(0x3333)
     expect(result.registers.x).toBe(9)
-    expect(fake.registerCalls).toBe(1)
-  })
-
-  test('ignores a stop at a different PC while waiting for the requested address', async () => {
-    vi.useFakeTimers()
-    const fake = new FakeVice()
-    fake.registersBody = async () => ({ PC: 0x4444 })
-    fake.runBody = async () => fake.stopAt({ PC: 0x1111 })
-
-    const promise = runUntil(asVice(fake), { address: 0x4444, timeoutMs: 5000 })
-    await vi.advanceTimersByTimeAsync(5000)
-    const result = await promise
-
-    expect(result.reason).toBe('timeout')
-    expect(result.pc).toBe(0x4444)
     expect(fake.registerCalls).toBe(1)
   })
 
@@ -379,9 +573,15 @@ describe('runUntil', () => {
     await vi.advanceTimersByTimeAsync(RUN_UNTIL_DEFAULT_MS)
     const result = await promise
 
-    expect(result.reason).toBe('timeout')
-    expect(result.pc).toBe(0x5555)
-    expect(result.elapsedMs).toBe(RUN_UNTIL_DEFAULT_MS)
+    expect(result).toMatchObject({
+      reason: 'timeout',
+      cause: 'timeout',
+      pc: 0x5555,
+      autoArmed: false,
+      elapsedMs: RUN_UNTIL_DEFAULT_MS
+    })
+    expect(fake.state).toBe('stopped')
+    expect(fake.pauseCalls).toBe(1)
     expect(fake.registerCalls).toBe(1)
     expect(fake.listenerCount(VICE_SESSION_EVENT)).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
@@ -415,7 +615,7 @@ describe('runUntil', () => {
     expect(result.elapsedMs).toBe(RUN_UNTIL_MAX_MS)
   })
 
-  test('abort clears the timer and listener, halts with registers() and resolves stopped', async () => {
+  test('abort clears the timer and listener, halts with registers() and resolves stopped with cause abort', async () => {
     vi.useFakeTimers()
     const fake = new FakeVice()
     fake.registersBody = async () => ({ PC: 0x6666, Y: 3 })
@@ -426,10 +626,16 @@ describe('runUntil', () => {
     controller.abort()
     const result = await promise
 
-    expect(result.reason).toBe('stopped')
-    expect(result.pc).toBe(0x6666)
+    expect(result).toMatchObject({
+      reason: 'stopped',
+      cause: 'abort',
+      pc: 0x6666,
+      autoArmed: false,
+      elapsedMs: 5
+    })
     expect(result.registers.y).toBe(3)
-    expect(result.elapsedMs).toBe(5)
+    expect(fake.state).toBe('stopped')
+    expect(fake.pauseCalls).toBe(1)
     expect(fake.registerCalls).toBe(1)
     expect(fake.listenerCount(VICE_SESSION_EVENT)).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
@@ -444,8 +650,12 @@ describe('runUntil', () => {
 
     const result = await runUntil(asVice(fake), {}, controller.signal)
 
-    expect(result.reason).toBe('stopped')
-    expect(result.pc).toBe(0x7777)
+    expect(result).toMatchObject({
+      reason: 'stopped',
+      cause: 'abort',
+      pc: 0x7777,
+      autoArmed: false
+    })
     expect(fake.runCalls).toBe(0)
     expect(fake.registerCalls).toBe(1)
     expect(vi.getTimerCount()).toBe(0)

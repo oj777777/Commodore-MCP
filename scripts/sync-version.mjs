@@ -42,9 +42,9 @@ function readmeSpecs() {
   return [
     {
       description: 'README version sentence',
-      pattern: new RegExp(`Version ${VERSION_TOKEN} exposes 55 tools`),
-      expected: (version) => `Version ${version} exposes 55 tools`,
-      templateExpected: 'Version {{version}} exposes 55 tools'
+      pattern: new RegExp(`Version ${VERSION_TOKEN} exposes 62 tools`),
+      expected: (version) => `Version ${version} exposes 62 tools`,
+      templateExpected: 'Version {{version}} exposes 62 tools'
     },
     {
       description: 'README npm package version badge',
@@ -55,14 +55,14 @@ function readmeSpecs() {
   ]
 }
 
-// Monorepo docs carry literal version markers (tests pin 3.0.0). The extractor
+// Monorepo docs carry literal version markers (tests pin 4.0.0). The extractor
 // expands {{version}} placeholders when rendering the standalone README/MANUAL.
 function manualSpecs() {
   return [
     {
       description: 'MANUAL product version sentence',
-      pattern: new RegExp(`Version ${VERSION_TOKEN} ships \\*\\*55 tools\\*\\*`),
-      expected: (version) => `Version ${version} ships **55 tools**`
+      pattern: new RegExp(`Version ${VERSION_TOKEN} ships \\*\\*62 tools\\*\\*`),
+      expected: (version) => `Version ${version} ships **62 tools**`
     },
     {
       description: 'MANUAL --version output line',
@@ -86,8 +86,8 @@ function extractorTemplateSpecs() {
   return [
     {
       description: 'extractor README version placeholder (exposes sentence)',
-      pattern: new RegExp(`Version (?:\\{\\{version\\}\\}|${VERSION_TOKEN}) exposes 55 tools`),
-      expected: () => 'Version {{version}} exposes 55 tools'
+      pattern: new RegExp(`Version (?:\\{\\{version\\}\\}|${VERSION_TOKEN}) exposes 62 tools`),
+      expected: () => 'Version {{version}} exposes 62 tools'
     },
     {
       description: 'extractor README tarball filename placeholder',
@@ -164,7 +164,7 @@ function inspectSource(root, layout) {
       sourcePath,
       valid: false,
       formatOk: false,
-      reason: `missing canonical version file ${sourcePath}; expected a strict SemVer line such as "3.0.0"`
+      reason: `missing canonical version file ${sourcePath}; expected a strict SemVer line such as "4.0.0"`
     }
   }
   const raw = readFileSync(absolute, 'utf8')

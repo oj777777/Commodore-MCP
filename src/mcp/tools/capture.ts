@@ -3,15 +3,166 @@ import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
+import {
+  commitCaptureExport,
+  prepareCaptureExport,
+  validateRegion,
+  type CaptureExportCommitResult,
+  type PreparedCaptureExport,
+  type Region
+} from '../../core/main/vice/capture'
 import { diffPng } from '../../core/main/vice/diff'
+import {
+  buildCropSidecar,
+  defaultDisplayGeometry,
+  parseCropSidecar,
+  resolveCrop,
+  validateCropForMachine,
+  type CropMetadata,
+  type CropMode,
+  type CropSidecar,
+  type DisplayGeometry
+} from '../../core/main/vice/display'
+import { requireLiveness } from '../../core/main/vice/sessionErrors'
+import type { MachineId } from '../../core/shared/types'
 import type { McpToolContext, McpToolDef } from './types'
 
-const screenshotSequenceArgs = z.object({
-  count: z.number().int().min(1).max(300),
-  everyFrames: z.number().int().min(1).max(300).default(1),
-  includeImages: z.enum(['none', 'first-last', 'all']).default('first-last'),
-  resume: z.boolean().default(false)
-})
+/** Export options shared by screenshot and capture_region strict schemas. */
+export const captureExportFields = {
+  export: z.boolean().default(false),
+  exportPath: z.string().min(1).optional(),
+  includeImage: z.boolean().default(true),
+  overwrite: z.boolean().default(false)
+}
+
+export interface CaptureExportArguments {
+  export: boolean
+  exportPath?: string
+  includeImage: boolean
+  overwrite: boolean
+}
+
+export function validateCaptureExportOptions(
+  value: CaptureExportArguments,
+  ctx: z.RefinementCtx
+): void {
+  if (value.includeImage === false && value.export !== true && value.exportPath === undefined) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['includeImage'],
+      message:
+        'includeImage:false requires export:true or an exportPath, otherwise the capture returns no image and saves nothing.'
+    })
+  }
+  if (value.overwrite === true && value.exportPath === undefined) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['overwrite'],
+      message: 'overwrite:true requires exportPath; cache exports always use a unique frames name.'
+    })
+  }
+}
+
+/** Resolve machine/standard helpers shared by the capture tools. */
+export function captureSessionMachine(ctx: McpToolContext): MachineId {
+  const session = ctx.session as unknown as {
+    context?: () => { config?: { machine?: MachineId } }
+    config?: { machine?: MachineId }
+    vice?: { lastOptions?: { machine?: MachineId } }
+  }
+  return (
+    session.context?.().config?.machine ??
+    session.config?.machine ??
+    session.vice?.lastOptions?.machine ??
+    'c64'
+  )
+}
+
+export function captureSessionVideoStandard(ctx: McpToolContext): 'PAL' | 'NTSC' {
+  const session = ctx.session as unknown as {
+    videoStandard?: 'PAL' | 'NTSC'
+    control?: { videoStandard?: 'PAL' | 'NTSC' }
+  }
+  return (session.videoStandard ?? session.control?.videoStandard) === 'NTSC' ? 'NTSC' : 'PAL'
+}
+
+function captureProjectDir(ctx: McpToolContext): string | undefined {
+  const session = ctx.session as unknown as {
+    context?: () => { projectDir?: string }
+    projectDir?: string | null
+  }
+  if (typeof session.context === 'function') return session.context().projectDir
+  return session.projectDir ?? undefined
+}
+
+/**
+ * Dynamic permission check and Task 11/12 export preflight. Runs before any
+ * capture so a denial, invalid path, existing target or sidecar conflict
+ * leaves no artifact, directory or VICE side effect.
+ */
+export async function preflightCaptureExports(
+  args: CaptureExportArguments,
+  ctx: McpToolContext,
+  label: 'Screenshot' | 'Capture region'
+): Promise<PreparedCaptureExport | undefined> {
+  const cacheExport = args.export === true
+  const hasProjectExport = args.exportPath !== undefined
+  if (!cacheExport && !hasProjectExport) return undefined
+  if (hasProjectExport && !ctx.session.allows('write')) {
+    throw new Error(
+      `${label} project export requires the write permission; start the server with --project-write.`
+    )
+  }
+  return prepareCaptureExport({
+    artifacts: ctx.session.artifacts,
+    ...(hasProjectExport ? { projectDir: captureProjectDir(ctx) } : {}),
+    cacheExport,
+    ...(args.exportPath !== undefined ? { exportPath: args.exportPath } : {}),
+    overwrite: args.overwrite === true
+  })
+}
+
+export function captureExportResultFields(result: CaptureExportCommitResult): {
+  artifactPath?: string
+  artifact?: CaptureExportCommitResult['artifact']
+  exportPath?: string
+  export?: CaptureExportCommitResult['export']
+} {
+  return {
+    ...(result.artifactPath !== undefined ? { artifactPath: result.artifactPath } : {}),
+    ...(result.artifact !== undefined ? { artifact: result.artifact } : {}),
+    ...(result.exportPath !== undefined ? { exportPath: result.exportPath } : {}),
+    ...(result.export !== undefined ? { export: result.export } : {})
+  }
+}
+
+export async function commitCaptureExports(
+  prepared: PreparedCaptureExport | undefined,
+  png: Buffer,
+  sidecar: CropSidecar
+): Promise<CaptureExportCommitResult> {
+  if (!prepared) return {}
+  return commitCaptureExport(prepared, png, sidecar)
+}
+
+export function publicCropMetadata(crop: CropMetadata): CropMetadata {
+  return {
+    mode: crop.mode,
+    topRasterLine: crop.topRasterLine,
+    bottomRasterLine: crop.bottomRasterLine,
+    rows: crop.rows,
+    cols: crop.cols
+  }
+}
+
+const screenshotSequenceArgs = z
+  .object({
+    count: z.number().int().min(1).max(300),
+    everyFrames: z.number().int().min(1).max(300).default(1),
+    includeImages: z.enum(['none', 'first-last', 'all']).default('first-last'),
+    resume: z.boolean().default(false)
+  })
+  .strict()
 
 type ScreenshotSequenceArgs = z.infer<typeof screenshotSequenceArgs>
 
@@ -59,58 +210,64 @@ export function screenshotSequenceTool(): McpToolDef<ScreenshotSequenceArgs> {
     permission: 'emulator-control',
     parse: (args) => screenshotSequenceArgs.parse(args),
     execute: async (args, ctx) => {
+      requireLiveness(ctx.session.vice, { textMonitor: true })
       const { images, ...metadata } = await ctx.session.control.screenshotSequence(args)
       return { ...metadata, __mcpImages: images }
     }
   }
 }
 
-const captureRegionArgs = z.object({
-  x: z.number().int().min(0).max(319),
-  y: z.number().int().min(0).max(199),
-  width: z.number().int().min(1).max(320),
-  height: z.number().int().min(1).max(200),
-  scale: z.number().int().min(1).max(8).default(1)
-})
+const captureRegionArgs = z
+  .object({
+    x: z.number().int().min(0).max(4095),
+    y: z.number().int().min(0).max(4095),
+    width: z.number().int().min(1).max(4096),
+    height: z.number().int().min(1).max(4096),
+    scale: z.number().int().min(1).max(8).default(1),
+    crop: z.enum(['standard', 'legacy', 'full', 'active', 'native']).optional(),
+    ...captureExportFields
+  })
+  .strict()
+  .superRefine(validateCaptureExportOptions)
 
 type CaptureRegionArgs = z.infer<typeof captureRegionArgs>
 
 /**
- * Crop a live screenshot to a 320x200 display region and scale it with
- * nearest-neighbour sampling. A running machine resumes afterwards; the frame
- * capture sequence is not touched because this tool stores no artifact.
+ * Crop a live screenshot to a selected crop-view region and scale it with
+ * nearest-neighbour sampling. A running machine resumes afterwards; optional
+ * cache/project exports write the PNG and its sibling crop sidecar.
  */
 export function captureRegionTool(): McpToolDef<CaptureRegionArgs> {
   return {
     name: 'capture_region',
     description:
-      'Capture a scaled region of the 320x200 VIC-II display as an inline PNG with its output dimensions.',
+      'Capture a scaled region of the VIC-II crop view as a PNG with output dimensions and optional PNG plus crop-sidecar export.',
     parameters: {
       type: 'object',
       properties: {
         x: {
           type: 'integer',
           minimum: 0,
-          maximum: 319,
-          description: 'Left edge in display pixels, 0-319.'
+          maximum: 4095,
+          description: 'Left edge in the selected crop view pixels.'
         },
         y: {
           type: 'integer',
           minimum: 0,
-          maximum: 199,
-          description: 'Top edge in display pixels, 0-199.'
+          maximum: 4095,
+          description: 'Top edge in the selected crop view pixels.'
         },
         width: {
           type: 'integer',
           minimum: 1,
-          maximum: 320,
-          description: 'Region width in display pixels, 1-320; x + width must be at most 320.'
+          maximum: 4096,
+          description: 'Region width in the selected crop view pixels.'
         },
         height: {
           type: 'integer',
           minimum: 1,
-          maximum: 200,
-          description: 'Region height in display pixels, 1-200; y + height must be at most 200.'
+          maximum: 4096,
+          description: 'Region height in the selected crop view pixels.'
         },
         scale: {
           type: 'integer',
@@ -118,6 +275,31 @@ export function captureRegionTool(): McpToolDef<CaptureRegionArgs> {
           maximum: 8,
           default: 1,
           description: 'Nearest-neighbour scale from 1 to 8 (default 1).'
+        },
+        crop: {
+          type: 'string',
+          enum: ['standard', 'legacy', 'full', 'active', 'native'],
+          description:
+            'Display crop mode the region coordinates are relative to; defaults to standard for C64/C128.'
+        },
+        export: {
+          type: 'boolean',
+          default: false,
+          description: 'Store the PNG and sidecar under cache frames/ (default false).'
+        },
+        exportPath: {
+          type: 'string',
+          description: 'Optional project-relative .png path; needs write permission.'
+        },
+        includeImage: {
+          type: 'boolean',
+          default: true,
+          description: 'Inline the PNG; may be false only with export or exportPath (default true).'
+        },
+        overwrite: {
+          type: 'boolean',
+          default: false,
+          description: 'Replace an existing exportPath PNG and sidecar (default false).'
         }
       },
       required: ['x', 'y', 'width', 'height']
@@ -125,13 +307,91 @@ export function captureRegionTool(): McpToolDef<CaptureRegionArgs> {
     permission: 'read',
     parse: (args) => captureRegionArgs.parse(args),
     execute: async (args, ctx) => {
-      const { png, ...metadata } = await ctx.session.withResume(() =>
-        ctx.session.control.captureRegion(args)
-      )
-      return {
-        __mcpImages: [{ data: png.toString('base64'), mimeType: 'image/png' }],
-        ...metadata
+      requireLiveness(ctx.session.vice, {})
+      const machine = captureSessionMachine(ctx)
+      if (machine !== 'c64' && machine !== 'c128') {
+        throw new Error(`Region capture is not available on ${machine}.`)
       }
+      const videoStandard = captureSessionVideoStandard(ctx)
+      const mode = validateCropForMachine(machine, args.crop)
+      const region: Region = {
+        x: args.x,
+        y: args.y,
+        width: args.width,
+        height: args.height,
+        scale: args.scale
+      }
+      const prepared = await preflightCaptureExports(args, ctx, 'Capture region')
+      const fallbackGeometry = defaultDisplayGeometry(machine, videoStandard)
+      const fallbackResolved = resolveCrop({
+        machine,
+        videoStandard,
+        geometry: fallbackGeometry,
+        crop: mode,
+        rsel: true
+      })
+      const captured = await ctx.session.withResume(async () => {
+        const control = ctx.session.control as unknown as {
+          resolveCaptureView?: (options: { crop?: CropMode }) => Promise<{
+            crop: CropMetadata
+            display: DisplayGeometry
+            view: { x: number; y: number; width: number; height: number }
+          }>
+          captureRegion: (
+            region: Region,
+            options: { crop?: CropMode }
+          ) => Promise<{
+            png: Buffer
+            width?: number
+            height?: number
+            crop?: CropMetadata
+            display?: DisplayGeometry
+            sidecar?: CropSidecar
+          }>
+        }
+        let expectedCrop = fallbackResolved.crop
+        let expectedDisplay = fallbackGeometry
+        let expectedView = fallbackResolved.view
+        if (typeof control.resolveCaptureView === 'function') {
+          const resolved = await control.resolveCaptureView({ crop: mode })
+          expectedCrop = resolved.crop
+          expectedDisplay = resolved.display
+          expectedView = resolved.view
+        }
+        validateRegion(region, expectedCrop.cols, expectedCrop.rows)
+        const result = await control.captureRegion(
+          region,
+          args.crop !== undefined ? { crop: mode } : {}
+        )
+        return { result, expectedCrop, expectedDisplay, expectedView }
+      })
+      const { result, expectedCrop, expectedDisplay, expectedView } = captured
+      const crop = publicCropMetadata(result.crop ?? expectedCrop)
+      const display = result.display ?? expectedDisplay
+      const sidecar =
+        result.sidecar ??
+        buildCropSidecar(machine, videoStandard, display, {
+          crop,
+          view: expectedView
+        })
+      const png = result.png
+      const width = result.width ?? args.width * args.scale
+      const height = result.height ?? args.height * args.scale
+      const exportResult = await commitCaptureExports(prepared, png, sidecar)
+      const response: Record<string, unknown> = {
+        width,
+        height,
+        machine,
+        videoStandard,
+        crop,
+        region: { x: args.x, y: args.y, width: args.width, height: args.height },
+        scale: args.scale
+      }
+      if (args.includeImage) {
+        response.__mcpImages = [{ data: png.toString('base64'), mimeType: 'image/png' }]
+      }
+      Object.assign(response, captureExportResultFields(exportResult))
+      return response
     }
   }
 }
@@ -169,17 +429,34 @@ function pad2(value: number): string {
   return value.toString().padStart(2, '0')
 }
 
+interface DiffSide {
+  png: Buffer
+  sidecar?: CropSidecar
+}
+
+async function readSidecarForPng(path: string): Promise<CropSidecar | undefined> {
+  try {
+    const text = await readFile(`${path}.crop.json`, 'utf8')
+    return parseCropSidecar(JSON.parse(text) as unknown) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Read one side of a diff from an artifact/project path or the live screen. */
-async function loadDiffSide(ref: string, ctx: McpToolContext): Promise<Buffer> {
+async function loadDiffSide(ref: string, ctx: McpToolContext): Promise<DiffSide> {
   if (ref !== 'current') {
     const path = ctx.session.artifacts.resolveRead(ref)
+    let png: Buffer
     try {
-      return await readFile(path)
+      png = await readFile(path)
     } catch {
       throw new Error(
         `Screen diff could not read "${ref}"; use a capture ID or an existing artifact or project path.`
       )
     }
+    const sidecar = await readSidecarForPng(path)
+    return sidecar !== undefined ? { png, sidecar } : { png }
   }
 
   if (!ctx.session.allows('emulator-control')) {
@@ -189,9 +466,11 @@ async function loadDiffSide(ref: string, ctx: McpToolContext): Promise<Buffer> {
     )
   }
 
-  return decodeScreenshotPng(
+  requireLiveness(ctx.session.vice, {})
+  const png = decodeScreenshotPng(
     await ctx.session.withResume(() => ctx.session.vice.refreshScreenshot())
   )
+  return { png }
 }
 
 /**
@@ -238,14 +517,30 @@ export function screenDiffTool(): McpToolDef<ScreenDiffArgs> {
         args.before === 'current' && args.after === 'current'
           ? before
           : await loadDiffSide(args.after, ctx)
+      const warnings: string[] = []
+      const bothSidecars =
+        before.sidecar !== undefined && after.sidecar !== undefined
+          ? {
+              crop: {
+                before: before.sidecar.crop,
+                after: after.sidecar.crop
+              },
+              display: {
+                before: before.sidecar.display,
+                after: after.sidecar.display
+              }
+            }
+          : undefined
+      if (bothSidecars === undefined) warnings.push('crop-metadata-unavailable')
       const { diffPng: png, ...metadata } = await diffPng(
-        before,
-        after,
+        before.png,
+        after.png,
         args.threshold,
         args.includeDiff
       )
+      const extra = { ...(bothSidecars ?? {}), warnings }
 
-      if (!png) return { ...metadata, __mcpImages: [] }
+      if (!png) return { ...metadata, ...extra, __mcpImages: [] }
 
       const stored = await ctx.session.artifacts.write('diffs', diffFileName(), png)
 
@@ -258,6 +553,7 @@ export function screenDiffTool(): McpToolDef<ScreenDiffArgs> {
 
       return {
         ...metadata,
+        ...extra,
         diffPath: stored.path,
         __mcpImages:
           png.length <= MAX_INLINE_DIFF_BYTES
@@ -332,6 +628,7 @@ export function joystickInputTool(): McpToolDef<JoystickInputArgs> {
     permission: 'emulator-control',
     parse: (args) => joystickInputArgs.parse(args),
     execute: async (args, ctx) => {
+      requireLiveness(ctx.session.vice, { textMonitor: true })
       const { mask, position } = await ctx.session.control.joystick(args)
       return {
         port: args.port,

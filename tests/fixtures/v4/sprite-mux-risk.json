@@ -1,0 +1,792 @@
+{
+  "schemaVersion": 1,
+  "fixture": "sprite-mux-risk",
+  "license": "GPL-3.0-or-later",
+  "provenance": {
+    "description": "Original tiny two-sprite multiplexer and stale screen-base programs authored for Commodore Studio V4B risk tests; no third-party code, no PAC-MAN dependency.",
+    "sources": [
+      "tests/fixtures/v4/sprite-mux-risk.asm",
+      "tests/fixtures/v4/sprite-mux-risk-stale-pointer.asm"
+    ],
+    "assembler": "64tass V1.60.3243",
+    "assemblerInvocation": "64tass --output <file.prg> tests/fixtures/v4/<source>.asm",
+    "generatedPrgHex": true,
+    "runtime": "VICE 3.9 x64sc PAL real binary; fixture bytes are portable and assembly is not required at test time."
+  },
+  "roleRules": [
+    {
+      "name": "actor-pointer-80",
+      "role": "actor",
+      "priority": 5,
+      "pointers": [128]
+    },
+    {
+      "name": "cosmetic-pointer-81",
+      "role": "cosmetic",
+      "priority": 1,
+      "pointers": [129]
+    }
+  ],
+  "programs": {
+    "multiplexer": {
+      "source": "tests/fixtures/v4/sprite-mux-risk.asm",
+      "loadAddress": 2049,
+      "runAddress": 2064,
+      "labels": { "main": 2064 },
+      "bytes": 151,
+      "sha256": "0745124b41b872da5b53cdb4a7e9b78831d7fdccc67f20502d2e8d00404db34f",
+      "prgHex": "01080c080a009e2032303634000000000078a93f8d02dda9038d00dda9008d15d08d17d08d1bd08d1cd08d1dd08d10d0a23ea9ff9d00209d40209d8020ca10f4a9808df807a9818df907a9828dfa07a9648d00d0a9508d01d0a9a08d02d0a9788d03d0a9038d15d0ad12d0c978d0f9a9788d00d0a96e8d01d0a9818df807ad12d0c9dcd0f9a9648d00d0a9508d01d0a9808df8074c6708"
+    },
+    "stalePointer": {
+      "source": "tests/fixtures/v4/sprite-mux-risk-stale-pointer.asm",
+      "loadAddress": 2049,
+      "runAddress": 2064,
+      "labels": { "main": 2064 },
+      "bytes": 76,
+      "sha256": "f7f94611a387630a59f2eb8d324c483d7a7c493576afdea9cc7155dffa37e8ca",
+      "prgHex": "01080c080a009e2032303634000000000078a93f8d02dda9038d00dda23ea9ff9d0020ca10faa9808df807a9648d00d08d01d0a9018d15d0ad12d0c964d0f9a9158d18d0a9038d00dd4c3708"
+    }
+  },
+  "cases": [
+    {
+      "id": "exact-role-complete",
+      "program": "multiplexer",
+      "useRoles": true,
+      "request": {
+        "frames": 3,
+        "sampleEveryLines": 16,
+        "sprites": [0, 1],
+        "policy": "mux_limits",
+        "limits": { "requireRolesForFullProof": true }
+      },
+      "expected": {
+        "status": "completed",
+        "ok": true,
+        "decision": "GO",
+        "scope": "role-classified",
+        "roleCoverage": "complete",
+        "measurement": {
+          "samplesRequested": 60,
+          "samplesCollected": 60,
+          "missedStops": 0,
+          "complete": true,
+          "writeTrace": {
+            "armed": 32,
+            "complete": true,
+            "truncated": false,
+            "pointerTracking": "current-screen-address"
+          }
+        },
+        "writeTraceEventMin": 1,
+        "fallback": {
+          "recommended": false,
+          "recommendation": "none",
+          "reasons": []
+        },
+        "exactSwap": {
+          "slot": 0,
+          "line": 120,
+          "fromPointer": 128,
+          "toPointer": 129,
+          "toY": 110,
+          "coarse": false,
+          "role": "cosmetic"
+        }
+      }
+    },
+    {
+      "id": "truncated-write-trace",
+      "program": "multiplexer",
+      "useRoles": true,
+      "request": {
+        "frames": 2,
+        "sampleEveryLines": 16,
+        "maxWriteEvents": 1,
+        "sprites": [0, 1],
+        "policy": "mux_limits",
+        "limits": { "requireRolesForFullProof": true }
+      },
+      "expected": {
+        "status": "completed",
+        "ok": false,
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "roleCoverage": "complete",
+        "measurement": {
+          "samplesRequested": 40,
+          "samplesCollected": 40,
+          "missedStops": 0,
+          "complete": false,
+          "writeTrace": {
+            "armed": 32,
+            "events": 1,
+            "complete": false,
+            "truncated": true,
+            "pointerTracking": "current-screen-address"
+          }
+        },
+        "fallback": {
+          "recommended": true,
+          "recommendation": "inspect-incomplete-measurement"
+        },
+        "fallbackReasons": [
+          "measurement-incomplete",
+          "write-trace-incomplete",
+          "write-trace-truncated",
+          "observational-only"
+        ],
+        "warningPattern": "maxWriteEvents|truncat"
+      }
+    },
+    {
+      "id": "stale-pointer-base-mux-limits",
+      "program": "stalePointer",
+      "useRoles": false,
+      "request": {
+        "frames": 2,
+        "sampleEveryLines": 16,
+        "policy": "mux_limits"
+      },
+      "expected": {
+        "status": "completed",
+        "ok": false,
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "roleCoverage": "none",
+        "measurement": {
+          "samplesRequested": 40,
+          "samplesCollected": 40,
+          "missedStops": 0,
+          "complete": false,
+          "writeTrace": {
+            "armed": 32,
+            "complete": false,
+            "truncated": false,
+            "pointerTracking": "screen-base-changed"
+          }
+        },
+        "writeTraceEventMin": 1,
+        "fallback": {
+          "recommended": true,
+          "recommendation": "inspect-incomplete-measurement"
+        },
+        "fallbackReasons": [
+          "measurement-incomplete",
+          "write-trace-incomplete",
+          "pointer-tracking-stale",
+          "role-coverage-none",
+          "observational-only"
+        ],
+        "warningPattern": "screen-base-changed|stale",
+        "limitationsPattern": "\\$d018|\\$dd00|stale"
+      }
+    },
+    {
+      "id": "stale-pointer-base-observational",
+      "program": "stalePointer",
+      "useRoles": false,
+      "request": {
+        "frames": 2,
+        "sampleEveryLines": 16,
+        "policy": "observational"
+      },
+      "expected": {
+        "status": "completed",
+        "ok": false,
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "roleCoverage": "none",
+        "measurement": {
+          "samplesRequested": 40,
+          "samplesCollected": 40,
+          "missedStops": 0,
+          "complete": false,
+          "writeTrace": {
+            "armed": 32,
+            "complete": false,
+            "truncated": false,
+            "pointerTracking": "screen-base-changed"
+          }
+        },
+        "writeTraceEventMin": 1,
+        "fallback": {
+          "recommended": true,
+          "recommendation": "inspect-incomplete-measurement"
+        },
+        "fallbackReasons": [
+          "measurement-incomplete",
+          "write-trace-incomplete",
+          "pointer-tracking-stale",
+          "observational-only"
+        ],
+        "warningPattern": "screen-base-changed|stale"
+      }
+    },
+    {
+      "id": "line-only-mux-limits-inconclusive",
+      "program": "multiplexer",
+      "useRoles": true,
+      "request": {
+        "frames": 2,
+        "sampleEveryLines": 32,
+        "sprites": [0, 1],
+        "captureSpriteWrites": false,
+        "policy": "mux_limits",
+        "limits": { "requireRolesForFullProof": true }
+      },
+      "expected": {
+        "status": "completed",
+        "ok": false,
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "roleCoverage": "complete",
+        "measurement": {
+          "samplesRequested": 20,
+          "samplesCollected": 20,
+          "missedStops": 0,
+          "complete": true,
+          "writeTrace": {
+            "armed": 0,
+            "events": 0,
+            "complete": false,
+            "truncated": false,
+            "pointerTracking": "current-screen-address"
+          }
+        },
+        "fallback": {
+          "recommended": true,
+          "recommendation": "inspect-incomplete-measurement"
+        },
+        "fallbackReasons": ["write-trace-incomplete", "observational-only"],
+        "limitationsPattern": "No sprite write trace events",
+        "allSwapsCoarse": true
+      }
+    },
+    {
+      "id": "line-only-observational-honest-scope",
+      "program": "multiplexer",
+      "useRoles": false,
+      "request": {
+        "frames": 2,
+        "sampleEveryLines": 32,
+        "captureSpriteWrites": false,
+        "policy": "observational"
+      },
+      "expected": {
+        "status": "completed",
+        "ok": true,
+        "decision": "GO",
+        "scope": "observational-only",
+        "roleCoverage": "none",
+        "measurement": {
+          "samplesRequested": 20,
+          "samplesCollected": 20,
+          "missedStops": 0,
+          "complete": true,
+          "writeTrace": {
+            "armed": 0,
+            "events": 0,
+            "complete": false,
+            "truncated": false,
+            "pointerTracking": "current-screen-address"
+          }
+        },
+        "fallback": {
+          "recommended": true,
+          "recommendation": "inspect-incomplete-measurement",
+          "reasons": ["write-trace-incomplete", "observational-only"]
+        },
+        "limitationsPattern": "No sprite write trace events",
+        "allSwapsCoarse": true
+      }
+    }
+  ],
+  "policyMatrix": [
+    {
+      "id": "obs-complete-exact",
+      "policy": "observational",
+      "expected": {
+        "decision": "GO",
+        "scope": "observational-only",
+        "recommendation": "none",
+        "reasons": ["observational-only"]
+      }
+    },
+    {
+      "id": "obs-incomplete-line",
+      "policy": "observational",
+      "lineComplete": false,
+      "exactTrace": false,
+      "measurementComplete": false,
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "inspect-incomplete-measurement",
+        "reasons": [
+          "measurement-incomplete",
+          "line-sampling-incomplete",
+          "write-trace-incomplete",
+          "observational-only"
+        ]
+      }
+    },
+    {
+      "id": "obs-line-only-complete",
+      "policy": "observational",
+      "exactTrace": false,
+      "measurementComplete": true,
+      "expected": {
+        "decision": "GO",
+        "scope": "observational-only",
+        "recommendation": "inspect-incomplete-measurement",
+        "reasons": ["write-trace-incomplete", "observational-only"]
+      }
+    },
+    {
+      "id": "obs-hazard-never-no-go",
+      "policy": "observational",
+      "hazards": [{ "kind": "early-overwrite", "role": "actor" }],
+      "expected": {
+        "decision": "GO",
+        "scope": "observational-only",
+        "recommendation": "none",
+        "reasons": ["actor-aura-hazard", "actor-aura-drop", "observational-only"]
+      }
+    },
+    {
+      "id": "mux-exact-complete",
+      "policy": "mux_limits",
+      "expected": { "decision": "GO", "scope": "role-classified", "recommendation": "none" }
+    },
+    {
+      "id": "mux-exact-partial-optional",
+      "policy": "mux_limits",
+      "roleCoverage": "partial",
+      "expected": {
+        "decision": "GO",
+        "scope": "observational-only",
+        "recommendation": "none",
+        "reasons": ["role-coverage-partial", "observational-only"]
+      }
+    },
+    {
+      "id": "mux-exact-partial-required",
+      "policy": "mux_limits",
+      "roleCoverage": "partial",
+      "limits": { "requireRolesForFullProof": true },
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "disable-mux-for-protected-roles",
+        "reasons": ["role-coverage-partial", "require-roles-for-full-proof", "observational-only"]
+      }
+    },
+    {
+      "id": "mux-exact-none-required",
+      "policy": "mux_limits",
+      "roleCoverage": "none",
+      "limits": { "requireRolesForFullProof": true },
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "disable-mux-for-protected-roles",
+        "reasons": ["role-coverage-none", "require-roles-for-full-proof", "observational-only"]
+      }
+    },
+    {
+      "id": "mux-exact-none-optional",
+      "policy": "mux_limits",
+      "roleCoverage": "none",
+      "expected": {
+        "decision": "GO",
+        "scope": "observational-only",
+        "recommendation": "none",
+        "reasons": ["role-coverage-none", "observational-only"]
+      }
+    },
+    {
+      "id": "mux-incomplete-trace",
+      "policy": "mux_limits",
+      "exactTrace": false,
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "inspect-incomplete-measurement",
+        "reasons": ["write-trace-incomplete", "observational-only"]
+      }
+    },
+    {
+      "id": "mux-incomplete-measurement",
+      "policy": "mux_limits",
+      "measurementComplete": false,
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "inspect-incomplete-measurement"
+      }
+    },
+    {
+      "id": "mux-hardware-limit",
+      "policy": "mux_limits",
+      "summary": { "maxHardwareSlotsUsedPerLine": 8 },
+      "limits": { "maxHardwareSlotsPerLine": 4 },
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["hardware-slot-limit"]
+      }
+    },
+    {
+      "id": "mux-virtual-limit",
+      "policy": "mux_limits",
+      "summary": { "maxProjectedVirtualDemandPerLine": 9 },
+      "limits": { "maxVirtualSpritesPerLine": 8 },
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["virtual-demand-limit"]
+      }
+    },
+    {
+      "id": "mux-swap-limit",
+      "policy": "mux_limits",
+      "summary": { "maxSwapsPerFrame": 9 },
+      "limits": { "maxSwapsPerFrame": 8 },
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["swap-count-limit"]
+      }
+    },
+    {
+      "id": "mux-span-limit",
+      "policy": "mux_limits",
+      "summary": { "maxSwapWriteSpanCycles": 30 },
+      "limits": { "maxSwapWriteSpanCycles": 20 },
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["swap-write-span-limit"]
+      }
+    },
+    {
+      "id": "mux-span-limit-null",
+      "policy": "mux_limits",
+      "summary": { "maxSwapWriteSpanCycles": 30 },
+      "limits": { "maxSwapWriteSpanCycles": null },
+      "expected": { "decision": "GO", "scope": "role-classified", "recommendation": "none" }
+    },
+    {
+      "id": "mux-span-missing",
+      "policy": "mux_limits",
+      "limits": { "maxSwapWriteSpanCycles": 1 },
+      "expected": { "decision": "GO", "scope": "role-classified", "recommendation": "none" }
+    },
+    {
+      "id": "mux-equality",
+      "policy": "mux_limits",
+      "summary": { "maxHardwareSlotsUsedPerLine": 8, "maxSwapsPerFrame": 8 },
+      "limits": { "maxHardwareSlotsPerLine": 8, "maxSwapsPerFrame": 8 },
+      "expected": { "decision": "GO", "scope": "role-classified", "recommendation": "none" }
+    },
+    {
+      "id": "mux-limit-partial-scope",
+      "policy": "mux_limits",
+      "roleCoverage": "partial",
+      "summary": { "maxHardwareSlotsUsedPerLine": 8 },
+      "limits": { "maxHardwareSlotsPerLine": 4 },
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "observational-only",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["hardware-slot-limit"]
+      }
+    },
+    {
+      "id": "actors-incomplete-trace",
+      "policy": "actors_auras_never_drop",
+      "exactTrace": false,
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "inspect-incomplete-measurement"
+      }
+    },
+    {
+      "id": "actors-incomplete-measurement",
+      "policy": "actors_auras_never_drop",
+      "measurementComplete": false,
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "inspect-incomplete-measurement"
+      }
+    },
+    {
+      "id": "actors-partial-required",
+      "policy": "actors_auras_never_drop",
+      "roleCoverage": "partial",
+      "limits": { "requireRolesForFullProof": true },
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "disable-mux-for-protected-roles"
+      }
+    },
+    {
+      "id": "actors-partial-clean",
+      "policy": "actors_auras_never_drop",
+      "roleCoverage": "partial",
+      "expected": {
+        "decision": "GO",
+        "scope": "observational-only",
+        "recommendation": "none",
+        "reasons": ["role-coverage-partial", "observational-only"]
+      }
+    },
+    {
+      "id": "actors-partial-early-hazard",
+      "policy": "actors_auras_never_drop",
+      "roleCoverage": "partial",
+      "hazards": [{ "kind": "early-overwrite", "role": "cosmetic" }],
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "observational-only",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["early-overwrite"]
+      }
+    },
+    {
+      "id": "actors-partial-overlap-hazard",
+      "policy": "actors_auras_never_drop",
+      "roleCoverage": "partial",
+      "hazards": [{ "kind": "overlapping-range", "role": "cosmetic" }],
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "observational-only",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["overlapping-range"]
+      }
+    },
+    {
+      "id": "actors-partial-unclassified",
+      "policy": "actors_auras_never_drop",
+      "roleCoverage": "partial",
+      "hazards": [{ "kind": "unclassified-drop", "role": "unclassified" }],
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "observational-only",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["unclassified-hazard"]
+      }
+    },
+    {
+      "id": "actors-complete-clean",
+      "policy": "actors_auras_never_drop",
+      "expected": { "decision": "GO", "scope": "role-classified", "recommendation": "none" }
+    },
+    {
+      "id": "actors-complete-actor-early",
+      "policy": "actors_auras_never_drop",
+      "hazards": [{ "kind": "early-overwrite", "role": "actor" }],
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["early-overwrite"]
+      }
+    },
+    {
+      "id": "actors-complete-aura-overlap",
+      "policy": "actors_auras_never_drop",
+      "hazards": [{ "kind": "overlapping-range", "role": "aura" }],
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["overlapping-range"]
+      }
+    },
+    {
+      "id": "actors-complete-overflow-actor",
+      "policy": "actors_auras_never_drop",
+      "hazards": [{ "kind": "line-demand-overflow", "role": "actor" }],
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["line-demand-overflow"]
+      }
+    },
+    {
+      "id": "actors-complete-unclassified",
+      "policy": "actors_auras_never_drop",
+      "hazards": [{ "kind": "unclassified-drop", "role": "unclassified" }],
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["unclassified-hazard"]
+      }
+    },
+    {
+      "id": "actors-complete-cosmetic-hazard",
+      "policy": "actors_auras_never_drop",
+      "hazards": [{ "kind": "early-overwrite", "role": "cosmetic" }],
+      "expected": { "decision": "GO", "scope": "role-classified", "recommendation": "none" }
+    },
+    {
+      "id": "cosmetics-incomplete-trace",
+      "policy": "cosmetics_demote_lowest_first",
+      "exactTrace": false,
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "inspect-incomplete-measurement"
+      }
+    },
+    {
+      "id": "cosmetics-incomplete-measurement",
+      "policy": "cosmetics_demote_lowest_first",
+      "measurementComplete": false,
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "inspect-incomplete-measurement"
+      }
+    },
+    {
+      "id": "cosmetics-partial",
+      "policy": "cosmetics_demote_lowest_first",
+      "roleCoverage": "partial",
+      "limits": { "requireRolesForFullProof": false },
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "disable-mux-for-protected-roles"
+      }
+    },
+    {
+      "id": "cosmetics-none",
+      "policy": "cosmetics_demote_lowest_first",
+      "roleCoverage": "none",
+      "limits": { "requireRolesForFullProof": false },
+      "expected": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "recommendation": "disable-mux-for-protected-roles"
+      }
+    },
+    {
+      "id": "cosmetics-complete-clean",
+      "policy": "cosmetics_demote_lowest_first",
+      "expected": { "decision": "GO", "scope": "role-classified", "recommendation": "none" }
+    },
+    {
+      "id": "cosmetics-priority-inversion",
+      "policy": "cosmetics_demote_lowest_first",
+      "cosmeticPriorityInversion": true,
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "fix-cosmetic-priority",
+        "violations": ["cosmetic-priority-violation"]
+      }
+    },
+    {
+      "id": "cosmetics-actor-drop",
+      "policy": "cosmetics_demote_lowest_first",
+      "hazards": [{ "kind": "early-overwrite", "role": "actor" }],
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["actor-aura-drop"]
+      }
+    },
+    {
+      "id": "cosmetics-unclassified-drop",
+      "policy": "cosmetics_demote_lowest_first",
+      "hazards": [{ "kind": "unclassified-drop", "role": "unclassified" }],
+      "expected": {
+        "decision": "NO-GO",
+        "scope": "role-classified",
+        "recommendation": "disable-mux-for-protected-roles",
+        "violations": ["unclassified-hazard"]
+      }
+    }
+  ],
+  "limitations": [
+    "Fixture programs are original minimal VIC-II register-writing programs; they do not model a full game or collision latches.",
+    "A real VICE raster condition normally hits the requested line exactly; missed-line-stop accounting is covered deterministically by the Task 32/33 model and fake-session tests and by the explicit policy matrix rather than by forcing an artificial VICE fault.",
+    "Write-trace truncation is produced deterministically with maxWriteEvents=1; stale pointer tracking is produced by real V4B program writes to $d018/$dd00 after watchpoints are armed.",
+    "Badline/DMA figures remain model estimates, not cycle-accurate VIC-II measurements."
+  ],
+  "observations": {
+    "viceVersion": "3.9",
+    "recordedAt": "2026-12-31",
+    "source": "REQUIRE_VICE=1 real x64sc V4B risk fixture runs",
+    "cases": {
+      "exact-role-complete": {
+        "decision": "GO",
+        "scope": "role-classified",
+        "ok": true,
+        "samples": "60/60",
+        "writeTraceEvents": 18,
+        "traceComplete": true
+      },
+      "truncated-write-trace": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "ok": false,
+        "samples": "40/40",
+        "writeTraceEvents": 1,
+        "truncated": true
+      },
+      "stale-pointer-base-mux-limits": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "ok": false,
+        "samples": "40/40",
+        "writeTraceEvents": 12,
+        "pointerTracking": "screen-base-changed"
+      },
+      "stale-pointer-base-observational": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "ok": false,
+        "samples": "40/40",
+        "writeTraceEvents": 12,
+        "pointerTracking": "screen-base-changed"
+      },
+      "line-only-mux-limits-inconclusive": {
+        "decision": "INCONCLUSIVE",
+        "scope": "observational-only",
+        "ok": false,
+        "samples": "20/20",
+        "writeTraceArmed": 0
+      },
+      "line-only-observational-honest-scope": {
+        "decision": "GO",
+        "scope": "observational-only",
+        "ok": true,
+        "samples": "20/20",
+        "writeTraceArmed": 0,
+        "fallbackRecommendation": "inspect-incomplete-measurement"
+      },
+      "timeout-partial": {
+        "status": "timeout",
+        "decision": "INCONCLUSIVE",
+        "ok": false,
+        "samples": "0/46800",
+        "missedStops": 46800
+      }
+    },
+    "policyMatrixRows": 40,
+    "verdict": "GO for early portable V4B sprite_mux_check risk gate; no production/model changes required"
+  }
+}

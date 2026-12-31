@@ -14,7 +14,7 @@
     "entryAddress": 2064,
     "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
     "createdAt": "2026-12-16T12:56:02.855Z",
-    "serverVersion": "3.0.0"
+    "serverVersion": "4.0.0"
   },
   "labels": {
     "check_right": 2366,
@@ -1334,5 +1334,5 @@
     }
   },
   "createdAt": "2026-12-16T12:56:12.825Z",
-  "serverVersion": "3.0.0"
+  "serverVersion": "4.0.0"
 }

@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
-import { randomUUID } from 'node:crypto'
-import { chmod, lstat, mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import type { Stats } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { frameBudgetMarkerFromConfig } from '../../core/main/project/config'
 import {
@@ -15,6 +11,8 @@ import {
   comparePerformanceRegression,
   deletePerformanceBaseline,
   listPerformanceBaselines,
+  renderPerformanceExport,
+  resolvePerformanceExportFormat,
   savePerformanceRegressionBaseline,
   validatePerformanceMetrics,
   validatePerformanceName,
@@ -23,9 +21,11 @@ import {
   type PerformanceMeasurement,
   type PerformanceMeasureRequest,
   type PerformanceMetricName,
+  type PerformanceReportFormat,
   type PerformanceSession,
   type PerformanceThresholdsInput
 } from '../../core/main/vice/performanceRegression'
+import { preflightProjectPath, writeProjectExport } from '../../core/main/vice/projectExport'
 import { ViceSession } from '../../core/main/vice/session'
 import { NO_PROJECT_MESSAGE } from '../session'
 import { SERVER_VERSION } from '../version'
@@ -104,7 +104,8 @@ const performanceRegressionArgs = z
     thresholds: thresholdsSchema.optional(),
     allowViceVersionMismatch: z.boolean().default(false),
     includeReport: z.boolean().default(false),
-    exportPath: z.string().min(1).max(4096).optional()
+    exportPath: z.string().min(1).max(4096).optional(),
+    format: z.enum(['json', 'html', 'csv']).optional()
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -192,6 +193,31 @@ const performanceRegressionArgs = z
           message: `Performance regression includeReport is only supported for compare and save_baseline, not action "${value.action}".`
         })
       }
+      if (value.format !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['format'],
+          message: `Performance regression format is only supported for compare and save_baseline, not action "${value.action}".`
+        })
+      }
+    }
+    if (value.format !== undefined && value.exportPath === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['format'],
+        message: 'Performance regression format requires exportPath.'
+      })
+    }
+    if (value.format !== undefined && value.exportPath !== undefined) {
+      try {
+        resolvePerformanceExportFormat(value.format, value.exportPath)
+      } catch (error) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['format'],
+          message: error instanceof Error ? error.message : String(error)
+        })
+      }
     }
   })
 
@@ -213,6 +239,7 @@ export interface PerformanceRegressionArgs {
   allowViceVersionMismatch: boolean
   includeReport: boolean
   exportPath?: string
+  format?: PerformanceReportFormat
 }
 
 export interface PerformanceRegressionToolDeps {
@@ -254,7 +281,8 @@ function parseArgs(raw: unknown): PerformanceRegressionArgs {
     ...(parsed.thresholds !== undefined ? { thresholds: parsed.thresholds } : {}),
     allowViceVersionMismatch: parsed.allowViceVersionMismatch,
     includeReport: parsed.includeReport,
-    ...(parsed.exportPath !== undefined ? { exportPath: parsed.exportPath } : {})
+    ...(parsed.exportPath !== undefined ? { exportPath: parsed.exportPath } : {}),
+    ...(parsed.format !== undefined ? { format: parsed.format } : {})
   }
 }
 
@@ -280,96 +308,6 @@ function knownBuildIdentity(ctx: McpToolContext): BuildIdentity | null {
   if (vice?.runningBuild) return vice.runningBuild
   const last = ctx.session.lastBuild
   return last?.ok === true ? (last.artifacts.build ?? null) : null
-}
-
-async function lstatIfPresent(path: string): Promise<Stats | null> {
-  try {
-    return await lstat(path)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-}
-
-async function preflightProjectReport(
-  target: string,
-  projectDir: string,
-  label: string
-): Promise<void> {
-  const existing = await lstatIfPresent(target)
-  if (existing) {
-    if (existing.isSymbolicLink()) {
-      throw new Error(
-        `Performance regression export path "${label}" is a symlink, which is not allowed.`
-      )
-    }
-    if (!existing.isFile()) {
-      throw new Error(
-        `Performance regression export path "${label}" exists but is not a regular file.`
-      )
-    }
-  }
-  const root = resolve(projectDir)
-  const parent = dirname(resolve(target))
-  const rel = relative(root, parent)
-  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw new Error(
-      `Performance regression export path "${label}" is outside the project directory.`
-    )
-  }
-  let current = root
-  let nearestExisting = root
-  if (rel !== '') {
-    for (const part of rel.split(sep)) {
-      current = join(current, part)
-      const info = await lstatIfPresent(current)
-      if (!info) break
-      if (info.isSymbolicLink()) {
-        throw new Error(
-          `Performance regression export path "${label}" uses a symlink in its parent directory, which is not allowed.`
-        )
-      }
-      if (!info.isDirectory()) {
-        throw new Error(
-          `Performance regression export path "${label}" has a parent that is not a directory.`
-        )
-      }
-      nearestExisting = current
-    }
-  }
-  const rootReal = await realpath(root)
-  const ancestorReal = await realpath(nearestExisting)
-  const realRel = relative(rootReal, ancestorReal)
-  if (realRel === '..' || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
-    throw new Error(
-      `Performance regression export path "${label}" resolves outside the project directory.`
-    )
-  }
-}
-
-async function writeProjectReport(
-  projectDir: string,
-  target: string,
-  data: Buffer,
-  label: string
-): Promise<void> {
-  // Re-check at write time as well as in the pre-measurement preflight (TOCTOU).
-  await preflightProjectReport(target, projectDir, label)
-  const parent = dirname(target)
-  await mkdir(parent, { recursive: true, mode: 0o700 })
-  const temporary = `${target}.tmp-${randomUUID()}`
-  try {
-    await writeFile(temporary, data, { mode: 0o600, flag: 'wx' })
-    await chmod(temporary, 0o600).catch(() => undefined)
-    await rename(temporary, target)
-    await chmod(target, 0o600).catch(() => undefined)
-  } catch (error) {
-    await rm(temporary, { force: true }).catch(() => undefined)
-    throw new Error(
-      `Could not write performance regression export "${label}": ${sentence(errorMessage(error))}`,
-      { cause: error }
-    )
-  }
 }
 
 function attachReport(
@@ -564,13 +502,19 @@ export function performanceRegressionTool(
           minLength: 1,
           maxLength: 4096,
           description:
-            'Project export path for the JSON report; compare/save_baseline only, requires write (--project-write).'
+            'Project export file path for the report in JSON, HTML or CSV; compare/save_baseline only, requires write (--project-write).'
+        },
+        format: {
+          type: 'string',
+          enum: ['json', 'html', 'csv'],
+          description:
+            'Report export format for exportPath; omitted infers from .csv/.html/.json (other extensions use json); explicit format must match.'
         }
       },
       additionalProperties: false,
       required: [],
       $comment:
-        'Runtime validation requires a baseline name for compare/save_baseline/delete, requires buildId for candidate build_id, treats an omitted candidate with buildId as build_id (buildId implies build_id at runtime even though the candidate default advertises last_build), rejects scenario+replay together, rejects mismatched name/baseline and rejects exportPath/includeReport for list/delete. JSON Schema cannot express these cross-field constraints.'
+        'Runtime validation requires a baseline name for compare/save_baseline/delete, requires buildId for candidate build_id, treats an omitted candidate with buildId as build_id (buildId implies build_id at runtime even though the candidate default advertises last_build), rejects scenario+replay together, rejects mismatched name/baseline, rejects exportPath/includeReport/format for list/delete, requires exportPath for format and matching extension/format. JSON Schema cannot express these cross-field constraints.'
     },
     permission: 'emulator-control',
     parse: (args) => parseArgs(args),
@@ -607,19 +551,24 @@ export function performanceRegressionTool(
         requirePermission(ctx, 'emulator-control', SAVE_PERMISSION_MESSAGE)
       }
       let exportTarget: string | undefined
+      let exportFormat: PerformanceReportFormat | undefined
       if (args.exportPath !== undefined) {
         requirePermission(ctx, 'write', EXPORT_WRITE_MESSAGE)
         try {
-          exportTarget = ctx.session.artifacts.resolveWrite('reports', args.exportPath, true)
+          exportFormat = resolvePerformanceExportFormat(args.format, args.exportPath)
         } catch (error) {
           throw new Error(sentence(errorMessage(error)), { cause: error })
         }
       }
       const projectDir = ctx.session.projectDir
       if (!projectDir) throw new Error(NO_PROJECT_MESSAGE)
-      if (exportTarget !== undefined) {
+      if (args.exportPath !== undefined) {
         try {
-          await preflightProjectReport(exportTarget, projectDir, args.exportPath as string)
+          const preflight = await preflightProjectPath(projectDir, args.exportPath, {
+            expected: 'file',
+            overwrite: true
+          })
+          exportTarget = preflight.absolute
         } catch (error) {
           throw new Error(sentence(errorMessage(error)), { cause: error })
         }
@@ -716,14 +665,23 @@ export function performanceRegressionTool(
         }
       }
       let reportPath: string | undefined
-      if (exportTarget !== undefined) {
-        await writeProjectReport(
-          projectDir,
-          exportTarget,
-          Buffer.from(outcome.reportJson, 'utf8'),
-          args.exportPath as string
-        )
-        reportPath = exportTarget
+      if (exportTarget !== undefined && args.exportPath !== undefined) {
+        const format = exportFormat ?? resolvePerformanceExportFormat(args.format, args.exportPath)
+        const content = renderPerformanceExport(outcome.result, format, outcome.reportJson)
+        try {
+          const written = await writeProjectExport(
+            projectDir,
+            args.exportPath,
+            Buffer.from(content, 'utf8'),
+            { overwrite: true }
+          )
+          reportPath = written.path
+        } catch (error) {
+          throw new Error(
+            `Could not write performance regression export "${args.exportPath}": ${sentence(errorMessage(error))}`,
+            { cause: error }
+          )
+        }
       } else if (reportArtifact !== undefined) {
         reportPath = reportArtifact.path
       }

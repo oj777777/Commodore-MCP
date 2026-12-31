@@ -4,103 +4,114 @@ import { z } from 'zod'
 import { evaluateAssertions, type AssertionResult } from '../../core/main/vice/assertions'
 import { executeBatch } from '../../core/main/vice/batch'
 import type { WaitCondition } from '../../core/main/vice/conditions'
+import { validateWaitRequest } from '../../core/main/vice/waits'
+import { requireLiveness } from '../../core/main/vice/sessionErrors'
 import type { McpToolDef } from './types'
 
 export { BATCH_ALLOWLIST } from '../../core/main/vice/batch'
 export type { BatchResult, BatchStep } from '../../core/main/vice/batch'
 
 const compare = z.enum(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'changed'])
+const edge = z.enum(['rising', 'level'])
+const checksumAlgorithm = z.enum(['fnv1a32', 'crc32', 'crc16ccitt', 'sha256'])
+const spaceSelector = {
+  bank: z.string().min(1).optional(),
+  io: z.literal(true).optional(),
+  colorRam: z.literal(true).optional()
+}
 
-const memoryCondition = z.object({
-  type: z.literal('memory'),
-  address: z.number().int().min(0).max(0xffff),
-  size: z.union([z.literal(1), z.literal(2)]),
-  compare,
-  value: z.number().int().min(0).max(0xffff).optional()
-})
-
-const registerCondition = z.object({
-  type: z.literal('register'),
-  register: z.enum(['A', 'X', 'Y', 'SP', 'PC', 'FL']),
-  compare,
-  value: z.number().int().min(0).max(0xffff).optional()
-})
-
-const rasterCondition = z.object({
-  type: z.literal('raster'),
-  line: z.number().int().min(0).max(0xffff),
-  cycle: z.number().int().min(0).max(0xffff).optional()
-})
-
-const frameCondition = z.object({
-  type: z.literal('frame'),
-  frame: z.number().int().min(0)
-})
-
-const expressionCondition = z.object({
-  type: z.literal('expression'),
-  expression: z
-    .string()
-    .min(1)
-    .max(255)
-    .refine((expression) => Buffer.byteLength(expression, 'utf8') <= 255, {
-      message: 'Condition expression must be at most 255 UTF-8 bytes.'
-    })
-})
-
-const waitCondition = z
-  .discriminatedUnion('type', [
-    memoryCondition,
-    registerCondition,
-    rasterCondition,
-    frameCondition,
-    expressionCondition
-  ])
-  .superRefine((condition, ctx) => {
-    if (condition.type === 'memory') {
-      if (condition.address + condition.size - 1 > 0xffff) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'Memory address plus size must not exceed 65535.'
-        })
-      }
-      const max = condition.size === 1 ? 0xff : 0xffff
-      if (condition.compare !== 'changed' && condition.value === undefined) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'A memory condition needs a value unless compare is changed.'
-        })
-      }
-      if (condition.value !== undefined && condition.value > max) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `Memory value must be an integer between 0 and ${max}.`
-        })
-      }
-      return
-    }
-    if (condition.type === 'register') {
-      const max = condition.register === 'PC' ? 0xffff : 0xff
-      if (condition.compare !== 'changed' && condition.value === undefined) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'A register condition needs a value unless compare is changed.'
-        })
-      }
-      if (condition.value !== undefined && condition.value > max) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `Register value must be an integer between 0 and ${max}.`
-        })
-      }
-    }
+const memoryCondition = z
+  .object({
+    type: z.literal('memory'),
+    address: z.number().int().min(0).max(0xffff),
+    size: z.union([z.literal(1), z.literal(2)]),
+    compare,
+    value: z.number().int().min(0).max(0xffff).optional(),
+    edge: edge.optional(),
+    ...spaceSelector
   })
+  .strict()
 
-const waitForConditionArgs = z.object({
-  condition: waitCondition,
-  timeoutMs: z.number().int().min(1).max(300_000).default(10_000),
-  resume: z.boolean().default(false)
-})
+const registerCondition = z
+  .object({
+    type: z.literal('register'),
+    register: z.enum(['A', 'X', 'Y', 'SP', 'PC', 'FL']),
+    compare,
+    value: z.number().int().min(0).max(0xffff).optional(),
+    edge: edge.optional()
+  })
+  .strict()
+
+const rasterCondition = z
+  .object({
+    type: z.literal('raster'),
+    line: z.number().int().min(0).max(0xffff),
+    cycle: z.number().int().min(0).max(0xffff).optional()
+  })
+  .strict()
+
+const frameCondition = z
+  .object({
+    type: z.literal('frame'),
+    frame: z.number().int().min(0)
+  })
+  .strict()
+
+const expressionCondition = z
+  .object({
+    type: z.literal('expression'),
+    expression: z
+      .string()
+      .min(1)
+      .max(255)
+      .refine((expression) => Buffer.byteLength(expression, 'utf8') <= 255, {
+        message: 'Condition expression must be at most 255 UTF-8 bytes.'
+      })
+  })
+  .strict()
+
+const memoryHashCondition = z
+  .object({
+    type: z.literal('memoryHash'),
+    address: z.number().int().min(0).max(0xffff),
+    length: z.number().int().min(1).max(4096),
+    algorithm: checksumAlgorithm.optional(),
+    compare: z.enum(['eq', 'ne', 'changed']),
+    expected: z.string().optional(),
+    edge: edge.optional(),
+    ...spaceSelector
+  })
+  .strict()
+
+const waitCondition = z.discriminatedUnion('type', [
+  memoryCondition,
+  registerCondition,
+  rasterCondition,
+  frameCondition,
+  expressionCondition,
+  memoryHashCondition
+])
+
+const retryPolicy = z
+  .object({
+    maxAttempts: z.number().int().min(1).max(5).optional(),
+    falseStopRetries: z.number().int().min(0).max(5).optional()
+  })
+  .strict()
+
+const waitForConditionArgs = z
+  .object({
+    condition: waitCondition.optional(),
+    conditions: z.array(waitCondition).min(1).max(8).optional(),
+    mode: z.enum(['all', 'any']).optional(),
+    timeoutMs: z.number().int().min(1).max(300_000).default(10_000),
+    resume: z.boolean().default(false),
+    minFrames: z.number().int().min(0).max(3600).optional(),
+    afterFrame: z.number().int().min(0).optional(),
+    maxFrames: z.number().int().min(1).max(3600).optional(),
+    retry: retryPolicy.optional()
+  })
+  .strict()
 
 type WaitForConditionArgs = z.infer<typeof waitForConditionArgs>
 
@@ -116,69 +127,146 @@ const compareSchema = {
  * true. A foreign breakpoint stop is reported instead of being resumed past.
  */
 export function waitForConditionTool(): McpToolDef<WaitForConditionArgs> {
+  const conditionSchema = {
+    oneOf: [
+      {
+        type: 'object',
+        properties: {
+          type: { const: 'memory' },
+          address: { type: 'number', description: 'Address, 0-65535.' },
+          size: { type: 'integer', enum: [1, 2], description: 'Bytes, little-endian.' },
+          compare: compareSchema,
+          value: { type: 'number', description: 'Comparison value unless changed.' },
+          edge: { type: 'string', enum: ['rising', 'level'], description: 'Edge default rising.' },
+          bank: { type: 'string', description: 'VICE memory bank name.' },
+          io: { const: true, description: 'Read the I/O memory space.' },
+          colorRam: { const: true, description: 'Read color RAM (C64/C128).' }
+        },
+        required: ['type', 'address', 'size', 'compare']
+      },
+      {
+        type: 'object',
+        properties: {
+          type: { const: 'register' },
+          register: {
+            type: 'string',
+            enum: ['A', 'X', 'Y', 'SP', 'PC', 'FL']
+          },
+          compare: compareSchema,
+          value: { type: 'number', description: 'Comparison value unless changed.' },
+          edge: { type: 'string', enum: ['rising', 'level'], description: 'Edge default rising.' }
+        },
+        required: ['type', 'register', 'compare']
+      },
+      {
+        type: 'object',
+        properties: {
+          type: { const: 'raster' },
+          line: { type: 'number', description: 'Raster line, 0-65535.' },
+          cycle: { type: 'number', description: 'Optional raster cycle, 0-65535.' }
+        },
+        required: ['type', 'line']
+      },
+      {
+        type: 'object',
+        properties: {
+          type: { const: 'frame' },
+          frame: { type: 'number', description: 'Server frame number to reach.' }
+        },
+        required: ['type', 'frame']
+      },
+      {
+        type: 'object',
+        properties: {
+          type: { const: 'expression' },
+          expression: {
+            type: 'string',
+            description: 'Raw VICE monitor condition (at most 255 bytes).'
+          }
+        },
+        required: ['type', 'expression']
+      },
+      {
+        type: 'object',
+        properties: {
+          type: { const: 'memoryHash' },
+          address: { type: 'number', description: 'First address, 0-65535.' },
+          length: { type: 'integer', description: 'Bytes to hash, 1-4096.' },
+          algorithm: {
+            type: 'string',
+            enum: ['fnv1a32', 'crc32', 'crc16ccitt', 'sha256']
+          },
+          compare: {
+            type: 'string',
+            enum: ['eq', 'ne', 'changed'],
+            description: 'Compare digest; changed records the initial digest.'
+          },
+          expected: { type: 'string', description: 'Expected digest for eq/ne.' },
+          edge: { type: 'string', enum: ['rising', 'level'], description: 'Edge default rising.' },
+          bank: { type: 'string', description: 'VICE memory bank name.' },
+          io: { const: true, description: 'Read the I/O memory space.' },
+          colorRam: { const: true, description: 'Read color RAM (C64/C128).' }
+        },
+        required: ['type', 'address', 'length', 'compare']
+      }
+    ],
+    description: 'Structured condition to wait for.'
+  }
+
   return {
     name: 'wait_for_condition',
     description:
-      'Wait for a structured memory, register, raster, frame or VICE expression condition under one overall timeout, leaving the CPU stopped unless resume is true.',
+      'Wait for one or more conditions with rising/level edges, frame gates and bounded retries under one timeout, leaving the CPU stopped unless resume is true.',
     parameters: {
       type: 'object',
       properties: {
-        condition: {
-          oneOf: [
-            {
-              type: 'object',
-              properties: {
-                type: { const: 'memory' },
-                address: { type: 'number', description: 'Address, 0-65535.' },
-                size: { type: 'integer', enum: [1, 2], description: 'Bytes, little-endian.' },
-                compare: compareSchema,
-                value: { type: 'number', description: 'Comparison value unless changed.' }
-              },
-              required: ['type', 'address', 'size', 'compare']
+        condition: conditionSchema,
+        conditions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 8,
+          items: conditionSchema,
+          description: 'One to eight conditions evaluated together; mode all/any.'
+        },
+        mode: {
+          type: 'string',
+          enum: ['all', 'any'],
+          description: 'Combine multi conditions with all (default) or any.'
+        },
+        minFrames: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 3600,
+          description: 'Minimum deterministic frames to advance before success (default 0).'
+        },
+        afterFrame: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Absolute server frame floor for success.'
+        },
+        maxFrames: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 3600,
+          description: 'Maximum deterministic frames to advance before failing.'
+        },
+        retry: {
+          type: 'object',
+          properties: {
+            maxAttempts: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 5,
+              description: 'Total attempts including initial (default 3).'
             },
-            {
-              type: 'object',
-              properties: {
-                type: { const: 'register' },
-                register: {
-                  type: 'string',
-                  enum: ['A', 'X', 'Y', 'SP', 'PC', 'FL']
-                },
-                compare: compareSchema,
-                value: { type: 'number', description: 'Comparison value unless changed.' }
-              },
-              required: ['type', 'register', 'compare']
-            },
-            {
-              type: 'object',
-              properties: {
-                type: { const: 'raster' },
-                line: { type: 'number', description: 'Raster line, 0-65535.' },
-                cycle: { type: 'number', description: 'Optional raster cycle, 0-65535.' }
-              },
-              required: ['type', 'line']
-            },
-            {
-              type: 'object',
-              properties: {
-                type: { const: 'frame' },
-                frame: { type: 'number', description: 'Server frame number to reach.' }
-              },
-              required: ['type', 'frame']
-            },
-            {
-              type: 'object',
-              properties: {
-                type: { const: 'expression' },
-                expression: {
-                  type: 'string',
-                  description: 'Raw VICE monitor condition (at most 255 bytes).'
-                }
-              },
-              required: ['type', 'expression']
+            falseStopRetries: {
+              type: 'integer',
+              minimum: 0,
+              maximum: 5,
+              description: 'Host-verified false-stop retries (default 2).'
             }
-          ],
-          description: 'Structured condition to wait for.'
+          },
+          description: 'Bounded transient and false-stop retry policy.'
         },
         timeoutMs: {
           type: 'number',
@@ -189,16 +277,25 @@ export function waitForConditionTool(): McpToolDef<WaitForConditionArgs> {
           description: 'Resume after a successful wait or a timeout (default false).'
         }
       },
-      required: ['condition']
+      anyOf: [{ required: ['condition'] }, { required: ['conditions'] }]
     },
     permission: 'emulator-control',
-    parse: (args) => waitForConditionArgs.parse(args),
-    execute: async (args, ctx) =>
-      ctx.session.control.waitForCondition({
-        condition: args.condition as WaitCondition,
-        timeoutMs: args.timeoutMs,
-        resume: args.resume
+    parse: (args) => {
+      const parsed = waitForConditionArgs.parse(args)
+      validateWaitRequest(parsed)
+      return parsed
+    },
+    execute: async (args, ctx) => {
+      requireLiveness(ctx.session.vice, { textMonitor: true, stopped: true })
+      return ctx.session.control.waitForCondition({
+        ...args,
+        ...(args.condition !== undefined ? { condition: args.condition as WaitCondition } : {}),
+        ...(args.conditions !== undefined
+          ? { conditions: args.conditions as WaitCondition[] }
+          : {}),
+        signal: ctx.signal
       })
+    }
   }
 }
 
@@ -264,24 +361,36 @@ const memoryAssertion = z
   .object({
     address: z.number().int().min(0).max(0xffff),
     expected: z.union([
-      z.number().int().min(0).max(0xff),
+      z.number().int().min(0).max(0xffff),
       z.array(z.number().int().min(0).max(0xff)).min(1).max(4096)
     ]),
     mask: z.number().int().min(0).max(0xff).optional(),
     compare: z.enum(['eq', 'ne']).optional()
   })
   .superRefine((assertion, ctx) => {
-    if (Array.isArray(assertion.expected) && assertion.mask !== undefined) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Mask is only allowed with a numeric expected value, not a sequence.'
-      })
+    if (assertion.mask !== undefined) {
+      if (Array.isArray(assertion.expected)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Mask is only allowed with a numeric expected value, not a sequence.'
+        })
+      } else if (assertion.expected > 0xff) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            'Mask is only allowed with a single-byte expected value (0-255), not a two-byte little-endian word.'
+        })
+      }
     }
-    const length = Array.isArray(assertion.expected) ? assertion.expected.length : 1
+    const length = Array.isArray(assertion.expected)
+      ? assertion.expected.length
+      : assertion.expected > 0xff
+        ? 2
+        : 1
     if (assertion.address + length - 1 > 0xffff) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Address plus expected length must not exceed $ffff.'
+        message: 'Address plus resolved expected length must not exceed $ffff.'
       })
     }
   })
@@ -303,7 +412,7 @@ export function assertMemoryTool(): McpToolDef<AssertMemoryArgs> {
   return {
     name: 'assert_memory',
     description:
-      'Check up to 64 byte or byte-sequence assertions against main RAM; expected and actual are raw hex bytes, mask affects comparison only.',
+      'Check up to 64 byte, little-endian word (256-65535) or byte-sequence assertions against main RAM; expected/actual are raw hex bytes, mask affects comparison only.',
     parameters: {
       type: 'object',
       properties: {
@@ -322,9 +431,10 @@ export function assertMemoryTool(): McpToolDef<AssertMemoryArgs> {
                 description: 'First address, 0-65535.'
               },
               expected: {
-                description: 'One byte or a byte sequence starting at the address.',
+                description:
+                  'One byte (0-255), a little-endian two-byte word (256-65535) at the address, or a byte sequence.',
                 anyOf: [
-                  { type: 'number', minimum: 0, maximum: 255 },
+                  { type: 'number', minimum: 0, maximum: 65535 },
                   {
                     type: 'array',
                     minItems: 1,
@@ -338,7 +448,7 @@ export function assertMemoryTool(): McpToolDef<AssertMemoryArgs> {
                 minimum: 0,
                 maximum: 255,
                 description:
-                  'Optional bit mask for a single numeric expected byte; affects comparison only, results show raw bytes.'
+                  'Optional bit mask for a single-byte numeric expected value (0-255) only; forbidden with words or sequences. Affects comparison only; results show raw bytes.'
               },
               compare: {
                 type: 'string',
@@ -346,7 +456,9 @@ export function assertMemoryTool(): McpToolDef<AssertMemoryArgs> {
                 description: 'eq requires equality; ne requires at least one differing byte.'
               }
             },
-            required: ['address', 'expected']
+            required: ['address', 'expected'],
+            $comment:
+              'Runtime validation resolves numeric expected values 256-65535 as two-byte little-endian words (length 2), rejects mask with words or sequences, and enforces address + resolved length - 1 <= $ffff (65535); JSON Schema cannot compare these fields.'
           }
         },
         stopOnFailure: {

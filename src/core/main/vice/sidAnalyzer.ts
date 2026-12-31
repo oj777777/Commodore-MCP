@@ -5,6 +5,12 @@ import type { ArtifactStore } from './artifacts'
 import { verifyBuildArtifact } from './buildStore'
 import type { CheckpointOptions, ViceRegisterMap } from './client'
 import { rasterCondition } from './conditions'
+import {
+  createOwnedCheckpoint,
+  deleteOwnedCheckpoint,
+  supportsRunToEntry,
+  type InternalCheckpointOwner
+} from './checkpoints'
 import { frameBoundaryFor, machineProfile, type VideoStandard } from './machineProfiles'
 import { decodeSidState, type SidState, type SidVoice } from './state/sid'
 import type { StopInfo, ViceSessionStartOptions } from './session'
@@ -310,6 +316,11 @@ export interface SidAudioResult {
   rms: number
   seconds: number
   frames: number
+  nominalSeconds: number
+  sampleFrames: number
+  nominalSampleFrames: number
+  preambleSamples: number
+  warnings: string[]
   analysis: SidAudioAnalysis
 }
 
@@ -349,9 +360,16 @@ export interface SidAnalyzerSession {
   getResource(name: string): Promise<{ value?: number | string }>
   dumpSnapshot?(filename: string): Promise<void>
   setCheckpoint(options: CheckpointOptions): Promise<number>
-  setCondition(checkpoint: number, expression: string): Promise<void>
+  createInternalCheckpoint?(
+    owner: InternalCheckpointOwner,
+    options: CheckpointOptions,
+    options2?: { rearmable?: boolean; meta?: Record<string, unknown> }
+  ): Promise<number>
+  deleteInternalCheckpoint?(checkpoint: number, owner: InternalCheckpointOwner): Promise<void>
   removeBreakpoint(checkpoint: number): Promise<void>
+  setCondition(checkpoint: number, expression: string): Promise<void>
   waitForStop(timeoutMs?: number): Promise<StopInfo>
+  runToEntry?(timeoutMs?: number): Promise<{ pc: number; registers: ViceRegisterMap }>
   run(): Promise<void>
 }
 
@@ -382,6 +400,235 @@ export interface SidAnalyzerResult {
   totals: SidEventTotals
   audio?: SidAudioResult
   warnings: string[]
+}
+
+export interface SidSampledEvent {
+  seq: number
+  observedAtSample: true
+  missedWritesPossible: true
+  frame: number
+  line: number
+  cycle: number
+  register: string
+  value: number
+  voice: number | null
+  eventKind: string
+}
+
+function sidRegister(offset: number): string {
+  return `$d4${offset.toString(16).padStart(2, '0')}`
+}
+
+function sidFilterModeBits(mode: SidFilterState['mode']): number {
+  if (mode === 'high') return 0x40
+  if (mode === 'band') return 0x20
+  if (mode === 'low') return 0x10
+  return 0
+}
+
+/**
+ * Convert aggregate observed-at-sample events into deterministic sample-trace
+ * records. Every record is explicitly observed at a sample and may have missed
+ * writes between samples.
+ */
+export function sidSampledEvents(aggregate: SidAnalyzerAggregateResult): SidSampledEvent[] {
+  interface Pending {
+    sample: number
+    priority: number
+    voice: number
+    order: number
+    event: SidSampledEvent
+  }
+  const pending: Pending[] = []
+  let order = 0
+  const volumeAt = (sampleIndex: number): number => {
+    let volume = aggregate.volume.initial ?? 0
+    for (const change of aggregate.volume.changeEvents) {
+      if (change.sample <= sampleIndex) volume = change.to
+      else break
+    }
+    return volume & 0x0f
+  }
+  const filterAt = (sampleIndex: number): SidFilterState | null => {
+    let state = aggregate.filter.initial
+    for (const change of aggregate.filter.changeEvents) {
+      if (change.sample <= sampleIndex) state = change.to
+      else break
+    }
+    return state
+  }
+  const pushGlobal = (
+    sampleIndex: number,
+    priority: number,
+    frame: number,
+    line: number,
+    cycle: number,
+    register: number,
+    value: number,
+    eventKind: string
+  ): void => {
+    pending.push({
+      sample: sampleIndex,
+      priority,
+      voice: 0,
+      order: order++,
+      event: {
+        seq: 0,
+        observedAtSample: true,
+        missedWritesPossible: true,
+        frame,
+        line,
+        cycle,
+        register: sidRegister(register),
+        value: value & 0xff,
+        voice: null,
+        eventKind
+      }
+    })
+  }
+  for (const event of aggregate.filter.changeEvents) {
+    const sampleIndex = event.sample
+    const frame = event.frame
+    const line = event.line
+    const cycle = event.cycle ?? 0
+    const from = event.from
+    const to = event.to
+    if (from.cutoff !== to.cutoff) {
+      pushGlobal(sampleIndex, 0, frame, line, cycle, 0x15, (to.cutoff >> 8) & 0x07, 'filter-change')
+      pushGlobal(sampleIndex, 0, frame, line, cycle, 0x16, to.cutoff & 0xff, 'filter-change')
+    }
+    if (from.routing !== to.routing || from.resonance !== to.resonance) {
+      pushGlobal(
+        sampleIndex,
+        0,
+        frame,
+        line,
+        cycle,
+        0x17,
+        ((to.resonance & 0x0f) << 4) | (to.routing & 0x0f),
+        'filter-change'
+      )
+    }
+    if (from.mode !== to.mode) {
+      pushGlobal(
+        sampleIndex,
+        0,
+        frame,
+        line,
+        cycle,
+        0x18,
+        sidFilterModeBits(to.mode) | volumeAt(sampleIndex),
+        'filter-change'
+      )
+    }
+  }
+  for (const event of aggregate.volume.changeEvents) {
+    const filter = filterAt(event.sample)
+    const modeBits = filter === null ? 0 : sidFilterModeBits(filter.mode)
+    pushGlobal(
+      event.sample,
+      1,
+      event.frame,
+      event.line,
+      event.cycle ?? 0,
+      0x18,
+      modeBits | (event.to & 0x0f),
+      'volume-change'
+    )
+  }
+  const typePriority: Record<string, number> = {
+    'gate-rise': 0,
+    'gate-fall': 0,
+    'freq-change': 1,
+    'waveform-change': 2,
+    'pulse-change': 3,
+    'adsr-change': 4,
+    'voice-silent': 5,
+    'voice-audible': 5
+  }
+  const pushVoice = (
+    event: SidVoiceEvent,
+    base: number,
+    register: number,
+    value: number,
+    voice: number,
+    eventKind: string
+  ): void => {
+    pending.push({
+      sample: event.sample,
+      priority: 2,
+      voice,
+      order: order++,
+      event: {
+        seq: 0,
+        observedAtSample: true,
+        missedWritesPossible: true,
+        frame: event.frame,
+        line: event.line,
+        cycle: event.cycle ?? 0,
+        register: sidRegister(base + register),
+        value,
+        voice,
+        eventKind
+      }
+    })
+  }
+  for (const voiceKey of ['1', '2', '3'] as const) {
+    const summary = aggregate.voices[voiceKey]
+    if (summary === undefined) continue
+    const base = (summary.index - 1) * 7
+    for (const event of summary.events) {
+      if (
+        event.type === 'gate-rise' ||
+        event.type === 'gate-fall' ||
+        event.type === 'waveform-change' ||
+        event.type === 'voice-silent' ||
+        event.type === 'voice-audible'
+      ) {
+        let value: number
+        if (event.type === 'waveform-change') value = event.toControl
+        else if (event.type === 'gate-rise' || event.type === 'gate-fall') value = event.control
+        else if (event.type === 'voice-silent' || event.type === 'voice-audible') {
+          value = event.gate ? 1 : 0
+        } else value = 0
+        pushVoice(event, base, 4, value & 0xff, event.voice, event.type)
+      } else if (event.type === 'freq-change') {
+        pushVoice(event, base, 0, event.to & 0xffff, event.voice, event.type)
+      } else if (event.type === 'pulse-change') {
+        pushVoice(event, base, 2, event.to & 0x0fff, event.voice, event.type)
+      } else if (event.type === 'adsr-change') {
+        if (event.from.attack !== event.to.attack || event.from.decay !== event.to.decay) {
+          pushVoice(
+            event,
+            base,
+            5,
+            (event.to.attack << 4) | event.to.decay,
+            event.voice,
+            event.type
+          )
+        }
+        if (event.from.sustain !== event.to.sustain || event.from.release !== event.to.release) {
+          pushVoice(
+            event,
+            base,
+            6,
+            (event.to.sustain << 4) | event.to.release,
+            event.voice,
+            event.type
+          )
+        }
+      }
+    }
+  }
+  pending.sort(
+    (left, right) =>
+      left.sample - right.sample ||
+      left.priority - right.priority ||
+      left.voice - right.voice ||
+      (typePriority[left.event.eventKind] ?? 9) - (typePriority[right.event.eventKind] ?? 9) ||
+      left.order - right.order
+  )
+  return pending.map((entry, index) => ({ ...entry.event, seq: index }))
 }
 
 export interface SidAnalyzerResolveContext {
@@ -1621,7 +1868,7 @@ export async function runSidAnalyzer(
   const ownsSession = request.target === 'isolated'
   const alignAfterEntry =
     ownsSession && request.machine === 'c64' && request.runAddress !== undefined
-  const toDelete = new Set<number>()
+  const toDelete = new Map<number, InternalCheckpointOwner>()
   const coreWarnings: string[] = []
   const seenWarnings = new Set<string>()
   const pushWarning = (message: string): void => {
@@ -1643,21 +1890,21 @@ export async function runSidAnalyzer(
     try {
       const id = await awaitWithinDeadline(
         () => {
-          pending = session!.setCheckpoint(options)
+          pending = createOwnedCheckpoint(session!, 'sid', options, { rearmable: true })
           return pending
         },
         deadline,
         budgetMs,
         detail
       )
-      toDelete.add(id)
+      toDelete.set(id, 'sid')
       return id
     } catch (error) {
       if (pending !== undefined) {
         void pending.then(
           async (lateId) => {
             try {
-              await session?.removeBreakpoint(lateId)
+              await deleteOwnedCheckpoint(session!, 'sid', lateId)
             } catch {
               // The stopped temporary session drops its checkpoints.
             }
@@ -1720,15 +1967,29 @@ export async function runSidAnalyzer(
       if (useEntryBreakpoint) {
         const entryCheckpoint = session.checkpoint
         if (entryCheckpoint !== undefined) {
-          toDelete.add(entryCheckpoint)
-          await waitForEntryStop(session, entryCheckpoint, deadline, budgetMs)
-          await awaitWithinDeadline(
-            () => session!.removeBreakpoint(entryCheckpoint),
-            deadline,
-            budgetMs,
-            'removing the program entry checkpoint'
-          )
-          toDelete.delete(entryCheckpoint)
+          toDelete.set(entryCheckpoint, 'entry')
+          if (supportsRunToEntry(session)) {
+            try {
+              await awaitWithinDeadline(
+                () => session!.runToEntry!(Math.max(1, deadline - Date.now())),
+                deadline,
+                budgetMs,
+                'waiting for the program entry'
+              )
+            } finally {
+              // runToEntry owns entry cleanup on both success and failure.
+              toDelete.delete(entryCheckpoint)
+            }
+          } else {
+            await waitForEntryStop(session, entryCheckpoint, deadline, budgetMs)
+            await awaitWithinDeadline(
+              () => deleteOwnedCheckpoint(session!, 'entry', entryCheckpoint),
+              deadline,
+              budgetMs,
+              'removing the program entry checkpoint'
+            )
+            toDelete.delete(entryCheckpoint)
+          }
         }
       }
       await awaitWithinDeadline(
@@ -2006,7 +2267,7 @@ export async function runSidAnalyzer(
     const checkpointDeadline = ownsSession
       ? cleanupDeadline - CLEANUP_STOP_RESERVE_MS
       : cleanupDeadline
-    for (const id of [...toDelete].reverse()) {
+    for (const [id, owner] of [...toDelete].reverse()) {
       const left = checkpointDeadline - Date.now()
       if (left <= 0) {
         if (cleanupFailure === undefined) {
@@ -2015,7 +2276,7 @@ export async function runSidAnalyzer(
         break
       }
       try {
-        await awaitWithinTimeout(left, () => session!.removeBreakpoint(id))
+        await awaitWithinTimeout(left, () => deleteOwnedCheckpoint(session!, owner, id))
       } catch (error) {
         if (error instanceof CleanupTimeoutError) {
           if (cleanupFailure === undefined) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { extname, isAbsolute, join, resolve } from 'node:path'
 import type { ToolPermission } from '../core/shared/ai'
 import type { BuildResult, MachineId, ProjectConfig, ToolchainId } from '../core/shared/types'
@@ -13,6 +14,7 @@ import { collectProjectFiles } from '../core/main/project/files'
 import { loadConfig, setActiveProjectDir } from '../core/main/project/manager'
 import { ArtifactStore } from '../core/main/vice/artifacts'
 import { ViceControl } from '../core/main/vice/control'
+import { sweepSessionOrphans } from '../core/main/vice/projectExport'
 import { VICE_BUILD_CHANGE_EVENT, ViceSession } from '../core/main/vice/session'
 import { SymbolIndex } from '../core/main/vice/symbols'
 import { createTestReportRun, type TestReportRun } from '../core/main/vice/testReport'
@@ -20,6 +22,8 @@ import { SERVER_VERSION } from './version'
 
 export const NO_PROJECT_MESSAGE = 'No project is open. Call project_open first.'
 export const NO_SOURCE_MESSAGE = 'No source file to build. Pass --entry or create main.asm.'
+
+const PROCESS_START_MS = Math.floor(Date.now() - process.uptime() * 1000)
 
 export interface McpSessionOptions {
   projectDir?: string
@@ -56,6 +60,7 @@ export class McpSession {
   private lastBuildValue: BuildResult | undefined
   private symbolIndex: SymbolIndex | undefined
   private activeTestReportRun: TestReportRun | null = null
+  private orphanSweep: Promise<{ removed: string[]; warnings: string[] }>
 
   constructor(options: McpSessionOptions) {
     this.vice = options.vice ?? new ViceSession()
@@ -68,6 +73,7 @@ export class McpSession {
     this.artifacts = this.createArtifactStore(
       options.projectDir ? resolve(options.projectDir) : process.cwd()
     )
+    this.orphanSweep = sweepSessionOrphans(this.artifacts.root, tmpdir(), PROCESS_START_MS)
     if (typeof this.vice.setArtifactStore === 'function') {
       this.vice.setArtifactStore(this.artifacts)
     }
@@ -105,6 +111,11 @@ export class McpSession {
 
   get permissions(): ReadonlySet<ToolPermission> {
     return this.permissionSet
+  }
+
+  /** Resolves after the startup sweep of stale owned temp entries completes. */
+  waitForStartupCleanup(): Promise<{ removed: string[]; warnings: string[] }> {
+    return this.orphanSweep
   }
 
   allows(permission: ToolPermission): boolean {
@@ -156,8 +167,10 @@ export class McpSession {
 
   /** Observe a completed tool call while a test_report run is active. */
   recordToolResult(toolName: string, args: unknown, value: unknown): void {
+    const active = this.activeTestReportRun
+    if (active === null) return
     try {
-      this.activeTestReportRun?.recordToolResult(toolName, args, value)
+      active.recordToolResult(toolName, args, value)
     } catch {
       // Result collection must never break the tool call that produced it.
     }
@@ -165,8 +178,10 @@ export class McpSession {
 
   /** Observe a failed tool call while a test_report run is active. */
   recordToolError(toolName: string, args: unknown, message: string): void {
+    const active = this.activeTestReportRun
+    if (active === null) return
     try {
-      this.activeTestReportRun?.recordToolError(toolName, args, message)
+      active.recordToolError(toolName, args, message)
     } catch {
       // Result collection must never break the tool call that produced it.
     }
@@ -207,6 +222,7 @@ export class McpSession {
     // produced them; keep an explicit --artifact-dir override, but never let
     // the previous project's root or build state leak into the new one.
     this.artifacts = this.createArtifactStore(dir)
+    this.orphanSweep = sweepSessionOrphans(this.artifacts.root, tmpdir(), PROCESS_START_MS)
     if (typeof this.vice.setArtifactStore === 'function') {
       this.vice.setArtifactStore(this.artifacts)
     }

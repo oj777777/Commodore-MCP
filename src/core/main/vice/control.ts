@@ -1,18 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
+import { RunAbortedError } from './cancellation'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import type { BuildIdentity, BuildResult, MachineId } from '../../shared/types'
 import { normaliseRegisters } from '../../shared/registers'
 import type { ArtifactStore } from './artifacts'
-import { validateBuildIdentityObject } from './buildStore'
 import { cropRegion, validateRegion, type Region } from './capture'
-import type { ViceRegisterMap, ViceResource } from './client'
 import {
-  conditionExpression,
+  buildCropSidecar,
+  defaultDisplayGeometry,
+  isValidCropMetadataForGeometry,
+  resolveCrop,
+  resolveDisplayGeometry,
+  validateCropForMachine,
+  type CropMetadata,
+  type CropMode,
+  type CropSidecar,
+  type DisplayGeometry
+} from './display'
+import { artifactTempName } from './projectExport'
+import { decodeSidModelResource, type SidModel } from './cpuFlags'
+import {
+  createOwnedCheckpoint,
+  deleteOwnedCheckpoint,
+  type InternalCheckpointOwner
+} from './checkpoints'
+import type { CheckpointOptions, ViceRegisterMap, ViceResource } from './client'
+import {
   rasterCondition,
-  validateWaitCondition,
   type MemoryWatchpointGroup,
   type MemoryWatchpointInfo,
   type MemoryWatchpointOptions,
@@ -20,12 +37,10 @@ import {
   type MemoryWatchpointWaitResult,
   type RasterBreakpointOptions,
   type RasterBreakpointResult,
-  type WaitCompare,
-  type WaitCondition,
-  type WaitForConditionOptions,
-  type WaitForConditionResult,
-  type WaitRegister
+  type WaitExecutionResult,
+  type WaitForConditionOptions
 } from './conditions'
+import { createViceWaitHost, executeWait, validateWaitRequest } from './waits'
 import {
   FrameStepper,
   type FrameAdvanceOptions,
@@ -40,17 +55,32 @@ import {
   type VideoStandard
 } from './machineProfiles'
 import {
-  parseProfileFlat,
+  mergeProfileAttributions,
+  parseProfileWithAttribution,
+  type ProfileAttribution,
   type ProfileFrame,
+  type ProfileParseOptions,
+  type ProfilePayloadRange,
   type ProfileResult,
   type ProfileRow
 } from './profiler'
+import { VICE_EMULATOR_CHANGE_EVENT, type StopInfo, type ViceSession } from './session'
 import {
+  assertNoActiveInternalCheckpoints,
+  detectLiveSidModel,
+  prepareSnapshot,
+  restorePreparedSnapshotDetailed,
+  type PreparedSnapshot,
+  type RestoredSnapshotDetails,
+  type SnapshotManifest
+} from './snapshot'
+import {
+  NO_VICE_SESSION_MESSAGE,
+  SESSION_NOT_STOPPED_MESSAGE,
   TEXT_MONITOR_UNAVAILABLE_MESSAGE,
-  VICE_EMULATOR_CHANGE_EVENT,
-  type StopInfo,
-  type ViceSession
-} from './session'
+  livenessError,
+  livenessStateFor
+} from './sessionErrors'
 import { renderCharset, type CharsetRenderResult } from './state/charset'
 import { decodeC64MemoryMap, type MemoryMapResult } from './state/memoryMap'
 import { decodeSidState, type SidState } from './state/sid'
@@ -58,6 +88,8 @@ import { renderSprites, type SpriteRenderResult, type SpriteRenderSource } from 
 import {
   decodeCollisionState,
   decodeVicState,
+  isVicCharacterRomWindow,
+  vicCharacterRomAddress,
   type CollisionState,
   type VicState
 } from './state/vic'
@@ -78,8 +110,12 @@ export type {
   RasterBreakpointResult,
   WaitCompare,
   WaitCondition,
+  WaitExecutionResult,
   WaitForConditionOptions,
   WaitForConditionResult,
+  WaitGranularity,
+  WaitRetryEntry,
+  WaitRetryPolicy,
   WaitRegister
 } from './conditions'
 export type { ProfileFrame, ProfileResult, ProfileRow } from './profiler'
@@ -126,6 +162,8 @@ export interface SnapshotSaveOptions {
   path?: string
   /** Optional label count for the manifest, supplied by the MCP tool. */
   labels?: number
+  /** Optional base name recorded additively in the manifest. */
+  base?: string
 }
 
 /** The saved snapshot, its sidecar manifest and the VICE context it captured. */
@@ -142,6 +180,8 @@ export interface SnapshotInfo {
   build?: BuildIdentity
   loadingMethod?: 'prg' | 'hot_reload'
   previousBuildId?: string
+  sidModel?: SidModel
+  base?: string
 }
 
 /** Options for `loadSnapshot`; exactly one of `name` or `path` is required. */
@@ -168,6 +208,7 @@ export interface ScreenshotSequenceOptions {
   everyFrames: number
   includeImages: 'none' | 'first-last' | 'all'
   resume: boolean
+  crop?: CropMode
 }
 
 /** One stored frame from a screenshot sequence. */
@@ -177,6 +218,19 @@ export interface ScreenshotCapture {
   path: string
   cycles: number
   rasterLine: number
+  crop?: CropMetadata
+  display?: DisplayGeometry
+}
+
+/** Strictly parsed screenshot sequence manifest. */
+export interface ScreenshotSequenceManifest {
+  version: 1
+  createdAt: string
+  count: number
+  everyFrames: number
+  boundaryLine: number
+  cropMode: CropMode
+  captures: ScreenshotCapture[]
 }
 
 /** The stored captures, their manifest and the optional inline PNG sample. */
@@ -185,6 +239,228 @@ export interface ScreenshotSequenceResult {
   manifestPath: string
   images: Array<{ data: string; mimeType: string }>
   imagesOmitted: boolean
+  cropMode?: CropMode
+}
+
+const SEQUENCE_MANIFEST_FIELDS = [
+  'version',
+  'createdAt',
+  'count',
+  'everyFrames',
+  'boundaryLine',
+  'cropMode',
+  'captures'
+] as const
+const SEQUENCE_CAPTURE_FIELDS = [
+  'id',
+  'frame',
+  'path',
+  'cycles',
+  'rasterLine',
+  'crop',
+  'display'
+] as const
+const CROP_MODES: ReadonlySet<CropMode> = new Set([
+  'standard',
+  'legacy',
+  'full',
+  'active',
+  'native'
+])
+
+function isSequenceRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Strict reader for screenshot_sequence manifests. Old manifests without a
+ * cropMode migrate to effective legacy metadata; unknown fields are rejected.
+ */
+export function parseScreenshotSequenceManifest(raw: unknown): ScreenshotSequenceManifest {
+  if (!isSequenceRecord(raw)) {
+    throw new Error('Screenshot sequence manifest must be a JSON object.')
+  }
+  for (const key of Object.keys(raw)) {
+    if (!(SEQUENCE_MANIFEST_FIELDS as readonly string[]).includes(key)) {
+      throw new Error(`Screenshot sequence manifest has an unknown field "${key}".`)
+    }
+  }
+  if (raw.version !== 1) {
+    throw new Error('Screenshot sequence manifest version must be 1.')
+  }
+  if (typeof raw.createdAt !== 'string' || Number.isNaN(Date.parse(raw.createdAt))) {
+    throw new Error('Screenshot sequence manifest createdAt must be a valid ISO date.')
+  }
+  if (!Number.isInteger(raw.count) || (raw.count as number) < 1) {
+    throw new Error('Screenshot sequence manifest count must be a positive integer.')
+  }
+  if (!Number.isInteger(raw.everyFrames) || (raw.everyFrames as number) < 1) {
+    throw new Error('Screenshot sequence manifest everyFrames must be a positive integer.')
+  }
+  if (!Number.isInteger(raw.boundaryLine) || (raw.boundaryLine as number) < 0) {
+    throw new Error('Screenshot sequence manifest boundaryLine must be a non-negative integer.')
+  }
+  let cropMode: CropMode
+  if (raw.cropMode === undefined) {
+    cropMode = 'legacy'
+  } else if (
+    typeof raw.cropMode === 'string' &&
+    (raw.cropMode === 'standard' || raw.cropMode === 'legacy')
+  ) {
+    cropMode = raw.cropMode
+  } else {
+    throw new Error('Screenshot sequence manifest cropMode must be standard or legacy.')
+  }
+  if (!Array.isArray(raw.captures)) {
+    throw new Error('Screenshot sequence manifest captures must be an array.')
+  }
+  if (raw.captures.length !== raw.count) {
+    throw new Error(
+      `Screenshot sequence manifest captures length ${raw.captures.length} must equal count ${raw.count as number}.`
+    )
+  }
+  const captures: ScreenshotCapture[] = []
+  for (let index = 0; index < raw.captures.length; index += 1) {
+    const label = `Screenshot sequence manifest capture ${index}`
+    const entry = raw.captures[index]
+    if (!isSequenceRecord(entry)) throw new Error(`${label} must be an object.`)
+    for (const key of Object.keys(entry)) {
+      if (!(SEQUENCE_CAPTURE_FIELDS as readonly string[]).includes(key)) {
+        throw new Error(`${label} has an unknown field "${key}".`)
+      }
+    }
+    if (
+      typeof entry.id !== 'string' ||
+      entry.id.length === 0 ||
+      typeof entry.path !== 'string' ||
+      entry.path.length === 0
+    ) {
+      throw new Error(`${label} id and path must be non-empty strings.`)
+    }
+    for (const field of ['frame', 'cycles', 'rasterLine'] as const) {
+      if (!Number.isInteger(entry[field]) || (entry[field] as number) < 0) {
+        throw new Error(`${label} ${field} must be a non-negative integer.`)
+      }
+    }
+    let crop: CropMetadata | undefined
+    if (entry.crop !== undefined) {
+      const rawCrop = entry.crop
+      if (
+        !isSequenceRecord(rawCrop) ||
+        !['mode', 'topRasterLine', 'bottomRasterLine', 'rows', 'cols'].every((key) =>
+          Object.prototype.hasOwnProperty.call(rawCrop, key)
+        ) ||
+        Object.keys(rawCrop).length !== 5 ||
+        typeof rawCrop.mode !== 'string' ||
+        !CROP_MODES.has(rawCrop.mode as CropMode) ||
+        !(
+          rawCrop.topRasterLine === null ||
+          (Number.isInteger(rawCrop.topRasterLine) &&
+            (rawCrop.topRasterLine as number) >= 0 &&
+            (rawCrop.topRasterLine as number) <= 0xffff)
+        ) ||
+        !(
+          rawCrop.bottomRasterLine === null ||
+          (Number.isInteger(rawCrop.bottomRasterLine) &&
+            (rawCrop.bottomRasterLine as number) >= 0 &&
+            (rawCrop.bottomRasterLine as number) <= 0xffff)
+        ) ||
+        !Number.isInteger(rawCrop.rows) ||
+        (rawCrop.rows as number) < 1 ||
+        (rawCrop.rows as number) > 0xffff ||
+        !Number.isInteger(rawCrop.cols) ||
+        (rawCrop.cols as number) < 1 ||
+        (rawCrop.cols as number) > 0xffff
+      ) {
+        throw new Error(`${label} crop metadata is invalid.`)
+      }
+      if ((rawCrop.topRasterLine === null) !== (rawCrop.bottomRasterLine === null)) {
+        throw new Error(`${label} crop raster lines must both be null or both numbers.`)
+      }
+      if (
+        rawCrop.topRasterLine !== null &&
+        rawCrop.bottomRasterLine !==
+          (rawCrop.topRasterLine as number) + (rawCrop.rows as number) - 1
+      ) {
+        throw new Error(`${label} crop bottomRasterLine must equal topRasterLine + rows - 1.`)
+      }
+      crop = {
+        mode: rawCrop.mode as CropMode,
+        topRasterLine: rawCrop.topRasterLine as number | null,
+        bottomRasterLine: rawCrop.bottomRasterLine as number | null,
+        rows: rawCrop.rows as number,
+        cols: rawCrop.cols as number
+      }
+    }
+    let display: DisplayGeometry | undefined
+    if (entry.display !== undefined) {
+      const rawDisplay = entry.display
+      if (
+        !isSequenceRecord(rawDisplay) ||
+        ![
+          'debugWidth',
+          'debugHeight',
+          'offsetX',
+          'offsetY',
+          'innerWidth',
+          'innerHeight',
+          'machine',
+          'videoStandard'
+        ].every((key) => Object.prototype.hasOwnProperty.call(rawDisplay, key)) ||
+        Object.keys(rawDisplay).length !== 8 ||
+        typeof rawDisplay.machine !== 'string' ||
+        (rawDisplay.videoStandard !== 'PAL' && rawDisplay.videoStandard !== 'NTSC')
+      ) {
+        throw new Error(`${label} display metadata is invalid.`)
+      }
+      try {
+        display = resolveDisplayGeometry(
+          rawDisplay.machine as MachineId,
+          rawDisplay.videoStandard,
+          rawDisplay as unknown as {
+            debugWidth: number
+            debugHeight: number
+            offsetX: number
+            offsetY: number
+            innerWidth: number
+            innerHeight: number
+          }
+        )
+      } catch {
+        throw new Error(`${label} display metadata is invalid for the machine and standard.`)
+      }
+    }
+    if (
+      crop !== undefined &&
+      display !== undefined &&
+      !isValidCropMetadataForGeometry(display.machine, display.videoStandard, display, crop)
+    ) {
+      throw new Error(`${label} crop metadata is incompatible with its display geometry.`)
+    }
+    captures.push({
+      id: entry.id,
+      frame: entry.frame as number,
+      path: entry.path,
+      cycles: entry.cycles as number,
+      rasterLine: entry.rasterLine as number,
+      ...(crop !== undefined ? { crop } : {}),
+      ...(display !== undefined ? { display } : {})
+    })
+  }
+  return {
+    version: 1,
+    createdAt: raw.createdAt,
+    count: raw.count as number,
+    everyFrames: raw.everyFrames as number,
+    boundaryLine: raw.boundaryLine as number,
+    cropMode,
+    captures
+  }
+}
+
+/** Saved primary-session running state for pause/resume around a tool run. */
+export interface PrimaryPauseState {
+  wasRunning: boolean
 }
 
 /** A joystick button mask, press duration and target port. */
@@ -250,6 +526,16 @@ export interface ViceControlOptions {
 
 const STOPWATCH_PATTERN = /(?:^|\n)\s*Stopwatch:\s*(\d{1,3}(?:,\d{3})*|\d+)\s*(?=\n|$)/i
 const STOPWATCH_MISSING_MESSAGE = 'The VICE stopwatch did not report a cycle count.'
+const NON_RETRYABLE_STOPWATCH_ERRORS = new Set([
+  NO_VICE_SESSION_MESSAGE,
+  TEXT_MONITOR_UNAVAILABLE_MESSAGE,
+  SESSION_NOT_STOPPED_MESSAGE
+])
+
+function isCanonicalLivenessError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return NON_RETRYABLE_STOPWATCH_ERRORS.has(message)
+}
 const DEFAULT_BOUNDARY_LINE = 250
 const RASTER_STOP_TIMEOUT_MS = 10_000
 const DEFAULT_RASTER_MAX_STEPS = 256
@@ -257,9 +543,7 @@ const MAX_RASTER_MAX_STEPS = 1024
 const STOP_TIMEOUT_PATTERN = /VICE did not stop within \d+ ms\./
 const DEFAULT_WATCHPOINT_TIMEOUT_MS = 10_000
 const MAX_WATCHPOINT_TIMEOUT_MS = 300_000
-const DEFAULT_WAIT_TIMEOUT_MS = 10_000
 const MAX_WAIT_TIMEOUT_MS = 300_000
-const WAIT_TIMEOUT_PATTERN = /timed out|VICE did not stop within/i
 const EXECUTION_TRACE_COUNT_ERROR = 'Execution trace count must be an integer between 1 and 100.'
 const CHIS_UNSUPPORTED_MESSAGE =
   'This VICE build does not expose the text-monitor CPU history (chis) needed for ' +
@@ -309,9 +593,7 @@ const C128_VIC_EXTRA_WARNING = 'VIC-IIe extra registers are unavailable.'
 const MAX_SNAPSHOT_NAME_LENGTH = 115
 const SNAPSHOT_EXTENSION_PATTERN = /\.(?:vsf|json)$/i
 const UNSAFE_SNAPSHOT_NAME_PATTERN = /[^A-Za-z0-9._-]/g
-const SNAPSHOT_TEMP_BASE_LENGTH = 60
 const CHARSET_BYTES = 2048
-const CHARACTER_ROM_BASE = 0xd000
 const CHARACTER_ROM_WINDOW_WARNING =
   'Character ROM window detected; the live charset is read through the rom bank.'
 
@@ -326,26 +608,6 @@ interface RasterPosition {
 
 function isStopTimeout(error: unknown): error is Error {
   return error instanceof Error && STOP_TIMEOUT_PATTERN.test(error.message)
-}
-
-/** True for the two timeout wordings the existing wait primitives produce. */
-function isWaitTimeout(error: unknown): error is Error {
-  return error instanceof Error && WAIT_TIMEOUT_PATTERN.test(error.message)
-}
-
-/**
- * True when an absolute address lies in a C64 character-ROM window: VIC bank
- * base 0 (`$0000-$3fff`) or 2 (`$8000-$bfff`) with `(address & $3000) = $1000`,
- * i.e. `$1000-$1fff` or `$9000-$9fff`.
- */
-function inCharacterRomWindow(address: number): boolean {
-  const bankBase = address & 0xc000
-  return (bankBase === 0x0000 || bankBase === 0x8000) && (address & 0x3000) === 0x1000
-}
-
-/** Map a character-ROM window address onto the KERNAL character ROM. */
-function characterRomAddress(address: number): number {
-  return CHARACTER_ROM_BASE + (address & 0x0fff)
 }
 
 /** Read a whole 2048-byte charset; a short bank read is an actionable error. */
@@ -490,130 +752,6 @@ function normaliseSnapshotExportPath(raw: string): string {
   return raw.replace(/\.vsf$/i, '.vsf')
 }
 
-const SNAPSHOT_MACHINES: readonly MachineId[] = ['c64', 'c128', 'vic20', 'pet', 'plus4']
-const SNAPSHOT_VIDEO_STANDARDS: readonly VideoStandard[] = ['PAL', 'NTSC']
-const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/
-
-/** The manifest fields the loader needs after validating a schema-1 sidecar. */
-interface SnapshotManifest {
-  name: string
-  file: string
-  bytes: number
-  sha256: string
-  createdAt: string
-  machine: MachineId
-  videoStandard: VideoStandard
-  model?: string
-  projectDir?: string
-  viceVersion?: string
-  labels?: number
-  build?: BuildIdentity
-  loadingMethod?: 'prg' | 'hot_reload'
-  previousBuildId?: string
-}
-
-/**
- * Validate a snapshot manifest before any restore work. Hash, size and JSON
- * errors are handled by the caller and are never waived by `force`; this
- * function only rejects an unusable schema.
- */
-function parseSnapshotManifest(value: unknown, manifestPath: string): SnapshotManifest {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`Snapshot manifest "${manifestPath}" must be a JSON object.`)
-  }
-
-  const record = value as Record<string, unknown>
-  const problems: string[] = []
-  if (record.schema !== 1) problems.push('schema must be 1')
-  if (typeof record.name !== 'string' || record.name.length === 0) {
-    problems.push('name must be a non-empty string')
-  }
-  if (typeof record.file !== 'string' || record.file.length === 0) {
-    problems.push('file must be a non-empty string')
-  }
-  if (!Number.isInteger(record.bytes) || (record.bytes as number) < 0) {
-    problems.push('bytes must be a non-negative integer')
-  }
-  if (typeof record.sha256 !== 'string' || !SHA256_HEX_PATTERN.test(record.sha256)) {
-    problems.push('sha256 must be 64 lowercase hexadecimal characters')
-  }
-  if (typeof record.createdAt !== 'string' || Number.isNaN(Date.parse(record.createdAt))) {
-    problems.push('createdAt must be a valid date')
-  }
-  if (
-    typeof record.machine !== 'string' ||
-    !SNAPSHOT_MACHINES.includes(record.machine as MachineId)
-  ) {
-    problems.push(`machine must be one of ${SNAPSHOT_MACHINES.join(', ')}`)
-  }
-  if (
-    typeof record.videoStandard !== 'string' ||
-    !SNAPSHOT_VIDEO_STANDARDS.includes(record.videoStandard as VideoStandard)
-  ) {
-    problems.push('videoStandard must be PAL or NTSC')
-  }
-  for (const key of ['model', 'projectDir', 'viceVersion'] as const) {
-    if (record[key] !== undefined && typeof record[key] !== 'string') {
-      problems.push(`${key} must be a string when present`)
-    }
-  }
-  if (
-    record.labels !== undefined &&
-    (!Number.isInteger(record.labels) || (record.labels as number) < 0)
-  ) {
-    problems.push('labels must be a non-negative integer when present')
-  }
-  let build: BuildIdentity | undefined
-  if (record.build !== undefined) {
-    try {
-      build = validateBuildIdentityObject(record.build, 'Snapshot manifest build')
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      problems.push(`build is invalid: ${message.replace(/[.!?]$/, '')}`)
-    }
-  }
-  if (
-    record.loadingMethod !== undefined &&
-    record.loadingMethod !== 'prg' &&
-    record.loadingMethod !== 'hot_reload'
-  ) {
-    problems.push('loadingMethod must be "prg" or "hot_reload" when present')
-  }
-  if (
-    record.previousBuildId !== undefined &&
-    (typeof record.previousBuildId !== 'string' || !SHA256_HEX_PATTERN.test(record.previousBuildId))
-  ) {
-    problems.push('previousBuildId must be a 64-character lowercase hexadecimal string')
-  }
-
-  if (problems.length > 0) {
-    throw new Error(
-      `Snapshot manifest "${manifestPath}" is not a valid schema 1 manifest: ${problems.join('; ')}.`
-    )
-  }
-
-  return {
-    name: record.name as string,
-    file: record.file as string,
-    bytes: record.bytes as number,
-    sha256: record.sha256 as string,
-    createdAt: record.createdAt as string,
-    machine: record.machine as MachineId,
-    videoStandard: record.videoStandard as VideoStandard,
-    ...(record.model !== undefined ? { model: record.model as string } : {}),
-    ...(record.projectDir !== undefined ? { projectDir: record.projectDir as string } : {}),
-    ...(record.viceVersion !== undefined ? { viceVersion: record.viceVersion as string } : {}),
-    ...(record.labels !== undefined ? { labels: record.labels as number } : {}),
-    ...(build !== undefined ? { build } : {}),
-    ...(record.loadingMethod !== undefined
-      ? { loadingMethod: record.loadingMethod as 'prg' | 'hot_reload' }
-      : {}),
-    ...(record.previousBuildId !== undefined
-      ? { previousBuildId: record.previousBuildId as string }
-      : {})
-  }
-}
-
 /** Rename over an existing snapshot, retrying after a Windows EEXIST/EPERM. */
 async function replaceSnapshotFile(source: string, target: string): Promise<void> {
   try {
@@ -626,27 +764,11 @@ async function replaceSnapshotFile(source: string, target: string): Promise<void
   }
 }
 
-/** Local comparison for an already-true memory or register condition. */
-function compareWaitValue(actual: number, compare: WaitCompare, expected: number): boolean {
-  if (compare === 'eq') return actual === expected
-  if (compare === 'ne' || compare === 'changed') return actual !== expected
-  if (compare === 'lt') return actual < expected
-  if (compare === 'lte') return actual <= expected
-  if (compare === 'gt') return actual > expected
-  return actual >= expected
-}
-
 /** The actual stop position plus the PC read from the same register snapshot. */
 interface WaitPosition {
   position: TimingSnapshot
   cycles: number
   pc: number
-}
-
-/** One condition prepared for either an immediate result or a checkpoint wait. */
-interface PreparedWait {
-  expression?: string
-  alreadyTrue: boolean
 }
 
 /** Name the requested line and any recovered position in a stop timeout. */
@@ -675,10 +797,12 @@ function errorMessage(error: unknown): string {
 function sidModelFromResource(resource: ViceResource): SidState['model'] {
   const raw = typeof resource.value === 'string' ? resource.value.trim() : resource.value
   const value = typeof raw === 'string' && raw !== '' ? Number(raw) : raw
-  if (raw === '' || typeof value !== 'number' || !Number.isInteger(value)) return 'unknown'
-  if (value === 0) return '6581'
-  if (value === 1 || value === 2) return '8580'
-  return 'unknown'
+  if (raw === '' || typeof value !== 'number') return 'unknown'
+  try {
+    return decodeSidModelResource(value)
+  } catch {
+    return 'unknown'
+  }
 }
 
 /** Parse `Stopwatch: 3,577,393` (or the plain form) into an absolute cycle count. */
@@ -703,9 +827,13 @@ export class ViceControl implements FrameHost {
   private lastBuildValue: BuildResult | undefined
   /** Original device resources while this session drives a port via JOYPORT_SET. */
   private readonly joyportDeviceOriginals = new Map<1 | 2, ViceResource>()
+  /** Ports currently held by a persistent joystick `set` call. */
+  private readonly heldJoystickPorts = new Set<1 | 2>()
   private readonly onEmulatorChange: () => void
   private inputObserver: ControlInputObserver | undefined
   private suppressFrameObserver = 0
+  private frameCheckpointOwner: InternalCheckpointOwner = 'frame'
+  private readonly frameCheckpointOwners = new Map<number, InternalCheckpointOwner>()
 
   constructor(options: ViceControlOptions) {
     this.session = options.session
@@ -769,6 +897,107 @@ export class ViceControl implements FrameHost {
     return this.profile.videoStandard
   }
 
+  /** True once the underlying session passed its program entry/start handshake. */
+  get programStarted(): boolean {
+    return this.session.programStarted === true
+  }
+
+  /** Create a hidden checkpoint owned by one core subsystem. */
+  async createInternalCheckpoint(
+    owner: InternalCheckpointOwner,
+    options: CheckpointOptions,
+    options2?: { rearmable?: boolean; meta?: Record<string, unknown> }
+  ): Promise<number> {
+    return createOwnedCheckpoint(this.session, owner, options, options2)
+  }
+
+  /** Delete a hidden checkpoint only when the caller owns it. */
+  async deleteInternalCheckpoint(
+    checkpoint: number,
+    owner: InternalCheckpointOwner
+  ): Promise<void> {
+    await deleteOwnedCheckpoint(this.session, owner, checkpoint)
+  }
+
+  /** Consume the session's hidden entry barrier and leave the CPU at entry. */
+  async runToEntry(timeoutMs?: number): Promise<{ pc: number; registers: ViceRegisterMap }> {
+    if (typeof this.session.runToEntry === 'function') {
+      return this.session.runToEntry(timeoutMs)
+    }
+    throw new Error('The session does not support runToEntry.')
+  }
+
+  /** Joystick ports currently held by persistent `set` calls, sorted by port. */
+  heldJoystickPortsInUse(): Array<1 | 2> {
+    return [...this.heldJoystickPorts].sort((left, right) => left - right)
+  }
+
+  /**
+   * Release every held joystick port through the normal joystick primitives.
+   * Each port gets one neutralization retry; all ports are attempted and any
+   * remaining failures are reported together so a stuck input is never hidden.
+   */
+  async releaseHeldJoystickInputs(): Promise<void> {
+    const ports = this.heldJoystickPortsInUse()
+    if (ports.length === 0) return
+    const failures: string[] = []
+    for (const port of ports) {
+      let lastError: unknown
+      let released = false
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          await this.joystick({ port, action: 'release' })
+          released = true
+          break
+        } catch (error) {
+          lastError = error
+        }
+      }
+      if (!released) failures.push(`port ${port}: ${errorMessage(lastError)}`)
+    }
+    if (failures.length > 0) {
+      throw new Error(
+        `Could not release held joystick input (${failures.join('; ')}); ` +
+          'call joystick_input with action "release" before continuing.'
+      )
+    }
+  }
+
+  /**
+   * Restore a prepared snapshot through the shared F3/F7 helper after
+   * releasing held inputs. Clears/rearms known hooks, resets epoch/frame/
+   * stopwatch and increments stateGeneration inside the restore path.
+   */
+  async restorePreparedSnapshot(prepared: PreparedSnapshot): Promise<RestoredSnapshotDetails> {
+    await this.releaseHeldJoystickInputs()
+    return restorePreparedSnapshotDetailed(this.session, this, prepared)
+  }
+
+  /**
+   * Pause a primary session for a tool run, remembering whether it was
+   * running so a clean caller can apply the saved resume rule.
+   */
+  async pausePrimary(): Promise<PrimaryPauseState> {
+    this.requireLiveness({})
+    const wasRunning = this.session.state === 'running'
+    if (wasRunning) await this.session.pause()
+    return { wasRunning }
+  }
+
+  /**
+   * Resume a paused primary session only after a clean completion when both
+   * the saved state and explicit resume policy allow it. Failures/timeouts
+   * leave the CPU stopped.
+   */
+  async resumePrimary(
+    state: PrimaryPauseState,
+    options: { resume: boolean; succeeded: boolean }
+  ): Promise<boolean> {
+    if (!options.succeeded || !options.resume || !state.wasRunning) return false
+    await this.session.run()
+    return true
+  }
+
   /** Rebind timing geometry after a project or video-standard change. */
   reconfigure(machine: MachineId, videoStandard: VideoStandard): void {
     this.profile = machineProfile(machine, videoStandard)
@@ -781,6 +1010,23 @@ export class ViceControl implements FrameHost {
   /** Drop cached joyport device resources after an emulator state change. */
   private clearJoyportDevices(): void {
     this.joyportDeviceOriginals.clear()
+  }
+
+  /**
+   * Reset control timing and input caches after a snapshot restore. The VICE
+   * snapshot restores the emulated joystick state itself, so only local caches
+   * and the stopwatch/frame epoch need clearing.
+   */
+  async resetAfterSnapshotRestore(): Promise<{ resetEpochFailed: boolean }> {
+    this.clearJoyportDevices()
+    this.heldJoystickPorts.clear()
+    let resetEpochFailed = false
+    try {
+      await this.resetEpoch(250)
+    } catch {
+      resetEpochFailed = true
+    }
+    return { resetEpochFailed }
   }
 
   /** Frames counted by the server since the last start, reset or snapshot load. */
@@ -800,6 +1046,7 @@ export class ViceControl implements FrameHost {
 
   /** Absolute cycles, raster position, frame counter and configured geometry. */
   async timing(): Promise<TimingSnapshot> {
+    this.requireLiveness({ textMonitor: true })
     return (await this.readWaitPosition()).position
   }
 
@@ -1024,14 +1271,14 @@ export class ViceControl implements FrameHost {
         readAddress = address
         compareBank = 'ram'
         let translated = false
-        if (inCharacterRomWindow(address)) {
+        if (isVicCharacterRomWindow(address)) {
           readBank = 'rom'
-          readAddress = characterRomAddress(address)
+          readAddress = vicCharacterRomAddress(address)
           translated = true
         }
-        if (options.compareTo !== undefined && inCharacterRomWindow(options.compareTo)) {
+        if (options.compareTo !== undefined && isVicCharacterRomWindow(options.compareTo)) {
           compareBank = 'rom'
-          compareAddress = characterRomAddress(options.compareTo)
+          compareAddress = vicCharacterRomAddress(options.compareTo)
           translated = true
         }
         if (translated) warnings.push(CHARACTER_ROM_WINDOW_WARNING)
@@ -1184,6 +1431,10 @@ export class ViceControl implements FrameHost {
    * found it; the MCP tool owns the resume policy.
    */
   async saveSnapshot(options: SnapshotSaveOptions): Promise<SnapshotInfo> {
+    assertNoActiveInternalCheckpoints(this.session, 'save')
+    if (options.base !== undefined && options.base.length === 0) {
+      throw new Error('Snapshot base name must not be empty.')
+    }
     // `path` is a project export target, not a cache location. Normalise it
     // before resolving so extensionless targets gain `.vsf`, mixed-case
     // extensions become lowercase and manifest targets are rejected instead of
@@ -1224,15 +1475,9 @@ export class ViceControl implements FrameHost {
         : undefined
 
     const finalPath = this.artifacts.path('snapshots', `${name}.vsf`)
-    const temporaryPath = this.artifacts.path(
-      'snapshots',
-      `${name.slice(0, SNAPSHOT_TEMP_BASE_LENGTH)}.tmp-${randomUUID()}.vsf`
-    )
+    const temporaryPath = this.artifacts.path('snapshots', artifactTempName('tmp', '.vsf'))
     const manifestPath = this.artifacts.path('snapshots', `${name}.json`)
-    const manifestTemporaryPath = this.artifacts.path(
-      'snapshots',
-      `.${name.slice(0, SNAPSHOT_TEMP_BASE_LENGTH)}.tmp-${randomUUID()}.json`
-    )
+    const manifestTemporaryPath = this.artifacts.path('snapshots', artifactTempName('tmp', '.json'))
 
     const machine = this.profile.machine
     const videoStandard = this.profile.videoStandard
@@ -1240,6 +1485,7 @@ export class ViceControl implements FrameHost {
     let bytes: number
     let sha256: string
     let createdAt: string
+    let resolvedSidModel: SidModel | undefined
 
     try {
       await this.session.dumpSnapshot(temporaryPath)
@@ -1267,12 +1513,15 @@ export class ViceControl implements FrameHost {
       bytes = data.length
       createdAt = new Date().toISOString()
       const model = this.session.lastOptions?.model
+      const liveSidModel = await detectLiveSidModel(this.session)
+      const sidModel = liveSidModel ?? this.session.lastOptions?.sidModel
+      resolvedSidModel = sidModel
       const viceVersion = await this.readViceVersion()
 
       const runningBuild = this.session.runningBuild
       const loadingMethod = this.session.loadingMethod
       const previousBuildId = this.session.previousBuildId
-      const manifest = {
+      const manifest: SnapshotManifest = {
         schema: 1,
         name,
         file: `${name}.vsf`,
@@ -1287,7 +1536,9 @@ export class ViceControl implements FrameHost {
         ...(options.labels !== undefined ? { labels: options.labels } : {}),
         ...(runningBuild !== undefined ? { build: runningBuild } : {}),
         ...(loadingMethod !== undefined ? { loadingMethod } : {}),
-        ...(previousBuildId !== undefined ? { previousBuildId } : {})
+        ...(previousBuildId !== undefined ? { previousBuildId } : {}),
+        ...(sidModel !== undefined ? { sidModel } : {}),
+        ...(options.base !== undefined ? { base: options.base } : {})
       }
       await writeFile(manifestTemporaryPath, `${JSON.stringify(manifest, null, 2)}\n`, {
         mode: 0o600
@@ -1323,11 +1574,11 @@ export class ViceControl implements FrameHost {
       await mkdir(dirname(exportPath), { recursive: true })
       const exportTemporaryPath = join(
         dirname(exportPath),
-        `.${basename(exportPath)}.tmp-${randomUUID()}`
+        artifactTempName('tmp', extname(exportPath))
       )
       const exportManifestTemporaryPath = join(
         dirname(exportManifestPath),
-        `.${basename(exportManifestPath)}.tmp-${randomUUID()}`
+        artifactTempName('tmp', extname(exportManifestPath))
       )
 
       let vsfRenamed = false
@@ -1364,7 +1615,9 @@ export class ViceControl implements FrameHost {
         : {}),
       ...(this.session.previousBuildId !== undefined
         ? { previousBuildId: this.session.previousBuildId }
-        : {})
+        : {}),
+      ...(resolvedSidModel !== undefined ? { sidModel: resolvedSidModel } : {}),
+      ...(options.base !== undefined ? { base: options.base } : {})
     }
   }
 
@@ -1382,6 +1635,7 @@ export class ViceControl implements FrameHost {
     if (options.path !== undefined && /\.json$/i.test(options.path)) {
       throw new Error('Snapshot path must target a .vsf file, not a JSON manifest.')
     }
+    assertNoActiveInternalCheckpoints(this.session, 'load')
 
     let snapshotPath: string
     let manifestPath: string
@@ -1396,242 +1650,153 @@ export class ViceControl implements FrameHost {
         : `${snapshotPath}.json`
     }
 
-    let data: Buffer
+    const prepared = await prepareSnapshot({
+      ...(options.name !== undefined ? { name: options.name } : {}),
+      ...(options.path !== undefined ? { path: options.path } : {}),
+      store: this.artifacts
+    })
     try {
-      data = await readFile(snapshotPath)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new Error(
-          `Snapshot "${snapshotPath}" was not found. Save it with snapshot_save first.`,
-          { cause: error }
-        )
-      }
-      throw new Error(`Could not read snapshot "${snapshotPath}": ${errorMessage(error)}`, {
-        cause: error
-      })
-    }
-
-    let manifestText: string
-    try {
-      manifestText = await readFile(manifestPath, 'utf8')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new Error(`Snapshot manifest "${manifestPath}" was not found.`, { cause: error })
-      }
-      throw new Error(
-        `Could not read snapshot manifest "${manifestPath}": ${errorMessage(error)}`,
-        { cause: error }
-      )
-    }
-
-    let manifestValue: unknown
-    try {
-      manifestValue = JSON.parse(manifestText)
-    } catch (error) {
-      throw new Error(`Snapshot manifest "${manifestPath}" contains invalid JSON.`, {
-        cause: error
-      })
-    }
-    const manifest = parseSnapshotManifest(manifestValue, manifestPath)
-
-    let size: number
-    try {
-      size = (await stat(snapshotPath)).size
-    } catch (error) {
-      throw new Error(`Snapshot "${snapshotPath}" could not be inspected: ${errorMessage(error)}`, {
-        cause: error
-      })
-    }
-    if (size !== manifest.bytes) {
-      throw new Error(
-        `Snapshot size ${size} bytes does not match the manifest byte count ${manifest.bytes}.`
-      )
-    }
-
-    const digest = createHash('sha256').update(data).digest('hex')
-    if (digest !== manifest.sha256) {
-      throw new Error(
-        `Snapshot SHA-256 ${digest} does not match the manifest hash ${manifest.sha256}.`
-      )
-    }
-
-    const warnings: string[] = []
-    const force = options.force === true
-    const allowBuildMismatch = force || options.allowBuildMismatch === true
-    const currentBuild = this.session.runningBuild
-    if (manifest.build === undefined) {
-      warnings.push(
-        'Snapshot manifest has no build identity; loaded as a legacy snapshot without build verification.'
-      )
-    } else if (currentBuild === undefined) {
-      if (!allowBuildMismatch) {
-        throw new Error(
-          `Snapshot declares build "${manifest.build.buildId}" but the running session has no verified build identity; pass force: true to restore it anyway.`
-        )
-      }
-      warnings.push(
-        force
-          ? `Snapshot build "${manifest.build.buildId}" was restored over a session without a build identity using force.`
-          : `Snapshot build "${manifest.build.buildId}" was restored over a session without a build identity with the build mismatch allowed.`
-      )
-    } else if (manifest.build.buildId !== currentBuild.buildId) {
-      if (!allowBuildMismatch) {
-        throw new Error(
-          `Snapshot build "${manifest.build.buildId}" does not match the running build "${currentBuild.buildId}". Pass force: true to restore it anyway.`
-        )
-      }
-      warnings.push(
-        force
-          ? `Snapshot build "${manifest.build.buildId}" does not match the running build "${currentBuild.buildId}"; restored with force.`
-          : `Snapshot build "${manifest.build.buildId}" does not match the running build "${currentBuild.buildId}"; restored with the build mismatch allowed.`
-      )
-    }
-    const machineMismatch = manifest.machine !== this.profile.machine
-    const videoMismatch = manifest.videoStandard !== this.profile.videoStandard
-    const runningModel = this.session.lastOptions?.model
-    const modelMismatch =
-      manifest.model !== undefined && runningModel !== undefined && manifest.model !== runningModel
-
-    if (!force) {
-      if (machineMismatch) {
-        throw new Error(
-          `Snapshot machine "${manifest.machine}" does not match the running ` +
-            `"${this.profile.machine}" machine. Pass force: true to restore it anyway.`
-        )
-      }
-      if (videoMismatch) {
-        throw new Error(
-          `Snapshot video standard "${manifest.videoStandard}" does not match the running ` +
-            `"${this.profile.videoStandard}" video standard. Pass force: true to restore it anyway.`
-        )
-      }
-      if (modelMismatch) {
-        throw new Error(
-          `Snapshot model "${manifest.model}" does not match the running model ` +
-            `"${runningModel}". Pass force: true to restore it anyway.`
-        )
-      }
-    } else {
-      if (machineMismatch) {
+      const manifest = prepared.manifest
+      const warnings: string[] = [...prepared.warnings]
+      const force = options.force === true
+      const allowBuildMismatch = force || options.allowBuildMismatch === true
+      const currentBuild = this.session.runningBuild
+      if (manifest.build === undefined) {
         warnings.push(
-          `Snapshot machine "${manifest.machine}" does not match the running ` +
-            `"${this.profile.machine}" machine; restored with force.`
+          'Snapshot manifest has no build identity; loaded as a legacy snapshot without build verification.'
         )
-      }
-      if (videoMismatch) {
+      } else if (currentBuild === undefined) {
+        if (!allowBuildMismatch) {
+          throw new Error(
+            `Snapshot declares build "${manifest.build.buildId}" but the running session has no verified build identity; pass force: true to restore it anyway.`
+          )
+        }
         warnings.push(
-          `Snapshot video standard "${manifest.videoStandard}" does not match the running ` +
-            `"${this.profile.videoStandard}" video standard; restored with force.`
+          force
+            ? `Snapshot build "${manifest.build.buildId}" was restored over a session without a build identity using force.`
+            : `Snapshot build "${manifest.build.buildId}" was restored over a session without a build identity with the build mismatch allowed.`
         )
-      }
-      if (modelMismatch) {
+      } else if (manifest.build.buildId !== currentBuild.buildId) {
+        if (!allowBuildMismatch) {
+          throw new Error(
+            `Snapshot build "${manifest.build.buildId}" does not match the running build "${currentBuild.buildId}". Pass force: true to restore it anyway.`
+          )
+        }
         warnings.push(
-          `Snapshot model "${manifest.model}" does not match the running model ` +
-            `"${runningModel}"; restored with force.`
+          force
+            ? `Snapshot build "${manifest.build.buildId}" does not match the running build "${currentBuild.buildId}"; restored with force.`
+            : `Snapshot build "${manifest.build.buildId}" does not match the running build "${currentBuild.buildId}"; restored with the build mismatch allowed.`
         )
       }
-    }
+      const machineMismatch = manifest.machine !== this.profile.machine
+      const videoMismatch = manifest.videoStandard !== this.profile.videoStandard
+      const runningModel = this.session.lastOptions?.model
+      const modelMismatch =
+        manifest.model !== undefined &&
+        runningModel !== undefined &&
+        manifest.model !== runningModel
 
-    const known = this.session.snapshotKnownCheckpoints()
-    const knownIds = new Set<number>()
-    for (const breakpoint of known.breakpoints) knownIds.add(breakpoint.id)
-    for (const watchpoint of known.watchpoints) knownIds.add(watchpoint.id)
-    const removed = await this.session.clearKnownCheckpoints()
-    if (removed < knownIds.size) {
-      warnings.push(
-        `Cleared ${removed} of ${knownIds.size} known checkpoints before restoring the snapshot.`
-      )
-    }
-
-    let pc: number
-    try {
-      pc = await this.session.undumpSnapshot(snapshotPath)
-    } catch (error) {
-      // UNDUMP can fail after invalidating checkpoint IDs, so put the known
-      // checkpoints back before surfacing the original error.
-      await this.session.rearmKnownCheckpoints(known).catch(() => undefined)
-      throw error
-    }
-    // UNDUMP restores VICE's joyport device resources from the snapshot, so
-    // cached pre-restore originals no longer describe the live emulator.
-    this.clearJoyportDevices()
-    if (typeof this.session.setRunningBuildState === 'function') {
-      if (manifest.build !== undefined) {
-        this.session.setRunningBuildState(
-          manifest.build,
-          manifest.loadingMethod ?? 'prg',
-          manifest.previousBuildId
-        )
+      if (!force) {
+        if (machineMismatch) {
+          throw new Error(
+            `Snapshot machine "${manifest.machine}" does not match the running ` +
+              `"${this.profile.machine}" machine. Pass force: true to restore it anyway.`
+          )
+        }
+        if (videoMismatch) {
+          throw new Error(
+            `Snapshot video standard "${manifest.videoStandard}" does not match the running ` +
+              `"${this.profile.videoStandard}" video standard. Pass force: true to restore it anyway.`
+          )
+        }
+        if (modelMismatch) {
+          throw new Error(
+            `Snapshot model "${manifest.model}" does not match the running model ` +
+              `"${runningModel}". Pass force: true to restore it anyway.`
+          )
+        }
       } else {
-        this.session.setRunningBuildState(undefined)
+        if (machineMismatch) {
+          warnings.push(
+            `Snapshot machine "${manifest.machine}" does not match the running ` +
+              `"${this.profile.machine}" machine; restored with force.`
+          )
+        }
+        if (videoMismatch) {
+          warnings.push(
+            `Snapshot video standard "${manifest.videoStandard}" does not match the running ` +
+              `"${this.profile.videoStandard}" video standard; restored with force.`
+          )
+        }
+        if (modelMismatch) {
+          warnings.push(
+            `Snapshot model "${manifest.model}" does not match the running model ` +
+              `"${runningModel}"; restored with force.`
+          )
+        }
       }
-    }
 
-    let resetEpochFailed = false
-    try {
-      await this.resetEpoch(250)
-    } catch {
-      resetEpochFailed = true
-    }
+      const details = await restorePreparedSnapshotDetailed(this.session, this, prepared)
+      warnings.push(...details.warnings)
 
-    const rearm = await this.session.rearmKnownCheckpoints(known)
-    if (rearm.failed > 0) {
-      warnings.push(`Re-armed ${rearm.rearmed} checkpoints; ${rearm.failed} failed.`)
-    }
-
-    let position: TimingSnapshot
-    let timingFailed = false
-    try {
-      position = await this.timing()
-    } catch {
-      timingFailed = true
-      const registers = normaliseRegisters(await this.session.registers())
-      position = {
-        cycles: 0,
-        frame: this.frame,
-        rasterLine: registers.lin,
-        rasterCycle: registers.cyc,
-        videoStandard: this.profile.videoStandard,
-        cyclesPerLine: this.profile.cyclesPerLine,
-        linesPerFrame: this.profile.linesPerFrame,
-        frameBoundaryLine: this.frames.boundaryLine,
-        atFrameBoundary: registers.lin === this.frames.boundaryLine
+      let position: TimingSnapshot
+      let timingFailed = false
+      try {
+        position = await this.timing()
+      } catch {
+        timingFailed = true
+        const registers = normaliseRegisters(await this.session.registers())
+        position = {
+          cycles: 0,
+          frame: this.frame,
+          rasterLine: registers.lin,
+          rasterCycle: registers.cyc,
+          videoStandard: this.profile.videoStandard,
+          cyclesPerLine: this.profile.cyclesPerLine,
+          linesPerFrame: this.profile.linesPerFrame,
+          frameBoundaryLine: this.frames.boundaryLine,
+          atFrameBoundary: registers.lin === this.frames.boundaryLine
+        }
+        warnings.push(
+          'The stopwatch is unavailable; cycles are reported as 0 and the raster position came ' +
+            'from registers.'
+        )
       }
-      warnings.push(
-        'The stopwatch is unavailable; cycles are reported as 0 and the raster position came ' +
-          'from registers.'
-      )
-    }
 
-    // A failed reset only matters when the stopwatch still works; without the
-    // text monitor the fallback warning above already explains the zero cycles.
-    if (resetEpochFailed && !timingFailed) {
-      warnings.push(
-        'The stopwatch could not be reset; cycle values are relative to the previous epoch.'
-      )
-    }
-
-    return {
-      pc,
-      position,
-      rearmed: rearm.rearmed,
-      warnings,
-      manifest: {
-        name: manifest.name,
-        path: snapshotPath,
-        bytes: manifest.bytes,
-        sha256: manifest.sha256,
-        manifestPath,
-        createdAt: manifest.createdAt,
-        machine: manifest.machine,
-        videoStandard: manifest.videoStandard,
-        projectDir: manifest.projectDir ?? this.artifacts.projectDir,
-        ...(manifest.build !== undefined ? { build: manifest.build } : {}),
-        ...(manifest.loadingMethod !== undefined ? { loadingMethod: manifest.loadingMethod } : {}),
-        ...(manifest.previousBuildId !== undefined
-          ? { previousBuildId: manifest.previousBuildId }
-          : {})
+      if (details.resetEpochFailed && !timingFailed) {
+        warnings.push(
+          'The stopwatch could not be reset; cycle values are relative to the previous epoch.'
+        )
       }
+
+      return {
+        pc: details.pc,
+        position,
+        rearmed: details.rearmed,
+        warnings,
+        manifest: {
+          name: manifest.name,
+          path: snapshotPath,
+          bytes: manifest.bytes,
+          sha256: manifest.sha256,
+          manifestPath,
+          createdAt: manifest.createdAt,
+          machine: manifest.machine,
+          videoStandard: manifest.videoStandard,
+          projectDir: manifest.projectDir ?? this.artifacts.projectDir,
+          ...(manifest.build !== undefined ? { build: manifest.build } : {}),
+          ...(manifest.loadingMethod !== undefined
+            ? { loadingMethod: manifest.loadingMethod }
+            : {}),
+          ...(manifest.previousBuildId !== undefined
+            ? { previousBuildId: manifest.previousBuildId }
+            : {}),
+          ...(manifest.sidModel !== undefined ? { sidModel: manifest.sidModel } : {}),
+          ...(manifest.base !== undefined ? { base: manifest.base } : {})
+        }
+      }
+    } finally {
+      prepared.cleanup()
     }
   }
 
@@ -1650,7 +1815,7 @@ export class ViceControl implements FrameHost {
   async resetEpoch(boundaryLine = DEFAULT_BOUNDARY_LINE): Promise<void> {
     let stopwatchFailure: unknown
     try {
-      await this.textCommand('stopwatch reset', { discardUnsolicited: true })
+      await this.textCommand('stopwatch reset', undefined, { discardUnsolicited: true })
     } catch (error) {
       stopwatchFailure = error
     }
@@ -1667,6 +1832,7 @@ export class ViceControl implements FrameHost {
    * VIC-II raster geometry are rejected before any checkpoint is armed.
    */
   async frameAdvance(options: FrameAdvanceOptions): Promise<FrameAdvanceResult> {
+    this.requireLiveness({ textMonitor: true })
     const linesPerFrame = this.profile.linesPerFrame
     if (linesPerFrame === null) {
       throw new Error(
@@ -1775,6 +1941,7 @@ export class ViceControl implements FrameHost {
    * before the joystick or its device resource is touched.
    */
   async joystick(options: JoystickOptions): Promise<JoystickResult> {
+    this.requireLiveness({ textMonitor: true })
     const frameBefore = this.frame
     const port = options.port ?? 2
     const action = options.action ?? 'set'
@@ -1818,6 +1985,7 @@ export class ViceControl implements FrameHost {
         if (configuredNow) await this.restoreJoyportDevice(port).catch(() => undefined)
         throw error
       }
+      this.heldJoystickPorts.delete(port)
       try {
         await this.restoreJoyportDeviceWithRetry(port)
       } catch (error) {
@@ -1837,11 +2005,14 @@ export class ViceControl implements FrameHost {
         throw error
       }
       if (mask === 0) {
+        this.heldJoystickPorts.delete(port)
         try {
           await this.restoreJoyportDeviceWithRetry(port)
         } catch (error) {
           throw new Error(`Joystick set failed: ${errorMessage(error)}`, { cause: error })
         }
+      } else {
+        this.heldJoystickPorts.add(port)
       }
       const result = { mask, position: await this.timing() }
       await this.notifyJoystick(port, action, mask, undefined, frameBefore)
@@ -1890,6 +2061,7 @@ export class ViceControl implements FrameHost {
       // if neutralise failed, leave device 37 active so the residual state is
       // real and a later release can clear it.
       if (neutralFailure === undefined) {
+        this.heldJoystickPorts.delete(port)
         try {
           await this.restoreJoyportDeviceWithRetry(port)
         } catch (error) {
@@ -1932,7 +2104,52 @@ export class ViceControl implements FrameHost {
    * the sequence completes and the machine was running on entry; any failure
    * leaves the CPU stopped at the last completed capture.
    */
+  private async captureScreenshotWithCrop(crop?: CropMode): Promise<{
+    png: Buffer
+    crop: CropMetadata
+    display: DisplayGeometry
+    sidecar: CropSidecar
+  }> {
+    const machine = this.profile.machine
+    const videoStandard = this.profile.videoStandard
+    const mode = validateCropForMachine(machine, crop)
+    const session = this.session as ViceSession & {
+      captureScreenshot?: (options?: { crop?: CropMode }) => Promise<{
+        dataUrl: string
+        crop: CropMetadata
+        display: DisplayGeometry
+        sidecar: CropSidecar
+      }>
+    }
+    if (typeof session.captureScreenshot === 'function') {
+      const captured = await session.captureScreenshot({ crop: mode })
+      return {
+        png: decodeScreenshotPng(captured.dataUrl),
+        crop: captured.crop,
+        display: captured.display,
+        sidecar: captured.sidecar
+      }
+    }
+    const dataUrl = await session.refreshScreenshot({ crop: mode })
+    const png = decodeScreenshotPng(dataUrl)
+    const geometry = defaultDisplayGeometry(machine, videoStandard)
+    const resolved = resolveCrop({
+      machine,
+      videoStandard,
+      geometry,
+      crop: mode,
+      rsel: true
+    })
+    return {
+      png,
+      crop: resolved.crop,
+      display: geometry,
+      sidecar: buildCropSidecar(machine, videoStandard, geometry, resolved)
+    }
+  }
+
   async screenshotSequence(options: ScreenshotSequenceOptions): Promise<ScreenshotSequenceResult> {
+    this.requireLiveness({ textMonitor: true })
     const { count, everyFrames, includeImages, resume } = options
     if (
       !Number.isInteger(count) ||
@@ -1959,6 +2176,7 @@ export class ViceControl implements FrameHost {
       throw new Error('Screenshot sequence resume must be a boolean.')
     }
 
+    const cropMode = validateCropForMachine(this.profile.machine, options.crop)
     const wasRunning = this.session.state === 'running'
     if (wasRunning) await this.session.pause()
 
@@ -1987,20 +2205,24 @@ export class ViceControl implements FrameHost {
         position = advance.to
       }
 
-      const png = decodeScreenshotPng(await this.session.refreshScreenshot())
-      const stored = await this.artifactsValue.write(
+      const shot = await this.captureScreenshotWithCrop(cropMode)
+      const frameName = sequenceFileName('frame', 'png')
+      const stored = await this.artifactsValue.write('frames', frameName, shot.png)
+      await this.artifactsValue.write(
         'frames',
-        sequenceFileName('frame', 'png'),
-        png
+        `${frameName}.crop.json`,
+        Buffer.from(`${JSON.stringify(shot.sidecar, null, 2)}\n`, 'utf8')
       )
       captures.push({
         id: stored.id,
         frame: position.frame,
         path: stored.path,
         cycles: position.cycles,
-        rasterLine: position.rasterLine
+        rasterLine: position.rasterLine,
+        crop: shot.crop,
+        display: shot.display
       })
-      pngs.push(png)
+      pngs.push(shot.png)
     }
 
     const manifest = {
@@ -2009,6 +2231,7 @@ export class ViceControl implements FrameHost {
       count,
       everyFrames,
       boundaryLine: this.boundaryLine,
+      cropMode,
       captures
     }
     const storedManifest = await this.artifactsValue.write(
@@ -2033,11 +2256,47 @@ export class ViceControl implements FrameHost {
       captures,
       manifestPath: storedManifest.path,
       images,
-      imagesOmitted: images.length < captures.length
+      imagesOmitted: images.length < captures.length,
+      cropMode
     }
 
     if (resume === true && wasRunning) await this.session.run()
     return result
+  }
+
+  /**
+   * Resolve the crop metadata and view for the current machine without
+   * capturing pixels. Active C64 mode reads the live RSEL bit so callers can
+   * validate region bounds against the actual 200- or 192-row view before a
+   * screenshot is taken.
+   */
+  async resolveCaptureView(options: { crop?: CropMode; rsel?: boolean } = {}): Promise<{
+    crop: CropMetadata
+    display: DisplayGeometry
+    view: { x: number; y: number; width: number; height: number }
+  }> {
+    const machine = this.profile.machine
+    const videoStandard = this.profile.videoStandard
+    const mode = validateCropForMachine(machine, options.crop)
+    const geometry = defaultDisplayGeometry(machine, videoStandard)
+    let rsel = options.rsel ?? true
+    if (
+      options.rsel === undefined &&
+      mode === 'active' &&
+      machine === 'c64' &&
+      typeof this.session.readMemory === 'function'
+    ) {
+      const raw = await this.session.readMemory(0xd011, 0xd011, true)
+      rsel = ((raw[0] ?? 0) & 0x08) !== 0
+    }
+    const resolved = resolveCrop({
+      machine,
+      videoStandard,
+      geometry,
+      crop: mode,
+      rsel
+    })
+    return { crop: resolved.crop, display: geometry, view: resolved.view }
   }
 
   /**
@@ -2046,15 +2305,39 @@ export class ViceControl implements FrameHost {
    * read, and machines without a VIC-II display are rejected before any read.
    * The CPU is left as `refreshScreenshot` found it; the MCP tool owns resume.
    */
-  async captureRegion(region: Region): Promise<{ png: Buffer; width: number; height: number }> {
+  async captureRegion(
+    region: Region,
+    options: { crop?: CropMode } = {}
+  ): Promise<{
+    png: Buffer
+    width: number
+    height: number
+    crop: CropMetadata
+    display: DisplayGeometry
+    sidecar: CropSidecar
+  }> {
+    this.requireLiveness({})
     if (!this.profile.supportsVicII) {
       throw new Error(`Region capture is not available on ${this.profile.machine}.`)
     }
-    validateRegion(region)
+    const mode = validateCropForMachine(this.profile.machine, options.crop)
+    const expected = await this.resolveCaptureView({ crop: mode })
+    validateRegion(region, expected.crop.cols, expected.crop.rows)
 
-    const screenshot = decodeScreenshotPng(await this.session.refreshScreenshot())
-    const png = await cropRegion(screenshot, region)
-    return { png, width: region.width * region.scale, height: region.height * region.scale }
+    const shot = await this.captureScreenshotWithCrop(mode)
+    validateRegion(region, shot.crop.cols, shot.crop.rows)
+    const png = await cropRegion(shot.png, region, {
+      width: shot.crop.cols,
+      height: shot.crop.rows
+    })
+    return {
+      png,
+      width: region.width * region.scale,
+      height: region.height * region.scale,
+      crop: shot.crop,
+      display: shot.display,
+      sidecar: shot.sidecar
+    }
   }
 
   /**
@@ -2070,6 +2353,7 @@ export class ViceControl implements FrameHost {
    * are rejected before any monitor read or checkpoint.
    */
   async rasterBreakpoint(options: RasterBreakpointOptions): Promise<RasterBreakpointResult> {
+    this.requireLiveness({ textMonitor: true, stopped: true })
     const { linesPerFrame, cyclesPerLine } = this.profile
     if (linesPerFrame === null || cyclesPerLine === null) {
       throw new Error(
@@ -2122,20 +2406,24 @@ export class ViceControl implements FrameHost {
         position = stepped.position
         reached = stepped.reached
       } else {
-        checkpoint = await this.session.setCheckpoint({
-          start: 0x0000,
-          end: 0xffff,
-          // OP 4 is an execution checkpoint; the raster condition selects the
-          // line. Load/store checkpoints never fire on instruction fetches.
-          // Not temporary: VICE 3.9 auto-deletes temporary checkpoints on the
-          // first hit, and this full range includes the current PC, so the
-          // checkpoint would vanish before the condition is set. Cleanup below
-          // deletes it explicitly instead.
-          operation: 0x04,
-          stop: true,
-          enabled: true,
-          temporary: false
-        })
+        checkpoint = await this.createInternalCheckpoint(
+          'raster',
+          {
+            start: 0x0000,
+            end: 0xffff,
+            // OP 4 is an execution checkpoint; the raster condition selects the
+            // line. Load/store checkpoints never fire on instruction fetches.
+            // Not temporary: VICE 3.9 auto-deletes temporary checkpoints on the
+            // first hit, and this full range includes the current PC, so the
+            // checkpoint would vanish before the condition is set. Cleanup below
+            // deletes it explicitly instead.
+            operation: 0x04,
+            stop: true,
+            enabled: true,
+            temporary: false
+          },
+          { rearmable: true }
+        )
         await this.session.setCondition(checkpoint, rasterCondition(targetLine))
         const stop = await this.resumeAndWait(stopTimeoutMs)
         position = await this.readRasterPosition()
@@ -2169,7 +2457,7 @@ export class ViceControl implements FrameHost {
     let cleanupFailure: unknown
     if (checkpoint !== undefined) {
       try {
-        await this.deleteCheckpoint(checkpoint)
+        await this.deleteInternalCheckpoint(checkpoint, 'raster')
       } catch (error) {
         cleanupFailure = error
       }
@@ -2213,177 +2501,17 @@ export class ViceControl implements FrameHost {
   }
 
   /**
-   * Wait for one structured condition under a single overall deadline. Memory,
-   * register and raw expression conditions use one non-temporary full-range
-   * execution checkpoint so VICE cannot consume it before its condition is
-   * attached; raster and frame conditions reuse the existing primitives. A
-   * foreign checkpoint stop is reported without resuming, and every internal
-   * checkpoint is deleted in `finally`.
+   * Validate and execute one wait request through the shared generation-fenced
+   * wait engine. Supports single or multi conditions, rising/level edges,
+   * deterministic frame gates, retried transient reads/false stops and bounded
+   * frame polling under one overall wall deadline.
    */
-  async waitForCondition(options: WaitForConditionOptions): Promise<WaitForConditionResult> {
-    const timeoutMs = options.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_WAIT_TIMEOUT_MS) {
-      throw new Error(`timeoutMs must be an integer between 1 and ${MAX_WAIT_TIMEOUT_MS}.`)
-    }
-    const resume = options.resume === true
-    const started = Date.now()
-    const deadline = started + timeoutMs
-    const condition = options.condition
-    const prepared = await this.prepareWait(condition)
-
-    if (prepared.alreadyTrue) {
-      const actual = await this.readWaitPosition()
-      if (resume) await this.session.run()
-      return {
-        conditionMet: true,
-        timedOut: false,
-        elapsedMs: Date.now() - started,
-        position: actual.position,
-        cycles: actual.cycles,
-        pc: actual.pc,
-        alreadyTrue: true
-      }
-    }
-
-    if (condition.type === 'raster') {
-      let raster: RasterBreakpointResult
-      try {
-        raster = await this.rasterBreakpoint({
-          line: condition.line,
-          ...(condition.cycle !== undefined ? { cycle: condition.cycle } : {}),
-          timeoutMs: this.remainingWait(deadline, timeoutMs)
-        })
-      } catch (error) {
-        if (!isWaitTimeout(error)) throw error
-        return this.waitTimeoutResult(started, resume)
-      }
-      const actual = await this.readWaitPosition()
-      const met = raster.reached && raster.breakpoint === undefined
-      if (met && resume) await this.session.run()
-      return {
-        conditionMet: met,
-        timedOut: false,
-        elapsedMs: Date.now() - started,
-        position: actual.position,
-        cycles: actual.cycles,
-        pc: actual.pc,
-        ...(raster.breakpoint ? { breakpoint: raster.breakpoint } : {})
-      }
-    }
-
-    if (condition.type === 'frame') {
-      const delta = condition.frame - this.frame
-      let remaining = delta
-      let advanced = 0
-      let completed = true
-      let last: FrameAdvanceResult | undefined
-      try {
-        // `frameAdvance` caps one call at 1000 frames, so advance long waits in
-        // chunks under the same overall deadline.
-        while (remaining > 0) {
-          last = await this.frameAdvance({
-            count: Math.min(remaining, 1000),
-            align: false,
-            resume: false,
-            timeoutMs: this.remainingWait(deadline, timeoutMs)
-          })
-          advanced += last.framesAdvanced
-          remaining = delta - advanced
-          if (!last.completed || last.framesAdvanced === 0) {
-            completed = false
-            break
-          }
-        }
-      } catch (error) {
-        if (!isWaitTimeout(error)) throw error
-        return this.waitTimeoutResult(started, resume)
-      }
-
-      if (last === undefined) {
-        const actual = await this.readWaitPosition()
-        if (resume) await this.session.run()
-        return {
-          conditionMet: true,
-          timedOut: false,
-          elapsedMs: Date.now() - started,
-          position: actual.position,
-          cycles: actual.cycles,
-          pc: actual.pc,
-          alreadyTrue: true
-        }
-      }
-
-      const actual = await this.readWaitPosition()
-      const met = completed && advanced === delta
-      if (met && resume) await this.session.run()
-      return {
-        conditionMet: met,
-        timedOut: false,
-        elapsedMs: Date.now() - started,
-        position: last.to,
-        cycles: actual.cycles,
-        pc: actual.pc,
-        ...(last.breakpoint ? { breakpoint: last.breakpoint } : {})
-      }
-    }
-
-    let checkpoint: number | undefined
-    let stop: FrameStop | undefined
-    let failure: unknown
-    try {
-      checkpoint = await this.session.setCheckpoint({
-        start: 0x0000,
-        end: 0xffff,
-        // OP 4 is an execution checkpoint. Not temporary: VICE 3.9 deletes a
-        // temporary checkpoint on its first hit, and this full range includes
-        // the current PC, so it would vanish before the condition is attached.
-        operation: 0x04,
-        stop: true,
-        enabled: true,
-        temporary: false
-      })
-      await this.session.setCondition(
-        checkpoint,
-        prepared.expression ?? conditionExpression(condition)
-      )
-      stop = await this.resumeAndWait(this.remainingWait(deadline, timeoutMs))
-    } catch (error) {
-      failure = error
-    }
-
-    // Cleanup must never hide the operation that failed. A deletion error only
-    // surfaces when nothing else went wrong.
-    let cleanupFailure: unknown
-    if (checkpoint !== undefined) {
-      try {
-        await this.deleteCheckpoint(checkpoint)
-      } catch (error) {
-        cleanupFailure = error
-      }
-    }
-
-    if (failure !== undefined) {
-      if (!isWaitTimeout(failure)) throw failure
-      return this.waitTimeoutResult(started, resume)
-    }
-    if (cleanupFailure !== undefined) throw cleanupFailure
-
-    const actual = await this.readWaitPosition()
-    const met = stop?.checkpoint === checkpoint
-    if (met && resume) await this.session.run()
-
-    return {
-      conditionMet: met,
-      timedOut: false,
-      elapsedMs: Date.now() - started,
-      position: actual.position,
-      cycles: actual.cycles,
-      pc: actual.pc,
-      ...(met && checkpoint !== undefined ? { checkpoint } : {}),
-      ...(!met && stop?.checkpoint !== undefined
-        ? { breakpoint: { checkpoint: stop.checkpoint, pc: stop.pc } }
-        : {})
-    }
+  async waitForCondition(options: WaitForConditionOptions): Promise<WaitExecutionResult> {
+    this.requireLiveness({ textMonitor: true, stopped: true })
+    const { signal, ...requestInput } = options
+    const request = validateWaitRequest(requestInput)
+    const host = createViceWaitHost(this.session, this, { signal })
+    return executeWait(request, host, signal)
   }
 
   /**
@@ -2393,13 +2521,14 @@ export class ViceControl implements FrameHost {
    * owned by the MCP session, which passes its index in.
    */
   async executionTrace(count: number, symbols?: SymbolIndex): Promise<ExecutionTraceResult> {
+    this.requireLiveness({ textMonitor: true })
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       throw new Error(EXECUTION_TRACE_COUNT_ERROR)
     }
 
     let output: string
     try {
-      output = await this.textCommand(`chis ${count}`, { discardUnsolicited: true })
+      output = await this.textCommand(`chis ${count}`, undefined, { discardUnsolicited: true })
     } catch (error) {
       // Only a monitor error reply means this build lacks `chis`; transport and
       // timeout failures must keep their own wording.
@@ -2427,6 +2556,7 @@ export class ViceControl implements FrameHost {
    * `coverageNote` rather than discarding the samples.
    */
   async cpuProfile(options: ProfileOptions, symbols?: SymbolIndex): Promise<ProfileResult> {
+    this.requireLiveness({ textMonitor: true, stopped: true })
     const { frames, top } = options
     if (!Number.isInteger(frames) || frames < 1 || frames > 1000) {
       throw new Error(PROFILE_FRAME_COUNT_ERROR)
@@ -2437,14 +2567,41 @@ export class ViceControl implements FrameHost {
     const perFrame = options.perFrame === true
     if (perFrame && frames > 32) throw new Error(PROFILE_PER_FRAME_LIMIT_ERROR)
     const resume = options.resume === true
+    const previousOwner = this.frameCheckpointOwner
+    this.frameCheckpointOwner = 'profile'
+    try {
+      // Align before enabling the profiler so aggregate samples cover whole
+      // frames and a user breakpoint cannot be silently profiled from.
+      const aligned = await this.frameAdvance({ count: 0, align: true, resume: false })
+      if (!aligned.completed) throw new Error(profileAlignmentMessage(aligned.breakpoint))
 
-    // Align before enabling the profiler so aggregate samples cover whole
-    // frames and a user breakpoint cannot be silently profiled from.
-    const aligned = await this.frameAdvance({ count: 0, align: true, resume: false })
-    if (!aligned.completed) throw new Error(profileAlignmentMessage(aligned.breakpoint))
+      if (perFrame) return await this.profilePerFrame(frames, top, resume, symbols)
+      return await this.profileAggregate(frames, top, resume, symbols)
+    } finally {
+      this.frameCheckpointOwner = previousOwner
+    }
+  }
 
-    if (perFrame) return this.profilePerFrame(frames, top, resume, symbols)
-    return this.profileAggregate(frames, top, resume, symbols)
+  /** Verified PRG payload bounds for range-limited profile symbol attribution. */
+  private profilePayloadRange(): ProfilePayloadRange | undefined {
+    const build = this.session.runningBuild ?? this.lastBuildValue?.artifacts.build
+    if (
+      build === undefined ||
+      !Number.isInteger(build.loadAddress) ||
+      !Number.isInteger(build.payloadLength) ||
+      build.payloadLength <= 0
+    ) {
+      return undefined
+    }
+    return { loadAddress: build.loadAddress, payloadLength: build.payloadLength }
+  }
+
+  private profileParseOptions(symbols?: SymbolIndex): ProfileParseOptions {
+    const payload = this.profilePayloadRange()
+    return {
+      ...(symbols !== undefined ? { symbols } : {}),
+      ...(payload !== undefined ? { payload } : {})
+    }
   }
 
   /** One profiler window covering `frames` aligned frame steps. */
@@ -2454,6 +2611,8 @@ export class ViceControl implements FrameHost {
     resume: boolean,
     symbols?: SymbolIndex
   ): Promise<ProfileResult> {
+    const parseOptions = this.profileParseOptions(symbols)
+    let parsedProfile = parseProfileWithAttribution('', parseOptions)
     let advance: FrameAdvanceResult | undefined
     let rows: ProfileRow[] = []
     let failure: unknown
@@ -2465,7 +2624,8 @@ export class ViceControl implements FrameHost {
       enabled = true
       advance = await this.frameAdvance({ count: frames, align: false, resume: false })
       const raw = await this.profileCommand(`profile flat ${PROFILE_QUERY_LIMIT}`)
-      rows = parseProfileFlat(raw, symbols)
+      parsedProfile = parseProfileWithAttribution(raw, parseOptions)
+      rows = parsedProfile.rows
     } catch (error) {
       failure = error
     } finally {
@@ -2499,6 +2659,9 @@ export class ViceControl implements FrameHost {
       totalCycles,
       profiledCycles,
       routines,
+      attribution: parsedProfile.attribution,
+      contextRows: parsedProfile.contextRows,
+      warnings: parsedProfile.warnings,
       ...(notes.length > 0 ? { coverageNote: notes.join(' ') } : {})
     }
 
@@ -2514,6 +2677,8 @@ export class ViceControl implements FrameHost {
     resume: boolean,
     symbols?: SymbolIndex
   ): Promise<ProfileResult> {
+    const parseOptions = this.profileParseOptions(symbols)
+    const attributionParts: ProfileAttribution[] = []
     const series: ProfileFrame[] = []
     const notes: string[] = []
     let failure: unknown
@@ -2531,7 +2696,9 @@ export class ViceControl implements FrameHost {
         enabled = true
         advance = await this.frameAdvance({ count: 1, align: false, resume: false })
         const raw = await this.profileCommand(`profile flat ${PROFILE_QUERY_LIMIT}`)
-        rows = parseProfileFlat(raw, symbols)
+        const parsedProfile = parseProfileWithAttribution(raw, parseOptions)
+        rows = parsedProfile.rows
+        attributionParts.push(parsedProfile)
       } catch (error) {
         localFailure = error
       } finally {
@@ -2583,12 +2750,16 @@ export class ViceControl implements FrameHost {
       notes.push(profileCoverageNote(profiledCycles, totalCycles))
     }
 
+    const attribution = mergeProfileAttributions(attributionParts, parseOptions)
     const result: ProfileResult = {
       frames: series.length,
       totalCycles,
       profiledCycles,
       routines: [],
       perFrame: series,
+      attribution: attribution.attribution,
+      contextRows: attribution.contextRows,
+      warnings: attribution.warnings,
       ...(notes.length > 0 ? { coverageNote: notes.join(' ') } : {})
     }
 
@@ -2600,7 +2771,7 @@ export class ViceControl implements FrameHost {
   private async profileCommand(command: string, translateError = true): Promise<string> {
     const timeoutMs = command.startsWith('profile flat') ? PROFILE_FLAT_TIMEOUT_MS : undefined
     try {
-      return await this.textCommand(command, { discardUnsolicited: true }, timeoutMs)
+      return await this.textCommand(command, timeoutMs, { discardUnsolicited: true })
     } catch (error) {
       // Only a monitor error reply can mean this build lacks the profiler;
       // transport and timeout failures must keep their own wording. Cleanup
@@ -2623,6 +2794,7 @@ export class ViceControl implements FrameHost {
    * CPU stopped, including on timeout.
    */
   async memoryWatchpoint(options: MemoryWatchpointOptions): Promise<MemoryWatchpointResult> {
+    this.requireLiveness({ stopped: true })
     if (options.action === 'add') {
       const { start, end, kind } = options
       if (start === undefined || end === undefined || kind === undefined) {
@@ -2650,19 +2822,43 @@ export class ViceControl implements FrameHost {
         }
       }
 
-      const group = await this.session.addWatchpointGroup({
-        start,
-        end,
-        kind,
-        ...(condition !== undefined ? { condition } : {}),
-        temporary: options.temporary === true
-      })
-      const current = await this.session.listWatchpoints()
-      return {
-        action: 'add',
-        state: this.session.state,
-        group,
-        watchpoints: current.watchpoints
+      let group: MemoryWatchpointGroup | undefined
+      try {
+        group = await this.session.addWatchpointGroup({
+          start,
+          end,
+          kind,
+          ...(condition !== undefined ? { condition } : {}),
+          temporary: options.temporary === true
+        })
+        const current = await this.session.listWatchpoints()
+        return {
+          action: 'add',
+          state: this.session.state,
+          group,
+          watchpoints: current.watchpoints
+        }
+      } catch (error) {
+        let rollbackFailure: unknown
+        if (group !== undefined) {
+          try {
+            const rollback = await this.session.removeWatchpointGroup(group.groupId)
+            if (rollback.failed.length > 0) {
+              rollbackFailure = new Error(
+                `VICE failed to delete checkpoint ${rollback.failed.join(', ')}.`
+              )
+            }
+          } catch (cleanupError) {
+            rollbackFailure = cleanupError
+          }
+        }
+        if (rollbackFailure !== undefined) {
+          throw new Error(
+            `Memory watchpoint add failed (${errorMessage(error)}) and rollback failed: ${errorMessage(rollbackFailure)} Stop the emulator before retrying.`,
+            { cause: error }
+          )
+        }
+        throw error
       }
     }
 
@@ -2778,17 +2974,24 @@ export class ViceControl implements FrameHost {
 
   /** Arm the frame stepper's one full-range execution checkpoint. */
   async createBoundaryCheckpoint(): Promise<number> {
-    return this.session.setCheckpoint({
-      start: 0x0000,
-      end: 0xffff,
-      // OP 4 is an execution checkpoint; the boundary condition selects the
-      // raster line. Load/store checkpoints (1/2) never fire on instruction
-      // fetches and would let frame stepping hang.
-      operation: 0x04,
-      stop: true,
-      enabled: true,
-      temporary: false
-    })
+    const owner = this.frameCheckpointOwner
+    const id = await this.createInternalCheckpoint(
+      owner,
+      {
+        start: 0x0000,
+        end: 0xffff,
+        // OP 4 is an execution checkpoint; the boundary condition selects the
+        // raster line. Load/store checkpoints (1/2) never fire on instruction
+        // fetches and would let frame stepping hang.
+        operation: 0x04,
+        stop: true,
+        enabled: true,
+        temporary: false
+      },
+      { rearmable: true }
+    )
+    this.frameCheckpointOwners.set(id, owner)
+    return id
   }
 
   /** Point the checkpoint at the raster line the stepper is waiting for. */
@@ -2797,12 +3000,28 @@ export class ViceControl implements FrameHost {
   }
 
   /** Resume and wait for the next stop, reporting the checkpoint that hit. */
-  async resumeAndWait(timeoutMs: number): Promise<FrameStop> {
+  async resumeAndWait(timeoutMs: number, signal?: AbortSignal): Promise<FrameStop> {
+    if (signal?.aborted) {
+      throw new RunAbortedError('cancelled', 'frame advance')
+    }
     // VICE can emit the stop in the same socket tick as the resume reply, so the
     // listener must be armed before the CPU is resumed.
-    const stopped = this.session.waitForStop(timeoutMs, undefined, { requireCheckpoint: true })
+    const stopped = this.session.waitForStop(timeoutMs, signal, { requireCheckpoint: true })
+    stopped.catch(() => undefined)
     try {
-      await this.session.run()
+      const running = this.session.run()
+      if (signal !== undefined) {
+        running.catch(() => undefined)
+        await Promise.race([
+          running,
+          stopped.then(
+            () => undefined,
+            (error: unknown) => Promise.reject(error)
+          )
+        ])
+      } else {
+        await running
+      }
     } catch (error) {
       // The bounded wait is no longer meaningful; handle its late rejection.
       stopped.catch(() => undefined)
@@ -2816,9 +3035,11 @@ export class ViceControl implements FrameHost {
     }
   }
 
-  /** Delete an internal checkpoint without touching user breakpoint metadata. */
+  /** Delete a control-owned internal checkpoint without touching user metadata. */
   async deleteCheckpoint(checkpoint: number): Promise<void> {
-    await this.session.removeBreakpoint(checkpoint)
+    const owner = this.frameCheckpointOwners.get(checkpoint) ?? 'frame'
+    await this.deleteInternalCheckpoint(checkpoint, owner)
+    this.frameCheckpointOwners.delete(checkpoint)
   }
 
   /** Step one instruction for control operations that need it. */
@@ -2934,92 +3155,42 @@ export class ViceControl implements FrameHost {
     }
   }
 
-  /** Milliseconds left in the one overall wait budget. */
-  private remainingWait(deadline: number, timeoutMs: number): number {
-    const remaining = deadline - Date.now()
-    if (remaining <= 0) throw new Error(`VICE did not stop within ${timeoutMs} ms.`)
-    return Math.max(1, remaining)
-  }
-
   /**
-   * Validate the condition and decide whether it is already true. A ready
-   * condition returns without arming a checkpoint; a changed condition records
-   * its initial memory or register value instead.
+   * Read the stopwatch once, retrying a transient read exactly once. Reads are
+   * idempotent while stopped; `stopwatch reset` is mutating and never retried.
    */
-  private async prepareWait(condition: WaitCondition): Promise<PreparedWait> {
-    validateWaitCondition(condition)
-
-    if (condition.type === 'memory' || condition.type === 'register') {
-      if (condition.compare === 'changed') {
-        const initial = await this.readConditionValue(condition)
-        return { expression: conditionExpression(condition, initial), alreadyTrue: false }
-      }
-      const expected = condition.value as number
-      const actual = await this.readConditionValue(condition)
-      return {
-        expression: conditionExpression(condition),
-        alreadyTrue: compareWaitValue(actual, condition.compare, expected)
-      }
-    }
-
-    if (condition.type === 'raster') {
-      const { linesPerFrame, cyclesPerLine } = this.profile
-      if (linesPerFrame === null || cyclesPerLine === null) {
-        throw new Error(
-          `Raster breakpoints are not supported on ${this.profile.machine}; ` +
-            'VIC-II raster geometry is unavailable.'
-        )
-      }
-      if (condition.line >= linesPerFrame) {
-        throw new Error(`Raster line must be an integer between 0 and ${linesPerFrame - 1}.`)
-      }
-      if (condition.cycle !== undefined && condition.cycle >= cyclesPerLine) {
-        throw new Error(`Raster cycle must be an integer between 0 and ${cyclesPerLine - 1}.`)
-      }
-      const snapshot = await this.timing()
-      return {
-        alreadyTrue:
-          snapshot.rasterLine === condition.line &&
-          (condition.cycle === undefined || snapshot.rasterCycle >= condition.cycle)
+  private async readStopwatch(): Promise<number> {
+    let firstError: unknown
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const reply = await this.textCommand('stopwatch', undefined, {
+          discardUnsolicited: true
+        })
+        return parseStopwatch(reply)
+      } catch (error) {
+        if (attempt === 1 && this.canRetryStopwatchRead(error)) {
+          firstError = error
+          continue
+        }
+        if (attempt > 1 && firstError !== undefined && isCanonicalLivenessError(error)) {
+          throw firstError
+        }
+        throw error
       }
     }
-
-    if (condition.type === 'frame') {
-      return { alreadyTrue: this.frame >= condition.frame }
-    }
-
-    return { expression: conditionExpression(condition), alreadyTrue: false }
   }
 
-  /** Read the current memory word or register value for a local comparison. */
-  private async readConditionValue(condition: WaitCondition): Promise<number> {
-    if (condition.type === 'memory') {
-      const bytes = await this.session.readMemory(
-        condition.address,
-        condition.address + condition.size - 1
-      )
-      const low = bytes[0] ?? 0
-      const high = bytes[1] ?? 0
-      return condition.size === 1 ? low : low + high * 256
+  private canRetryStopwatchRead(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error)
+    if (NON_RETRYABLE_STOPWATCH_ERRORS.has(message) || isCanonicalLivenessError(error)) {
+      return false
     }
-    if (condition.type !== 'register') {
-      throw new Error('Only memory and register conditions have a local value.')
-    }
-    const registers = normaliseRegisters(await this.session.registers())
-    const values: Record<WaitRegister, number> = {
-      A: registers.a,
-      X: registers.x,
-      Y: registers.y,
-      SP: registers.sp,
-      PC: registers.pc,
-      FL: registers.flags
-    }
-    return values[condition.register]
+    return livenessError(livenessStateFor(this.session), { textMonitor: true }) === null
   }
 
   /** Read the stopwatch and registers as one reusable wait position. */
   private async readWaitPosition(): Promise<WaitPosition> {
-    const cycles = parseStopwatch(await this.textCommand('stopwatch', { discardUnsolicited: true }))
+    const cycles = await this.readStopwatch()
     const registers = normaliseRegisters(await this.session.registers())
     return {
       cycles,
@@ -3038,52 +3209,9 @@ export class ViceControl implements FrameHost {
     }
   }
 
-  /**
-   * Halt deterministically, capture the actual position and optionally resume.
-   * A failed position read is best-effort and still yields a timeout result.
-   */
-  private async waitTimeoutResult(
-    started: number,
-    resume: boolean
-  ): Promise<WaitForConditionResult> {
-    let actual: WaitPosition | undefined
-    try {
-      actual = await this.readWaitPosition()
-    } catch {
-      actual = undefined
-    }
-    if (actual === undefined) {
-      try {
-        await this.halt()
-      } catch {
-        // Best effort: a timeout result is still preferable to a throw.
-      }
-    }
-    if (resume) await this.session.run()
-
-    return {
-      conditionMet: false,
-      timedOut: true,
-      elapsedMs: Date.now() - started,
-      position: actual?.position ?? {
-        cycles: 0,
-        frame: this.frames.frame,
-        rasterLine: 0,
-        rasterCycle: 0,
-        videoStandard: this.profile.videoStandard,
-        cyclesPerLine: this.profile.cyclesPerLine,
-        linesPerFrame: this.profile.linesPerFrame,
-        frameBoundaryLine: this.frames.boundaryLine,
-        atFrameBoundary: false
-      },
-      cycles: actual?.cycles ?? 0,
-      pc: actual?.pc ?? 0
-    }
-  }
-
   /** Read the stopwatch and raw registers as one raster position. */
   private async readRasterPosition(): Promise<RasterPosition> {
-    const cycles = parseStopwatch(await this.textCommand('stopwatch', { discardUnsolicited: true }))
+    const cycles = await this.readStopwatch()
     const registers = await this.session.registers()
     const normalised = normaliseRegisters(registers)
     return {
@@ -3123,12 +3251,20 @@ export class ViceControl implements FrameHost {
     return { position, reached }
   }
 
+  /** Throw the canonical liveness error for an unmet session requirement. */
+  private requireLiveness(needs: { textMonitor?: boolean; stopped?: boolean }): void {
+    const error = livenessError(livenessStateFor(this.session), needs)
+    if (error) throw new Error(error.message)
+  }
+
   /** Read through the live sidecar; a session started later becomes usable. */
   private async textCommand(
     command: string,
-    options?: TextCommandOptions,
-    timeoutMs?: number
+    timeoutMs?: number,
+    options?: TextCommandOptions
   ): Promise<string> {
+    const error = livenessError(livenessStateFor(this.session), { textMonitor: true })
+    if (error) throw new Error(error.message)
     const client = this.session.textClient
     if (!client) throw new Error(TEXT_MONITOR_UNAVAILABLE_MESSAGE)
     return client.command(command, timeoutMs, options)

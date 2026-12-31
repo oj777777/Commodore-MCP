@@ -40,6 +40,11 @@ export class SymbolIndex {
     return this.entries.length
   }
 
+  /** Deterministic read-only view of the sorted label entries. */
+  all(): readonly SymbolEntry[] {
+    return this.entries
+  }
+
   lookup(
     query: string,
     mode: SymbolLookupMode = 'auto',

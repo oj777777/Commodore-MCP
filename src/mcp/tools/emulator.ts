@@ -8,22 +8,36 @@ import type {
   BuildIdentity,
   BuildRequest,
   BuildResult,
+  MachineId,
   Problem,
   ViceSessionState
 } from '../../core/shared/types'
 import { asciiToPetscii } from '../../core/main/vice/asciiPetscii'
+import { RUN_UNTIL_DEFAULT_MS, runUntil } from '../../core/main/vice/runUntil'
+import { requireLiveness } from '../../core/main/vice/sessionErrors'
+import { disassembleAt, normaliseRegisters } from '../debug'
 import {
-  RUN_UNTIL_DEFAULT_MS,
-  SCREEN_BASES,
-  disassembleAt,
-  normaliseRegisters,
-  runUntil,
-  screenText
-} from '../debug'
+  buildCropSidecar,
+  defaultDisplayGeometry,
+  parseCropSidecar,
+  resolveCrop,
+  validateCropForMachine,
+  type CropMetadata,
+  type CropMode,
+  type DisplayGeometry
+} from '../../core/main/vice/display'
+import { decodeLiveScreenText } from '../../core/main/vice/screenDecoder'
+import {
+  captureExportFields,
+  captureExportResultFields,
+  commitCaptureExports,
+  preflightCaptureExports,
+  publicCropMetadata,
+  validateCaptureExportOptions
+} from './capture'
 import type { McpToolContext, McpToolDef } from './types'
 
-/** Pinned message when an emulator tool is called before `run`/`start`. */
-export const NO_VICE_SESSION_MESSAGE = 'No VICE session is running. Call run first.'
+export { NO_VICE_SESSION_MESSAGE } from '../../core/main/vice/sessionErrors'
 export const MEMORY_READ_MESSAGE = 'Memory reads need start <= end and cannot exceed 4096 bytes.'
 export const MEMORY_WRITE_MESSAGE = 'Memory writes need 1 to 4096 bytes and must fit below $ffff.'
 export const HEX_WRITE_MESSAGE = 'Write bytes as an even-length hexadecimal string.'
@@ -78,6 +92,21 @@ const disassembleArgs = z.object({
 const typeTextArgs = z.object({
   text: z.string().min(1).max(1000)
 })
+const screenshotArgs = z
+  .object({
+    crop: z.enum(['standard', 'legacy', 'full', 'active', 'native']).optional(),
+    ...captureExportFields
+  })
+  .strict()
+  .superRefine(validateCaptureExportOptions)
+const screenTextArgs = z
+  .object({
+    source: z.enum(['auto', 'vic', 'static']).optional(),
+    base: z.number().int().min(0).max(0xffff).optional(),
+    cols: z.number().int().min(1).max(64).optional(),
+    rows: z.number().int().min(1).max(32).optional()
+  })
+  .strict()
 
 type NoArgs = z.infer<typeof noArgs>
 type BreakpointArgs = z.infer<typeof breakpointArgs>
@@ -88,6 +117,8 @@ type MemoryReadArgs = z.infer<typeof memoryReadArgs>
 type MemoryWriteArgs = z.infer<typeof memoryWriteArgs>
 type DisassembleArgs = z.infer<typeof disassembleArgs>
 type TypeTextArgs = z.infer<typeof typeTextArgs>
+type ScreenshotArgs = z.infer<typeof screenshotArgs>
+type ScreenTextArgs = z.infer<typeof screenTextArgs>
 
 interface RunResult {
   ok: boolean
@@ -107,11 +138,39 @@ interface StartResult extends RunResult {
 
 /** True when a tool can issue monitor commands against a live emulator. */
 function hasSession(ctx: McpToolContext): boolean {
-  return ctx.session.vice.state !== 'idle' && ctx.session.vice.state !== 'error'
+  try {
+    requireLiveness(ctx.session.vice, {})
+    return true
+  } catch {
+    return false
+  }
 }
 
 function requireSession(ctx: McpToolContext): void {
-  if (!hasSession(ctx)) throw new Error(NO_VICE_SESSION_MESSAGE)
+  requireLiveness(ctx.session.vice, {})
+}
+
+function sessionMachine(ctx: McpToolContext): MachineId {
+  const session = ctx.session as unknown as {
+    context?: () => { config?: { machine?: MachineId } }
+    config?: { machine?: MachineId }
+    vice?: { lastOptions?: { machine?: MachineId } }
+  }
+  return (
+    session.context?.().config?.machine ??
+    session.config?.machine ??
+    session.vice?.lastOptions?.machine ??
+    'c64'
+  )
+}
+
+function sessionVideoStandard(ctx: McpToolContext): 'PAL' | 'NTSC' {
+  const session = ctx.session as unknown as {
+    videoStandard?: 'PAL' | 'NTSC'
+    control?: { videoStandard?: 'PAL' | 'NTSC' }
+  }
+  const value = session.videoStandard ?? session.control?.videoStandard ?? 'PAL'
+  return value === 'NTSC' ? 'NTSC' : 'PAL'
 }
 
 /** `main` is the conventional entry label; otherwise the first emitted label wins. */
@@ -282,20 +341,24 @@ export function emulatorTools(): McpToolDef[] {
         // BASIC autostart is resumed by the session; nothing to wait for.
         await ctx.session.vice.run()
       } else {
-        // Assembly starts through the BASIC SYS path, so the entry checkpoint
-        // only fires once the program is resumed. Run until it does, which
-        // leaves the CPU halted exactly at the entry label.
-        const reached = await runUntil(
-          ctx.session.vice,
-          { address: entry, timeoutMs: RUN_UNTIL_DEFAULT_MS },
-          ctx.signal
-        )
-        output.pc = reached.pc
-        if (reached.reason !== 'breakpoint') {
+        // Assembly starts through the BASIC SYS path and a hidden entry
+        // checkpoint; runToEntry() performs READY+SYS, consumes the stop and
+        // removes the hidden checkpoint so the CPU halts exactly at entry.
+        output.entry = entry
+        try {
+          const reached = await ctx.session.vice.runToEntry(RUN_UNTIL_DEFAULT_MS)
+          output.pc = reached.pc
+        } catch (error) {
+          if (
+            !(error instanceof Error) ||
+            !/did not stop within/i.test(error.message) ||
+            /Entry cleanup failed/i.test(error.message)
+          ) {
+            throw error
+          }
           output.ok = false
           output.error = 'The program did not reach its entry point within 10 seconds.'
         }
-        output.entry = entry
       }
 
       output.state = ctx.session.vice.state
@@ -380,8 +443,14 @@ export function emulatorTools(): McpToolDef[] {
     },
     permission: 'emulator-control',
     parse: (args) => runUntilArgs.parse(args),
-    execute: async (args, ctx) =>
-      runUntil(ctx.session.vice, { address: args.address, timeoutMs: args.timeoutMs }, ctx.signal)
+    execute: async (args, ctx) => {
+      requireLiveness(ctx.session.vice, { stopped: true })
+      return runUntil(ctx.session.vice, {
+        address: args.address,
+        timeoutMs: args.timeoutMs,
+        signal: ctx.signal
+      })
+    }
   }
 
   const stepTool: McpToolDef<StepArgs> = {
@@ -454,6 +523,7 @@ export function emulatorTools(): McpToolDef[] {
       if (args.start > args.end || args.end - args.start + 1 > MEMORY_LIMIT) {
         throw new Error(MEMORY_READ_MESSAGE)
       }
+      requireSession(ctx)
       const bytes = await ctx.session.withResume(() =>
         ctx.session.vice.readMemory(args.start, args.end, args.io === true)
       )
@@ -494,6 +564,7 @@ export function emulatorTools(): McpToolDef[] {
       if (args.start + bytes.length - 1 > 0xffff) {
         throw new Error(MEMORY_WRITE_MESSAGE)
       }
+      requireSession(ctx)
       await ctx.session.withResume(() =>
         ctx.session.vice.writeMemory(args.start, Buffer.from(bytes))
       )
@@ -531,51 +602,159 @@ export function emulatorTools(): McpToolDef[] {
     }
   }
 
-  const screenshotTool: McpToolDef<NoArgs> = {
+  const screenshotTool: McpToolDef<ScreenshotArgs> = {
     name: 'screenshot',
-    description: 'Capture the emulator screen as a 320x200 PNG image.',
+    description: 'Capture the emulator screen as a PNG image with crop metadata.',
     parameters: {
       type: 'object',
-      properties: {},
+      properties: {
+        crop: {
+          type: 'string',
+          enum: ['standard', 'legacy', 'full', 'active', 'native'],
+          description:
+            'Display crop mode; defaults to standard for C64/C128 and native for other machines.'
+        },
+        export: {
+          type: 'boolean',
+          default: false,
+          description: 'Store the PNG and sidecar under cache frames/ (default false).'
+        },
+        exportPath: {
+          type: 'string',
+          description: 'Optional project-relative .png path; needs write permission.'
+        },
+        includeImage: {
+          type: 'boolean',
+          default: true,
+          description: 'Inline the PNG; may be false only with export or exportPath (default true).'
+        },
+        overwrite: {
+          type: 'boolean',
+          default: false,
+          description: 'Replace an existing exportPath PNG and sidecar (default false).'
+        }
+      },
       required: []
     },
     permission: 'read',
-    parse: (args) => noArgs.parse(args),
-    execute: async (_args, ctx) => {
-      const dataUrl = await ctx.session.withResume(() => ctx.session.vice.refreshScreenshot())
-      const data = dataUrl.startsWith(SCREENSHOT_PREFIX)
-        ? dataUrl.slice(SCREENSHOT_PREFIX.length)
-        : dataUrl
-      return {
-        __mcpImage: { data, mimeType: 'image/png' },
-        width: 320,
-        height: 200
+    parse: (args) => screenshotArgs.parse(args),
+    execute: async (args, ctx) => {
+      requireSession(ctx)
+      const machine = sessionMachine(ctx)
+      const videoStandard = sessionVideoStandard(ctx)
+      const mode = validateCropForMachine(machine, args.crop)
+      const prepared = await preflightCaptureExports(args, ctx, 'Screenshot')
+      const captured = await ctx.session.withResume(async () => {
+        const vice = ctx.session.vice as unknown as {
+          captureScreenshot?: (options?: { crop?: CropMode }) => Promise<{
+            dataUrl: string
+            crop: CropMetadata
+            display: DisplayGeometry
+            sidecar: unknown
+          }>
+          refreshScreenshot: (options?: { crop?: CropMode }) => Promise<string>
+        }
+        if (typeof vice.captureScreenshot === 'function') {
+          return vice.captureScreenshot(args.crop !== undefined ? { crop: args.crop } : {})
+        }
+        const dataUrl = await vice.refreshScreenshot(
+          args.crop !== undefined ? { crop: args.crop } : undefined
+        )
+        const geometry = defaultDisplayGeometry(machine, videoStandard)
+        const resolved = resolveCrop({
+          machine,
+          videoStandard,
+          geometry,
+          crop: mode,
+          rsel: true
+        })
+        return {
+          dataUrl,
+          crop: resolved.crop,
+          display: geometry,
+          sidecar: buildCropSidecar(machine, videoStandard, geometry, resolved)
+        }
+      })
+      const data = captured.dataUrl.startsWith(SCREENSHOT_PREFIX)
+        ? captured.dataUrl.slice(SCREENSHOT_PREFIX.length)
+        : captured.dataUrl
+      const png = Buffer.from(data, 'base64')
+      const crop = publicCropMetadata(captured.crop)
+      const sidecar =
+        parseCropSidecar(captured.sidecar) ??
+        buildCropSidecar(machine, videoStandard, captured.display, {
+          crop,
+          view: { x: 0, y: 0, width: crop.cols, height: crop.rows }
+        })
+      const exportResult = await commitCaptureExports(prepared, png, sidecar)
+      const response: Record<string, unknown> = {
+        width: crop.cols,
+        height: crop.rows,
+        machine,
+        videoStandard,
+        crop
       }
+      if (args.includeImage) {
+        response.__mcpImage = { data, mimeType: 'image/png' }
+      }
+      Object.assign(response, captureExportResultFields(exportResult))
+      return response
     }
   }
 
-  const screenTextTool: McpToolDef<NoArgs> = {
+  const screenTextTool: McpToolDef<ScreenTextArgs> = {
     name: 'screen_text',
     description: 'Read the visible text screen for the project machine as rows of glyphs.',
     parameters: {
       type: 'object',
-      properties: {},
+      properties: {
+        source: {
+          type: 'string',
+          enum: ['auto', 'vic', 'static'],
+          description: 'Decode source: auto uses live VIC-II when available, else static defaults.'
+        },
+        base: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 65535,
+          description: 'Static screen base address override (not with source vic).'
+        },
+        cols: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 64,
+          description: 'Static screen columns override, 1-64.'
+        },
+        rows: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 32,
+          description: 'Static screen rows override, 1-32.'
+        }
+      },
       required: []
     },
     permission: 'read',
-    parse: (args) => noArgs.parse(args),
-    execute: async (_args, ctx) => {
-      const { machine } = ctx.session.context().config
-      const text = await ctx.session.withResume(() => screenText(ctx.session.vice, machine))
-      const { base, rows, cols } = SCREEN_BASES[machine]
-      return { text, rows, cols, base }
+    parse: (args) => screenTextArgs.parse(args),
+    execute: async (args, ctx) => {
+      requireSession(ctx)
+      const machine = sessionMachine(ctx)
+      return ctx.session.withResume(() =>
+        decodeLiveScreenText(ctx.session.vice, {
+          machine,
+          ...(args.source !== undefined ? { source: args.source } : {}),
+          ...(args.base !== undefined ? { base: args.base } : {}),
+          ...(args.cols !== undefined ? { cols: args.cols } : {}),
+          ...(args.rows !== undefined ? { rows: args.rows } : {})
+        })
+      )
     }
   }
 
   const typeTextTool: McpToolDef<TypeTextArgs> = {
     name: 'type_text',
     description:
-      'Type text into the emulated keyboard as PETSCII, then resume if the program was running.',
+      'Type text via VICE KEYBOARD_FEED: fills only the KERNAL buffer after the IRQ scanner; works for BASIC/editor input, cannot inject raw CIA matrix scan codes or drive matrix-scanning programs.',
     parameters: {
       type: 'object',
       properties: {

@@ -4,7 +4,8 @@ import { describe, expect, test, vi } from 'vitest'
 import type { BuildResult, MachineId, ViceBreakpoint, ViceWatchpoint } from '../../core/shared/types'
 import type { McpSession } from '../session'
 import type { ViceSessionStartOptions } from '../../core/main/vice/session'
-import { NO_VICE_SESSION_MESSAGE, hotReloadTool, type HotReloadToolDeps } from './reload'
+import { NO_VICE_SESSION_MESSAGE } from '../../core/main/vice/sessionErrors'
+import { hotReloadTool, type HotReloadToolDeps } from './reload'
 import type { McpToolContext } from './types'
 
 const PROJECT_DIR = '/project'
@@ -307,12 +308,24 @@ describe('hot_reload tool behaviour', () => {
     expect(h.vice.writeCalls).toEqual([])
   })
 
-  test('requires a live session', async () => {
+  test('idle session reports call run first before capability checks', async () => {
     const h = makeHarness({ state: 'idle' })
 
     await expect(h.tool.execute({ entry: 'main', resume: false }, h.context)).rejects.toThrow(
       NO_VICE_SESSION_MESSAGE
     )
     expect(h.buildProject).not.toHaveBeenCalled()
+    expect(h.vice.writeCalls).toEqual([])
+  })
+
+  test('raw VICE errors never surface', async () => {
+    const h = makeHarness({ state: 'idle' })
+    h.buildProject.mockRejectedValue(new Error('ERROR -- Wrong syntax'))
+
+    const rejection = h.tool.execute({ entry: 'main', resume: false }, h.context)
+    await expect(rejection).rejects.toThrow(NO_VICE_SESSION_MESSAGE)
+    await expect(rejection).rejects.not.toThrow(/ERROR --/)
+    expect(h.buildProject).not.toHaveBeenCalled()
+    expect(h.vice.writeCalls).toEqual([])
   })
 })

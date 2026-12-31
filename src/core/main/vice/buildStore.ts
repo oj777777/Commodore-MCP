@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { Buffer } from 'node:buffer'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { realpathSync, type Stats } from 'node:fs'
 import { chmod, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -14,6 +14,7 @@ import {
   validateNormalisedEntryFile
 } from '../build/identity'
 import type { ArtifactStore } from './artifacts'
+import { artifactTempName } from './projectExport'
 
 export const BUILD_ID_PATTERN = /^[0-9a-f]{64}$/
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
@@ -563,7 +564,7 @@ export async function storeBuild(
 
   const labelsJson = canonicalJson(normalisedLabels)
   const manifestJson = canonicalJson(parsed)
-  const temporary = join(builds, `.tmp-${randomUUID()}`)
+  const temporary = join(builds, artifactTempName('tmp'))
   let moved = false
   try {
     await mkdir(temporary, { mode: DIRECTORY_MODE })

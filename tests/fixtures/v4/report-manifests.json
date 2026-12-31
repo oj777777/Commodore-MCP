@@ -1,0 +1,2287 @@
+{
+  "provenance": "Task 4 portable report-manifest fixture; fixed shape and mapping rulings from docs/ROADMAP_V4.md §2.2, §2.5, §5.4.5 and §8.3. Legacy fixtures explicitly separate real v3 writer shapes (shapeProvenance \"v3-writer\", based on src/main/vice/testReport.ts TestReportManifest and src/main/vice/gameplay.ts report writer) from synthetic legacy status/ok mapping fixtures (shapeProvenance \"synthetic-legacy-mapping\") that layer legacy status fields on the real manifest basics. Hash probe values were independently recomputed under /tmp/opencode with canonical JSON and volatile-field exclusion. Independent of external repositories.",
+  "coreFields": [
+    "schemaVersion",
+    "kind",
+    "tool",
+    "runId",
+    "title",
+    "createdAt",
+    "serverVersion",
+    "build",
+    "machine",
+    "videoStandard",
+    "status",
+    "ok",
+    "summary",
+    "warnings"
+  ],
+  "reportKinds": [
+    "test_report",
+    "gameplay_test",
+    "run_frames",
+    "snapshot_fork",
+    "sid_compare",
+    "sprite_mux_check"
+  ],
+  "statusEnum": ["completed", "failed", "timeout", "cancelled"],
+  "legacyStatusMapping": {
+    "passed": {
+      "status": "completed",
+      "ok": true
+    },
+    "failed": {
+      "status": "failed",
+      "ok": false
+    },
+    "error": {
+      "status": "failed",
+      "ok": false
+    },
+    "cancelled": {
+      "status": "cancelled",
+      "ok": false
+    },
+    "timeout": {
+      "status": "timeout",
+      "ok": false
+    },
+    "missingWithOkTrue": {
+      "status": "completed",
+      "ok": true
+    },
+    "missingWithOkFalse": {
+      "status": "failed",
+      "ok": false
+    }
+  },
+  "deterministicHash": {
+    "algorithm": "sha256",
+    "canonicalization": "UTF-8 JSON with object keys sorted by Unicode code point and no insignificant whitespace; arrays preserve order.",
+    "excludedFields": [
+      "runId",
+      "createdAt",
+      "reportPath",
+      "progressPath",
+      "exportPath",
+      "wallMs",
+      "elapsedMs",
+      "speedFactor",
+      "timeoutMs",
+      "timestamp"
+    ],
+    "excludedAtAnyDepth": true,
+    "pngHash": "SHA-256 over exact PNG bytes.",
+    "probe": {
+      "baseSha256": "240051193de7922e3c797328402f87ad04e1094bc05051d290fa93a09bb44837",
+      "withVolatileFieldsSha256": "240051193de7922e3c797328402f87ad04e1094bc05051d290fa93a09bb44837",
+      "changedNonVolatileSha256": "58dd3a3a39ef02a18146f01750b1bb2c132c381fd5368cde2547cbec969786b8",
+      "rawWithVolatileSha256": "15038268f8253e5e49ce682a96393b1e4b0bebdabb6384616a9cad59cf3824b4"
+    }
+  },
+  "cases": [
+    {
+      "id": "new-test_report",
+      "manifestPath": "reports/test-report-20261229-001/report.json",
+      "bundleFiles": ["report.json", "report.html"],
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "test_report",
+        "tool": "test_report",
+        "runId": "test-report-20261229-001",
+        "title": "v4 test report bundle",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": {
+          "schemaVersion": 1,
+          "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+          "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+          "prgBytes": 38,
+          "loadAddress": 2049,
+          "payloadLength": 36,
+          "entryFile": "main.asm",
+          "machine": "c64",
+          "toolchain": "64tass",
+          "entryAddress": 2064,
+          "createdAt": "2026-12-29T00:00:00.000Z",
+          "serverVersion": "4.0.0"
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": true,
+        "summary": {
+          "total": 1,
+          "pass": 1,
+          "fail": 0,
+          "warn": 0
+        },
+        "warnings": [],
+        "results": [
+          {
+            "tool": "assert_memory",
+            "timestamp": "2026-12-29T00:00:00.000Z",
+            "build": null,
+            "ok": true,
+            "summary": "Asserted $d020 = 0.",
+            "warnings": [],
+            "evidenceRefs": []
+          }
+        ],
+        "artifacts": {
+          "html": "reports/test-report-20261229-001/report.html",
+          "json": "reports/test-report-20261229-001/report.json",
+          "assetsDir": "reports/test-report-20261229-001/assets",
+          "startedAt": "2026-12-29T00:00:00.000Z",
+          "images": [],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "classification": "test_report",
+        "status": "completed",
+        "ok": true,
+        "warnings": []
+      }
+    },
+    {
+      "id": "new-gameplay_test",
+      "manifestPath": "reports/gameplay-test-20261229-001/report.json",
+      "bundleFiles": ["report.json"],
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "gameplay_test",
+        "tool": "gameplay_test",
+        "runId": "gameplay-test-20261229-001",
+        "title": "v4 gameplay test bundle",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": {
+          "schemaVersion": 1,
+          "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+          "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+          "prgBytes": 38,
+          "loadAddress": 2049,
+          "payloadLength": 36,
+          "entryFile": "main.asm",
+          "machine": "c64",
+          "toolchain": "64tass",
+          "entryAddress": 2064,
+          "createdAt": "2026-12-29T00:00:00.000Z",
+          "serverVersion": "4.0.0"
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": false,
+        "summary": {
+          "decision": "FAIL",
+          "stepsPassed": 0,
+          "stepsTotal": 1
+        },
+        "warnings": ["step 1 failed"],
+        "target": "isolated",
+        "scenario": {
+          "name": "smoke",
+          "stepsTotal": 1,
+          "stepsPassed": 0,
+          "stepsFailed": 1,
+          "stepsSkipped": 0
+        },
+        "framesAdvanced": 60,
+        "hostDurationMs": 1234,
+        "evidence": {
+          "screenshots": [],
+          "diffs": [],
+          "traces": [],
+          "memoryDumps": []
+        },
+        "imagesOmitted": false
+      },
+      "expected": {
+        "classification": "gameplay_test",
+        "status": "completed",
+        "ok": false,
+        "warnings": []
+      }
+    },
+    {
+      "id": "new-run_frames",
+      "manifestPath": "reports/run-frames-20261229-001/report.json",
+      "bundleFiles": ["report.json", "progress.json", "progress.jsonl", "assets/frame-0001.png"],
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "run_frames",
+        "tool": "run_frames",
+        "runId": "run-frames-20261229-001",
+        "title": "v4 run_frames bundle",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": {
+          "schemaVersion": 1,
+          "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+          "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+          "prgBytes": 38,
+          "loadAddress": 2049,
+          "payloadLength": 36,
+          "entryFile": "main.asm",
+          "machine": "c64",
+          "toolchain": "64tass",
+          "entryAddress": 2064,
+          "createdAt": "2026-12-29T00:00:00.000Z",
+          "serverVersion": "4.0.0"
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": true,
+        "summary": {
+          "framesRequested": 100,
+          "framesAdvanced": 100,
+          "checksPassed": true
+        },
+        "warnings": [],
+        "payload": {
+          "schemaVersion": 1,
+          "tool": "run_frames",
+          "ok": true,
+          "status": "completed",
+          "target": "isolated",
+          "build": {
+            "schemaVersion": 1,
+            "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+            "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+            "prgBytes": 38,
+            "loadAddress": 2049,
+            "payloadLength": 36,
+            "entryFile": "main.asm",
+            "machine": "c64",
+            "toolchain": "64tass",
+            "entryAddress": 2064,
+            "createdAt": "2026-12-29T00:00:00.000Z",
+            "serverVersion": "4.0.0"
+          },
+          "snapshot": null,
+          "machine": "c64",
+          "videoStandard": "PAL",
+          "warpUsed": true,
+          "framesRequested": 100,
+          "framesAdvanced": 100,
+          "aligned": true,
+          "timing": {
+            "from": {
+              "cycles": 0,
+              "frame": 0,
+              "rasterLine": 250,
+              "rasterCycle": 0,
+              "videoStandard": "PAL",
+              "cyclesPerLine": 63,
+              "linesPerFrame": 312,
+              "frameBoundaryLine": 250,
+              "atFrameBoundary": true
+            },
+            "to": {
+              "cycles": 1965600,
+              "frame": 100,
+              "rasterLine": 250,
+              "rasterCycle": 0,
+              "videoStandard": "PAL",
+              "cyclesPerLine": 63,
+              "linesPerFrame": 312,
+              "frameBoundaryLine": 250,
+              "atFrameBoundary": true
+            },
+            "cyclesDelta": 1965600,
+            "cyclesPerFrame": 19656,
+            "expectedCycles": 1965600,
+            "cycleDrift": 0
+          },
+          "wallMs": 123.4,
+          "emulatedSeconds": 2,
+          "speedFactor": 16.207,
+          "inputEventsApplied": 0,
+          "checksSummary": {
+            "samples": 1,
+            "passed": true,
+            "failures": [],
+            "memory": []
+          },
+          "failures": [],
+          "warnings": [],
+          "reportPath": "reports/run-frames-20261229-001/report.json",
+          "progressPath": "reports/run-frames-20261229-001/progress.json"
+        },
+        "evidence": [
+          "reports/run-frames-20261229-001/report.json",
+          "reports/run-frames-20261229-001/progress.json",
+          "reports/run-frames-20261229-001/progress.jsonl",
+          "reports/run-frames-20261229-001/assets/frame-0001.png"
+        ]
+      },
+      "expected": {
+        "classification": "run_frames",
+        "status": "completed",
+        "ok": true,
+        "warnings": []
+      }
+    },
+    {
+      "id": "new-snapshot_fork",
+      "manifestPath": "reports/snapshot-fork-20261229-001/report.json",
+      "bundleFiles": ["report.json", "progress.json", "progress.jsonl", "assets/evidence.png"],
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "snapshot_fork",
+        "tool": "snapshot_fork",
+        "runId": "snapshot-fork-20261229-001",
+        "title": "v4 snapshot_fork bundle",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": {
+          "schemaVersion": 1,
+          "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+          "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+          "prgBytes": 38,
+          "loadAddress": 2049,
+          "payloadLength": 36,
+          "entryFile": "main.asm",
+          "machine": "c64",
+          "toolchain": "64tass",
+          "entryAddress": 2064,
+          "createdAt": "2026-12-29T00:00:00.000Z",
+          "serverVersion": "4.0.0"
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": false,
+        "summary": {
+          "total": 2,
+          "completed": 1,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "timeout": 1,
+          "cancelled": 0
+        },
+        "warnings": ["Trial branch-0002 timed out after 40 frames."],
+        "payload": {
+          "schemaVersion": 1,
+          "tool": "snapshot_fork",
+          "ok": false,
+          "status": "completed",
+          "source": "snapshot",
+          "snapshot": {
+            "name": "before-boss",
+            "path": "snapshots/before-boss.vsf",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 193261
+          },
+          "build": {
+            "schemaVersion": 1,
+            "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+            "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+            "prgBytes": 38,
+            "loadAddress": 2049,
+            "payloadLength": 36,
+            "entryFile": "main.asm",
+            "machine": "c64",
+            "toolchain": "64tass",
+            "entryAddress": 2064,
+            "createdAt": "2026-12-29T00:00:00.000Z",
+            "serverVersion": "4.0.0"
+          },
+          "machine": "c64",
+          "videoStandard": "PAL",
+          "warpUsed": true,
+          "concurrencyRequested": 2,
+          "effectiveConcurrency": 2,
+          "workerMode": "reuse",
+          "framesSummary": {
+            "min": 100,
+            "max": 100,
+            "total": 200,
+            "requested": 100
+          },
+          "wallMs": 1500,
+          "summary": {
+            "total": 2,
+            "completed": 1,
+            "passed": 1,
+            "failed": 0,
+            "skipped": 0,
+            "timeout": 1,
+            "cancelled": 0
+          },
+          "trials": [
+            {
+              "index": 0,
+              "id": "branch-0001",
+              "warpUsed": true,
+              "ok": true,
+              "status": "completed",
+              "framesRequested": 100,
+              "framesAdvanced": 100,
+              "cyclesDelta": 1965600,
+              "cyclesPerFrame": 19656,
+              "cycleDrift": 0,
+              "wallMs": 120,
+              "inputEventsApplied": 0
+            },
+            {
+              "index": 1,
+              "id": "branch-0002",
+              "warpUsed": true,
+              "ok": false,
+              "status": "timeout",
+              "framesRequested": 100,
+              "framesAdvanced": 40,
+              "cyclesDelta": 786240,
+              "cyclesPerFrame": 19656,
+              "cycleDrift": 0,
+              "wallMs": 1380,
+              "inputEventsApplied": 0,
+              "error": {
+                "kind": "timeout",
+                "message": "Trial exceeded its timeout."
+              }
+            }
+          ],
+          "warnings": ["Trial branch-0002 timed out after 40 frames."],
+          "reportPath": "reports/snapshot-fork-20261229-001/report.json",
+          "progressPath": "reports/snapshot-fork-20261229-001/progress.json"
+        },
+        "evidence": [
+          "reports/snapshot-fork-20261229-001/report.json",
+          "reports/snapshot-fork-20261229-001/progress.json",
+          "reports/snapshot-fork-20261229-001/progress.jsonl",
+          "reports/snapshot-fork-20261229-001/assets/evidence.png"
+        ]
+      },
+      "expected": {
+        "classification": "snapshot_fork",
+        "status": "completed",
+        "ok": false,
+        "warnings": []
+      }
+    },
+    {
+      "id": "new-sid_compare",
+      "manifestPath": "reports/sid-compare-20261229-001/report.json",
+      "bundleFiles": ["report.json", "assets/model-8580-trace.json"],
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "sid_compare",
+        "tool": "sid_compare",
+        "runId": "sid-compare-20261229-001",
+        "title": "v4 sid_compare bundle",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": {
+          "schemaVersion": 1,
+          "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+          "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+          "prgBytes": 38,
+          "loadAddress": 2049,
+          "payloadLength": 36,
+          "entryFile": "main.asm",
+          "machine": "c64",
+          "toolchain": "64tass",
+          "entryAddress": 2064,
+          "createdAt": "2026-12-29T00:00:00.000Z",
+          "serverVersion": "4.0.0"
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": true,
+        "summary": {
+          "decision": "PASS",
+          "models": ["8580"]
+        },
+        "warnings": [],
+        "payload": {
+          "action": "compare",
+          "ok": true,
+          "decision": "PASS",
+          "status": "completed",
+          "partial": false,
+          "build": {
+            "schemaVersion": 1,
+            "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+            "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+            "prgBytes": 38,
+            "loadAddress": 2049,
+            "payloadLength": 36,
+            "entryFile": "main.asm",
+            "machine": "c64",
+            "toolchain": "64tass",
+            "entryAddress": 2064,
+            "createdAt": "2026-12-29T00:00:00.000Z",
+            "serverVersion": "4.0.0"
+          },
+          "serverVersion": "4.0.0",
+          "machine": "c64",
+          "videoStandard": "PAL",
+          "frames": 300,
+          "source": "last_build",
+          "baseline": {
+            "name": "orbit-scoop",
+            "viceVersion": "3.9",
+            "createdAt": "2026-12-29T00:00:00.000Z",
+            "build": {
+              "schemaVersion": 1,
+              "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+              "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+              "prgBytes": 38,
+              "loadAddress": 2049,
+              "payloadLength": 36,
+              "entryFile": "main.asm",
+              "machine": "c64",
+              "toolchain": "64tass",
+              "entryAddress": 2064,
+              "createdAt": "2026-12-29T00:00:00.000Z",
+              "serverVersion": "4.0.0"
+            },
+            "models": ["8580"],
+            "frames": 300,
+            "traceMode": "writes",
+            "sampleMode": null,
+            "sampleEvery": null,
+            "voices": null,
+            "detectInterruptions": true,
+            "maxEvents": null
+          },
+          "candidate": {
+            "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+            "build": {
+              "schemaVersion": 1,
+              "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+              "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+              "prgBytes": 38,
+              "loadAddress": 2049,
+              "payloadLength": 36,
+              "entryFile": "main.asm",
+              "machine": "c64",
+              "toolchain": "64tass",
+              "entryAddress": 2064,
+              "createdAt": "2026-12-29T00:00:00.000Z",
+              "serverVersion": "4.0.0"
+            },
+            "source": "last_build"
+          },
+          "models": {
+            "8580": {
+              "status": "completed",
+              "ok": true,
+              "sidModelRaw": 1,
+              "sidEngine": 1,
+              "resid": null,
+              "traceMode": "writes",
+              "complete": true,
+              "eventCount": 10,
+              "traceSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "trace": {
+                "mode": "writes",
+                "path": "benchmarks/sid-orbit-scoop/8580/trace.json",
+                "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "bytes": 1234,
+                "eventCount": 10,
+                "complete": true
+              },
+              "audio": null,
+              "artifacts": {
+                "trace": {
+                  "path": "benchmarks/sid-orbit-scoop/8580/trace.json",
+                  "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "bytes": 1234
+                },
+                "wav": null
+              },
+              "error": null
+            }
+          },
+          "comparisons": [
+            {
+              "kind": "same-model",
+              "model": "8580",
+              "from": "baseline",
+              "to": "candidate",
+              "informational": false,
+              "ok": true,
+              "trace": {
+                "mode": "writes",
+                "eventsA": 10,
+                "eventsB": 10,
+                "exactTiming": true,
+                "orderMatch": true,
+                "firstMismatch": null,
+                "timingDelta": {
+                  "maxFrames": 0,
+                  "maxLines": 0,
+                  "maxCycles": 0
+                },
+                "valueMismatches": [],
+                "cues": [],
+                "duckSteps": {
+                  "count": 0,
+                  "withinTolerance": true,
+                  "maxVolumeDelta": 0
+                },
+                "filter": {
+                  "active": false,
+                  "cutoffCodes": [],
+                  "mode": null,
+                  "resonance": null,
+                  "routing": null
+                },
+                "risks": {
+                  "combinedWaveforms": [],
+                  "filter": {
+                    "active": false,
+                    "mode": null,
+                    "routing": null,
+                    "cutoffCodes": []
+                  },
+                  "ringSync": [],
+                  "testBit": [],
+                  "pulseExtremes": [],
+                  "voiceOwnership": {
+                    "inferred": true,
+                    "transitions": [],
+                    "possibleFifoRisks": []
+                  }
+                }
+              },
+              "audio": {
+                "included": false,
+                "reason": "compare-audio-disabled"
+              }
+            }
+          ],
+          "violations": [],
+          "totals": {
+            "models": 1,
+            "events": 20,
+            "mismatches": 0,
+            "omittedMismatches": 0,
+            "violations": 0
+          },
+          "warnings": [],
+          "artifacts": {
+            "report": {
+              "path": "reports/sid-compare-20261229-001/report.json",
+              "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "bytes": 9876
+            },
+            "wavs": [],
+            "audioExports": []
+          },
+          "reportPath": "reports/sid-compare-20261229-001/report.json",
+          "exportPaths": []
+        },
+        "evidence": [
+          "reports/sid-compare-20261229-001/report.json",
+          "reports/sid-compare-20261229-001/assets/model-8580-trace.json"
+        ]
+      },
+      "expected": {
+        "classification": "sid_compare",
+        "status": "completed",
+        "ok": true,
+        "warnings": []
+      }
+    },
+    {
+      "id": "new-sprite_mux_check",
+      "manifestPath": "reports/sprite-mux-check-20261229-001/report.json",
+      "bundleFiles": ["report.json", "assets/timeline.png"],
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "sprite_mux_check",
+        "tool": "sprite_mux_check",
+        "runId": "sprite-mux-check-20261229-001",
+        "title": "v4 sprite_mux_check bundle",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": {
+          "schemaVersion": 1,
+          "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+          "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+          "prgBytes": 38,
+          "loadAddress": 2049,
+          "payloadLength": 36,
+          "entryFile": "main.asm",
+          "machine": "c64",
+          "toolchain": "64tass",
+          "entryAddress": 2064,
+          "createdAt": "2026-12-29T00:00:00.000Z",
+          "serverVersion": "4.0.0"
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": false,
+        "summary": {
+          "decision": "INCONCLUSIVE",
+          "scope": "observational-only"
+        },
+        "warnings": ["role coverage partial"],
+        "payload": {
+          "schemaVersion": 1,
+          "tool": "sprite_mux_check",
+          "status": "completed",
+          "ok": false,
+          "supported": true,
+          "build": {
+            "schemaVersion": 1,
+            "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+            "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+            "prgBytes": 38,
+            "loadAddress": 2049,
+            "payloadLength": 36,
+            "entryFile": "main.asm",
+            "machine": "c64",
+            "toolchain": "64tass",
+            "entryAddress": 2064,
+            "createdAt": "2026-12-29T00:00:00.000Z",
+            "serverVersion": "4.0.0"
+          },
+          "serverVersion": "4.0.0",
+          "machine": "c64",
+          "videoStandard": "PAL",
+          "target": "isolated",
+          "frames": 60,
+          "sampleEveryLines": 16,
+          "measurement": {
+            "method": "line-sampling+sprite-write-trace",
+            "samplesRequested": 1200,
+            "samplesCollected": 1200,
+            "missedStops": 0,
+            "duplicateStops": 0,
+            "complete": false,
+            "writeTrace": {
+              "armed": 32,
+              "events": 5,
+              "complete": false,
+              "truncated": false,
+              "pointerTracking": "screen-base-changed"
+            },
+            "limitations": ["role coverage is partial"]
+          },
+          "policy": "observational",
+          "decision": "INCONCLUSIVE",
+          "scope": "observational-only",
+          "roleCoverage": "partial",
+          "limits": {
+            "maxHardwareSlotsPerLine": 8,
+            "maxVirtualSpritesPerLine": 8,
+            "maxSwapsPerFrame": 8,
+            "maxSwapWriteSpanCycles": null,
+            "requireRolesForFullProof": false
+          },
+          "summary": {
+            "maxEnabledPerSample": 0,
+            "maxHardwareSlotsUsedPerLine": 0,
+            "maxProjectedVirtualDemandPerLine": 0,
+            "totalSwaps": 0,
+            "maxSwapsPerFrame": 0,
+            "maxSwapWriteSpanCycles": null,
+            "swapTimingDrift": {
+              "eventsCompared": 0,
+              "maxLineDelta": 0,
+              "maxCycleDelta": 0
+            },
+            "badlineEligibleLines": 0,
+            "swapsOnBadlineEligibleLines": 0,
+            "earlyOverwriteHazards": 0,
+            "overlappingRangeHazards": 0,
+            "unclassifiedDrops": 0
+          },
+          "perFrame": [
+            {
+              "frame": 0,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 1,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 2,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 3,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 4,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 5,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 6,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 7,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 8,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 9,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 10,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 11,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 12,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 13,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 14,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 15,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 16,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 17,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 18,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 19,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 20,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 21,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 22,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 23,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 24,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 25,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 26,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 27,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 28,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 29,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 30,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 31,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 32,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 33,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 34,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 35,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 36,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 37,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 38,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 39,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 40,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 41,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 42,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 43,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 44,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 45,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 46,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 47,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 48,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 49,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 50,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 51,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 52,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 53,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 54,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 55,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 56,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 57,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 58,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            },
+            {
+              "frame": 59,
+              "samples": 20,
+              "maxEnabled": 0,
+              "swaps": 0,
+              "firstSwap": null,
+              "lastSwap": null,
+              "swapWriteSpanCycles": null,
+              "earlyOverwrites": 0,
+              "overlappingRanges": 0,
+              "badlineEligible": false,
+              "spriteDmaEstimate": 0
+            }
+          ],
+          "swaps": [],
+          "drops": [],
+          "violations": [],
+          "totals": {
+            "violations": 0,
+            "storedViolations": 0,
+            "omittedViolations": 0,
+            "totalSwaps": 0,
+            "storedSwaps": 0,
+            "omittedSwaps": 0,
+            "totalDrops": 0,
+            "storedDrops": 0,
+            "omittedDrops": 0,
+            "omittedLines": 0
+          },
+          "fallback": {
+            "recommended": true,
+            "reasons": [
+              "measurement-incomplete",
+              "write-trace-incomplete",
+              "pointer-tracking-stale",
+              "role-coverage-partial",
+              "observational-only"
+            ],
+            "recommendation": "inspect-incomplete-measurement"
+          },
+          "artifacts": {
+            "timelinePng": {
+              "path": "reports/sprite-mux-check-20261229-001/assets/timeline.png",
+              "bytes": 1234,
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            },
+            "spriteSheet": null
+          },
+          "imagesOmitted": false,
+          "reportPath": "reports/sprite-mux-check-20261229-001/report.json",
+          "warnings": ["role coverage partial"]
+        },
+        "evidence": [
+          "reports/sprite-mux-check-20261229-001/report.json",
+          "reports/sprite-mux-check-20261229-001/assets/timeline.png"
+        ]
+      },
+      "expected": {
+        "classification": "sprite_mux_check",
+        "status": "completed",
+        "ok": false,
+        "warnings": []
+      }
+    },
+    {
+      "id": "legacy-test_report-passed",
+      "manifestPath": "reports/legacy-test-passed-001/report.json",
+      "bundleFiles": ["report.json", "report.html", "assets/evidence.png"],
+      "legacyStatus": "passed",
+      "manifest": {
+        "schemaVersion": 1,
+        "runId": "legacy-test-passed-001",
+        "title": "Legacy test report passed",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "3.0.0",
+        "build": {
+          "primary": null,
+          "list": []
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "passed",
+        "ok": true,
+        "results": [],
+        "summary": {
+          "total": 0,
+          "pass": 0,
+          "fail": 0,
+          "warn": 0
+        },
+        "artifacts": {
+          "html": "reports/legacy-test-passed-001/report.html",
+          "json": "reports/legacy-test-passed-001/report.json",
+          "assetsDir": "reports/legacy-test-passed-001/assets",
+          "startedAt": "2026-12-29T00:00:00.000Z",
+          "images": [],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "classification": "test_report",
+        "status": "completed",
+        "ok": true,
+        "warnings": []
+      },
+      "shapeProvenance": "synthetic-legacy-mapping"
+    },
+    {
+      "id": "legacy-test_report-failed",
+      "manifestPath": "reports/legacy-test-failed-001/report.json",
+      "bundleFiles": ["report.json", "report.html"],
+      "legacyStatus": "failed",
+      "manifest": {
+        "schemaVersion": 1,
+        "runId": "legacy-test-failed-001",
+        "title": "Legacy test report failed",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "3.0.0",
+        "build": {
+          "primary": null,
+          "list": []
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "failed",
+        "ok": false,
+        "results": [],
+        "summary": {
+          "total": 1,
+          "pass": 0,
+          "fail": 1,
+          "warn": 0
+        },
+        "artifacts": {
+          "html": "reports/legacy-test-failed-001/report.html",
+          "json": "reports/legacy-test-failed-001/report.json",
+          "assetsDir": "reports/legacy-test-failed-001/assets",
+          "startedAt": "2026-12-29T00:00:00.000Z",
+          "images": [],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "classification": "test_report",
+        "status": "failed",
+        "ok": false,
+        "warnings": []
+      },
+      "shapeProvenance": "synthetic-legacy-mapping"
+    },
+    {
+      "id": "legacy-test_report-error",
+      "manifestPath": "reports/legacy-test-error-001/report.json",
+      "bundleFiles": ["report.json", "report.html"],
+      "legacyStatus": "error",
+      "manifest": {
+        "schemaVersion": 1,
+        "runId": "legacy-test-error-001",
+        "title": "Legacy test report error",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "3.0.0",
+        "build": {
+          "primary": null,
+          "list": []
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "error",
+        "ok": false,
+        "results": [],
+        "summary": {
+          "total": 0,
+          "pass": 0,
+          "fail": 0,
+          "warn": 0
+        },
+        "artifacts": {
+          "html": "reports/legacy-test-error-001/report.html",
+          "json": "reports/legacy-test-error-001/report.json",
+          "assetsDir": "reports/legacy-test-error-001/assets",
+          "startedAt": "2026-12-29T00:00:00.000Z",
+          "images": [],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "classification": "test_report",
+        "status": "failed",
+        "ok": false,
+        "warnings": []
+      },
+      "shapeProvenance": "synthetic-legacy-mapping"
+    },
+    {
+      "id": "legacy-test_report-cancelled",
+      "manifestPath": "reports/legacy-test-cancelled-001/report.json",
+      "bundleFiles": ["report.json", "report.html"],
+      "legacyStatus": "cancelled",
+      "manifest": {
+        "schemaVersion": 1,
+        "runId": "legacy-test-cancelled-001",
+        "title": "Legacy test report cancelled",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "3.0.0",
+        "build": {
+          "primary": null,
+          "list": []
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "cancelled",
+        "ok": false,
+        "results": [],
+        "summary": {
+          "total": 0,
+          "pass": 0,
+          "fail": 0,
+          "warn": 0
+        },
+        "artifacts": {
+          "html": "reports/legacy-test-cancelled-001/report.html",
+          "json": "reports/legacy-test-cancelled-001/report.json",
+          "assetsDir": "reports/legacy-test-cancelled-001/assets",
+          "startedAt": "2026-12-29T00:00:00.000Z",
+          "images": [],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "classification": "test_report",
+        "status": "cancelled",
+        "ok": false,
+        "warnings": []
+      },
+      "shapeProvenance": "synthetic-legacy-mapping"
+    },
+    {
+      "id": "legacy-test_report-timeout",
+      "manifestPath": "reports/legacy-test-timeout-001/report.json",
+      "bundleFiles": ["report.json", "report.html"],
+      "legacyStatus": "timeout",
+      "manifest": {
+        "schemaVersion": 1,
+        "runId": "legacy-test-timeout-001",
+        "title": "Legacy test report timeout",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "3.0.0",
+        "build": {
+          "primary": null,
+          "list": []
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "timeout",
+        "ok": false,
+        "results": [],
+        "summary": {
+          "total": 0,
+          "pass": 0,
+          "fail": 0,
+          "warn": 0
+        },
+        "artifacts": {
+          "html": "reports/legacy-test-timeout-001/report.html",
+          "json": "reports/legacy-test-timeout-001/report.json",
+          "assetsDir": "reports/legacy-test-timeout-001/assets",
+          "startedAt": "2026-12-29T00:00:00.000Z",
+          "images": [],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "classification": "test_report",
+        "status": "timeout",
+        "ok": false,
+        "warnings": []
+      },
+      "shapeProvenance": "synthetic-legacy-mapping"
+    },
+    {
+      "id": "legacy-test_report-missing-status-ok",
+      "manifestPath": "reports/legacy-test-missing-ok-001/report.json",
+      "bundleFiles": ["report.json", "report.html"],
+      "legacyStatus": null,
+      "manifest": {
+        "schemaVersion": 1,
+        "runId": "legacy-test-missing-ok-001",
+        "title": "Legacy test report without status ok",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "3.0.0",
+        "build": {
+          "primary": null,
+          "list": []
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "ok": true,
+        "results": [],
+        "summary": {
+          "total": 0,
+          "pass": 0,
+          "fail": 0,
+          "warn": 0
+        },
+        "artifacts": {
+          "html": "reports/legacy-test-missing-ok-001/report.html",
+          "json": "reports/legacy-test-missing-ok-001/report.json",
+          "assetsDir": "reports/legacy-test-missing-ok-001/assets",
+          "startedAt": "2026-12-29T00:00:00.000Z",
+          "images": [],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "classification": "test_report",
+        "status": "completed",
+        "ok": true,
+        "warnings": []
+      },
+      "shapeProvenance": "synthetic-legacy-mapping"
+    },
+    {
+      "id": "legacy-test_report-missing-status-fail",
+      "manifestPath": "reports/legacy-test-missing-fail-001/report.json",
+      "bundleFiles": ["report.json", "report.html"],
+      "legacyStatus": null,
+      "manifest": {
+        "schemaVersion": 1,
+        "runId": "legacy-test-missing-fail-001",
+        "title": "Legacy test report without status fail",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "3.0.0",
+        "build": {
+          "primary": null,
+          "list": []
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "ok": false,
+        "results": [],
+        "summary": {
+          "total": 1,
+          "pass": 0,
+          "fail": 1,
+          "warn": 0
+        },
+        "artifacts": {
+          "html": "reports/legacy-test-missing-fail-001/report.html",
+          "json": "reports/legacy-test-missing-fail-001/report.json",
+          "assetsDir": "reports/legacy-test-missing-fail-001/assets",
+          "startedAt": "2026-12-29T00:00:00.000Z",
+          "images": [],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "classification": "test_report",
+        "status": "failed",
+        "ok": false,
+        "warnings": []
+      },
+      "shapeProvenance": "synthetic-legacy-mapping"
+    },
+    {
+      "id": "legacy-gameplay-passed",
+      "manifestPath": "reports/legacy-gameplay-001/report.json",
+      "bundleFiles": ["report.json", "report.html"],
+      "legacyStatus": "passed",
+      "manifest": {
+        "schemaVersion": 1,
+        "tool": "gameplay_test",
+        "runId": "legacy-gameplay-001",
+        "title": "Legacy gameplay report",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "3.0.0",
+        "build": null,
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "passed",
+        "ok": true,
+        "scenario": {
+          "name": "legacy",
+          "stepsTotal": 1,
+          "stepsPassed": 1,
+          "stepsFailed": 0,
+          "stepsSkipped": 0
+        },
+        "evidence": {
+          "screenshots": [],
+          "diffs": [],
+          "traces": [],
+          "memoryDumps": []
+        },
+        "summary": {
+          "decision": "PASS"
+        },
+        "warnings": []
+      },
+      "expected": {
+        "classification": "gameplay_test",
+        "status": "completed",
+        "ok": true,
+        "warnings": []
+      },
+      "shapeProvenance": "synthetic-legacy-mapping"
+    },
+    {
+      "id": "legacy-gameplay-v3-writer-fail",
+      "manifestPath": "reports/legacy-gameplay-v3-fail-001/report.json",
+      "bundleFiles": ["report.json"],
+      "legacyStatus": null,
+      "manifest": {
+        "schemaVersion": 1,
+        "tool": "gameplay_test",
+        "runId": "legacy-gameplay-v3-fail-001",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "build": {
+          "schemaVersion": 1,
+          "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+          "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+          "prgBytes": 38,
+          "loadAddress": 2049,
+          "payloadLength": 36,
+          "entryFile": "main.asm",
+          "machine": "c64",
+          "toolchain": "64tass",
+          "entryAddress": 2064,
+          "createdAt": "2026-12-29T00:00:00.000Z",
+          "serverVersion": "3.0.0"
+        },
+        "serverVersion": "3.0.0",
+        "target": "isolated",
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "ok": false,
+        "scenario": {
+          "name": "legacy-fail",
+          "stepsTotal": 1,
+          "stepsPassed": 0,
+          "stepsFailed": 1,
+          "stepsSkipped": 0
+        },
+        "framesAdvanced": 30,
+        "hostDurationMs": 845,
+        "evidence": {
+          "screenshots": [],
+          "diffs": [],
+          "traces": [],
+          "memoryDumps": []
+        },
+        "warnings": [],
+        "imagesOmitted": false,
+        "reportCachePath": "reports/legacy-gameplay-v3-fail-001/report.json",
+        "reportPath": "reports/legacy-gameplay-v3-fail-001/report.json"
+      },
+      "expected": {
+        "classification": "gameplay_test",
+        "status": "failed",
+        "ok": false,
+        "warnings": []
+      },
+      "shapeProvenance": "v3-writer"
+    },
+    {
+      "id": "malformed-invalid-json",
+      "manifestPath": "reports/malformed-invalid-json/report.json",
+      "rawText": "{not json",
+      "expected": {
+        "classification": "malformed",
+        "status": null,
+        "ok": null,
+        "warnings": ["reports/malformed-invalid-json/report.json: invalid JSON manifest"]
+      }
+    },
+    {
+      "id": "malformed-unknown-kind",
+      "manifestPath": "reports/malformed-unknown-kind/report.json",
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "runs",
+        "tool": "run_frames",
+        "runId": "malformed-unknown-kind",
+        "title": "Unknown report kind",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": null,
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": true,
+        "summary": {},
+        "warnings": []
+      },
+      "expected": {
+        "classification": "malformed",
+        "status": null,
+        "ok": null,
+        "warnings": ["reports/malformed-unknown-kind/report.json: unknown report kind \"runs\""]
+      }
+    },
+    {
+      "id": "malformed-invalid-status",
+      "manifestPath": "reports/malformed-invalid-status/report.json",
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "run_frames",
+        "tool": "run_frames",
+        "runId": "malformed-invalid-status",
+        "title": "Invalid status for explicit kind",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": null,
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "passed",
+        "ok": true,
+        "summary": {},
+        "warnings": []
+      },
+      "expected": {
+        "classification": "malformed",
+        "status": null,
+        "ok": null,
+        "warnings": [
+          "reports/malformed-invalid-status/report.json: explicit kind \"run_frames\" has invalid status \"passed\""
+        ]
+      }
+    },
+    {
+      "id": "malformed-title-too-long",
+      "manifestPath": "reports/malformed-title-too-long/report.json",
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "test_report",
+        "tool": "test_report",
+        "runId": "malformed-title-too-long",
+        "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": null,
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": true,
+        "summary": {},
+        "warnings": []
+      },
+      "expected": {
+        "classification": "malformed",
+        "status": null,
+        "ok": null,
+        "warnings": ["reports/malformed-title-too-long/report.json: title exceeds 200 characters"]
+      }
+    },
+    {
+      "id": "malformed-unsafe-run-id",
+      "manifestPath": "reports/malformed-unsafe-run-id/report.json",
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "sid_compare",
+        "tool": "sid_compare",
+        "runId": "../escape",
+        "title": "Unsafe run id",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": null,
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": true,
+        "summary": {
+          "decision": "PASS"
+        },
+        "warnings": []
+      },
+      "expected": {
+        "classification": "malformed",
+        "status": null,
+        "ok": null,
+        "warnings": ["reports/malformed-unsafe-run-id/report.json: unsafe runId \"../escape\""]
+      }
+    },
+    {
+      "id": "malformed-missing-summary",
+      "manifestPath": "reports/malformed-missing-summary/report.json",
+      "manifest": {
+        "schemaVersion": 1,
+        "kind": "sid_compare",
+        "tool": "sid_compare",
+        "runId": "malformed-missing-summary",
+        "title": "Missing summary",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "4.0.0",
+        "build": null,
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "status": "completed",
+        "ok": true,
+        "warnings": []
+      },
+      "expected": {
+        "classification": "malformed",
+        "status": null,
+        "ok": null,
+        "warnings": [
+          "reports/malformed-missing-summary/report.json: missing required core field \"summary\""
+        ]
+      }
+    },
+    {
+      "id": "legacy-test_report-v3-writer",
+      "manifestPath": "reports/legacy-test-v3-001/report.json",
+      "bundleFiles": ["report.json", "report.html"],
+      "legacyStatus": null,
+      "shapeProvenance": "v3-writer",
+      "manifest": {
+        "schemaVersion": 1,
+        "runId": "legacy-test-v3-001",
+        "title": "Legacy test report v3 writer shape",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "serverVersion": "3.0.0",
+        "build": {
+          "primary": null,
+          "list": []
+        },
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "results": [
+          {
+            "tool": "assert_memory",
+            "timestamp": "2026-12-29T00:00:00.000Z",
+            "build": null,
+            "ok": true,
+            "summary": "Asserted $d020 = 0.",
+            "warnings": [],
+            "evidenceRefs": []
+          }
+        ],
+        "summary": {
+          "total": 1,
+          "pass": 1,
+          "fail": 0,
+          "warn": 0
+        },
+        "artifacts": {
+          "html": "reports/legacy-test-v3-001/report.html",
+          "json": "reports/legacy-test-v3-001/report.json",
+          "assetsDir": "reports/legacy-test-v3-001/assets",
+          "startedAt": "2026-12-29T00:00:00.000Z",
+          "images": [],
+          "warnings": []
+        }
+      },
+      "expected": {
+        "classification": "test_report",
+        "status": "failed",
+        "ok": false,
+        "warnings": []
+      }
+    },
+    {
+      "id": "legacy-gameplay-v3-writer-pass",
+      "manifestPath": "reports/legacy-gameplay-v3-pass-001/report.json",
+      "bundleFiles": ["report.json"],
+      "legacyStatus": null,
+      "shapeProvenance": "v3-writer",
+      "manifest": {
+        "schemaVersion": 1,
+        "tool": "gameplay_test",
+        "runId": "legacy-gameplay-v3-pass-001",
+        "createdAt": "2026-12-29T00:00:00.000Z",
+        "build": {
+          "schemaVersion": 1,
+          "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
+          "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+          "prgBytes": 38,
+          "loadAddress": 2049,
+          "payloadLength": 36,
+          "entryFile": "main.asm",
+          "machine": "c64",
+          "toolchain": "64tass",
+          "entryAddress": 2064,
+          "createdAt": "2026-12-29T00:00:00.000Z",
+          "serverVersion": "3.0.0"
+        },
+        "serverVersion": "3.0.0",
+        "target": "isolated",
+        "machine": "c64",
+        "videoStandard": "PAL",
+        "ok": true,
+        "scenario": {
+          "name": "legacy-pass",
+          "stepsTotal": 1,
+          "stepsPassed": 1,
+          "stepsFailed": 0,
+          "stepsSkipped": 0
+        },
+        "framesAdvanced": 60,
+        "hostDurationMs": 1234,
+        "evidence": {
+          "screenshots": [],
+          "diffs": [],
+          "traces": [],
+          "memoryDumps": []
+        },
+        "warnings": [],
+        "imagesOmitted": false,
+        "reportCachePath": "reports/legacy-gameplay-v3-pass-001/report.json",
+        "reportPath": "reports/legacy-gameplay-v3-pass-001/report.json"
+      },
+      "expected": {
+        "classification": "gameplay_test",
+        "status": "completed",
+        "ok": true,
+        "warnings": []
+      }
+    }
+  ]
+}

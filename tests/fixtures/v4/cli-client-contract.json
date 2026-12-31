@@ -1,0 +1,191 @@
+{
+  "provenance": "Task 4 portable CLI/client contract fixture; observations come from the existing built standalone output at /home/adminnna/Documents/commodore-mcp (untouched HEAD 341caac, VERSION 3.0.0) probed with isolated temporary HOME/XDG and project directories under /tmp/opencode. Fixed v4 ruling is from docs/ROADMAP_V4.md §0.7, §2.4, §10.1, §10.3 and §10.4.",
+  "observed": {
+    "standalone": {
+      "head": "341caac",
+      "versionFile": "3.0.0",
+      "packageVersion": "3.0.0",
+      "version": {
+        "stdout": "3.0.0\n",
+        "stderr": "",
+        "exitCode": 0
+      },
+      "help": {
+        "exitCode": 0,
+        "lineCount": 89,
+        "contains": [
+          "--project",
+          "--entry",
+          "--toolchain",
+          "--machine",
+          "--headless",
+          "--windowed",
+          "--verbose",
+          "--read-only",
+          "--project-write",
+          "--agent",
+          "--artifact-dir",
+          "--emulator-control",
+          "--full",
+          "--help",
+          "--version"
+        ]
+      },
+      "serveWithoutProject": {
+        "stderr": "The serve command requires --project <dir>.\n",
+        "exitCode": 1
+      },
+      "unknownOption": {
+        "stderr": "Unknown option \"--bogus\"; run --help for the supported flags.\n",
+        "exitCode": 1
+      }
+    },
+    "mcpInitialize": {
+      "protocolVersion": "2025-06-18",
+      "capabilities": {
+        "tools": { "listChanged": false },
+        "resources": { "subscribe": false, "listChanged": false }
+      },
+      "serverInfo": {
+        "name": "commodore-studio",
+        "version": "3.0.0"
+      },
+      "instructions": "Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore Studio."
+    },
+    "toolsList": {
+      "shape": {
+        "toolKeys": ["name", "description", "inputSchema"],
+        "forbiddenToolKeys": ["permission", "parse", "execute"]
+      },
+      "maxDescriptionLength": 196,
+      "byProfile": {
+        "default": {
+          "flags": [],
+          "count": 27,
+          "unique": true,
+          "includes": ["project_list", "screenshot"],
+          "excludes": ["file_write", "run"]
+        },
+        "read-only": {
+          "flags": ["--read-only"],
+          "count": 27,
+          "unique": true,
+          "includes": ["project_list", "screenshot"],
+          "excludes": ["file_write", "run"]
+        },
+        "project-write": {
+          "flags": ["--project-write"],
+          "count": 28,
+          "unique": true,
+          "includes": ["file_write", "project_list"],
+          "excludes": ["run"]
+        },
+        "emulator-control": {
+          "flags": ["--emulator-control"],
+          "count": 50,
+          "unique": true,
+          "includes": ["run", "gameplay_test", "project_list", "screenshot"],
+          "excludes": ["file_write"]
+        },
+        "agent": {
+          "flags": ["--agent"],
+          "count": 54,
+          "unique": true,
+          "includes": ["run", "gameplay_test", "project_list", "screenshot"],
+          "excludes": ["file_write"]
+        },
+        "full": {
+          "flags": ["--full"],
+          "count": 55,
+          "unique": true,
+          "includes": ["file_write", "run", "gameplay_test", "project_list", "screenshot"],
+          "excludes": []
+        },
+        "full-read-only": {
+          "flags": ["--full", "--read-only"],
+          "count": 27,
+          "unique": true,
+          "includes": ["project_list", "screenshot"],
+          "excludes": ["file_write", "run"]
+        },
+        "agent-project-write": {
+          "flags": ["--agent", "--project-write"],
+          "count": 55,
+          "unique": true,
+          "includes": ["file_write", "run", "gameplay_test", "project_list", "screenshot"],
+          "excludes": []
+        }
+      }
+    },
+    "permissionFlags": {
+      "helpFlagLines": {
+        "--read-only": "Reset permissions to read only; clears earlier permission flags (the default).",
+        "--project-write": "Allow file_write and project exports of snapshots and audio.",
+        "--emulator-control": "Allow emulator control tools (run, input, capture, snapshots, cpu_profile and frame control).",
+        "--agent": "Enable emulator control and emulator writes (not project writes).",
+        "--full": "Allow read, write, emulator-control and emulator-write."
+      },
+      "semantics": {
+        "readOnlyClearsEarlierFlags": true,
+        "fullGrantsAll": true,
+        "agentGrantsEmulatorControlAndEmulatorWrite": true,
+        "agentGrantsProjectWrite": false
+      }
+    },
+    "cancellation": {
+      "replyText": "Run cancelled.",
+      "isError": true,
+      "afterToolResolves": true,
+      "queueWaitsForCleanup": true,
+      "disposeAbortsAll": true,
+      "responseSuppressed": false
+    }
+  },
+  "ruling": {
+    "noCliProtocolChangeInV4": true,
+    "statement": "v4 makes no CLI/client protocol contract change beyond the Task 36/37 tool surface and version updates plus documented flags: CLI commands, flag names and semantics, stdio newline-delimited JSON-RPC framing, initialize/tools/list shapes, and permission filtering stay unchanged; Task 36 increases the tool surface from 55 to 62 while version remains 3.0.0, and Task 37 changes the version from 3.0.0 to 4.0.0. The cancellation reply is preserved: after the aborted tool resolves the server returns a normal JSON-RPC result with isError:true and text Run cancelled., with no response suppression and queue waits for cleanup.",
+    "task36ToolSurface": {
+      "versionRemains": "3.0.0",
+      "fromToolCount": 55,
+      "toToolCount": 62,
+      "addedTools": [
+        "artifact",
+        "memory_checksum",
+        "memory_compare",
+        "run_frames",
+        "sid_compare",
+        "snapshot_fork",
+        "sprite_mux_check"
+      ],
+      "batchAllowlistFrom": 26,
+      "batchAllowlistTo": 28,
+      "batchAllowlistAdded": ["memory_checksum", "memory_compare"]
+    },
+    "task37Version": {
+      "from": "3.0.0",
+      "to": "4.0.0",
+      "affects": [
+        "CLI --version stdout and standalone VERSION/package.json/package-lock.json",
+        "MCP initialize result serverInfo.version",
+        "README/manual/extractor version sync and version-dependent fixtures",
+        "report manifest serverVersion examples after migration"
+      ]
+    },
+    "documentedFlagsUnchanged": [
+      "--project",
+      "--entry",
+      "--toolchain",
+      "--machine",
+      "--headless",
+      "--windowed",
+      "--verbose",
+      "--read-only",
+      "--project-write",
+      "--agent",
+      "--artifact-dir",
+      "--emulator-control",
+      "--full"
+    ],
+    "cancellationReply": "Run cancelled."
+  }
+}

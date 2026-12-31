@@ -2,26 +2,61 @@
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
-import { chmod, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { chmod, lstat, readFile, realpath, rm } from 'node:fs/promises'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { PNG } from 'pngjs'
 import type { ToolPermission } from '../../shared/ai'
 import type { BuildIdentity, BuildResult, FrameBudgetMarker, MachineId } from '../../shared/types'
-import { parseFrameBudgetMarker } from '../../shared/types'
+import {
+  parseFrameBudgetMarker,
+  type ActiveBudgetSpec,
+  type ActiveSubsystemSpec
+} from '../../shared/types'
 import { C64_PALETTE } from '../../shared/c64/palette'
 import { normaliseRegisters } from '../../shared/registers'
 import type { ArtifactStore } from './artifacts'
-import { evaluateAssertions, type MemoryAssertion } from './assertions'
-import { validateBuildIdentityObject, verifyBuildArtifact, readBuildManifest } from './buildStore'
-import { validateRegion, type Region } from './capture'
+import { evaluateAssertions, memoryAssertionLength, type MemoryAssertion } from './assertions'
+import { verifyBuildArtifact, readBuildManifest } from './buildStore'
+import type { Region } from './capture'
 import type { ViceRegisterMap } from './client'
+import type { WaitCondition, WaitForConditionResult, WaitRegister, WaitCompare } from './conditions'
 import {
-  validateWaitCondition,
-  type WaitCompare,
-  type WaitCondition,
-  type WaitForConditionResult,
-  type WaitRegister
-} from './conditions'
+  assertScenarioRuntimeStepLimit,
+  compileGameplayScenario,
+  isFatalScenarioFailure,
+  memoryHashFailureDetails,
+  normalizeScenarioRetryPolicy,
+  normalizeScenarioTimeoutMs,
+  normalizeScenarioVars,
+  validateSafeRegex,
+  type CompiledScenario,
+  type CompiledScenarioStep,
+  type ScenarioMemoryHashAssertion,
+  type ScenarioReadySpec,
+  type ScenarioResolvedBudget,
+  type ScenarioVars
+} from './scenarioCompiler'
+import {
+  analyzeActiveFrameBudget,
+  resolveActiveFrameBudgetConfig,
+  summarizeActiveVicDma,
+  type ActiveVicDmaEstimate
+} from './activeFrameBudget'
+import { computeChecksum } from './checksum'
+import {
+  computeVicDmaForBucket,
+  decodeVicDmaRegisters,
+  isBadlineEligible,
+  spriteDmaCyclesPerLine,
+  type VicDmaRegisters
+} from './rasterHeatmap'
+import {
+  readMemoryRangeWithSpace,
+  type MemorySpaceReader,
+  type MemorySpaceSelector
+} from './memorySpaces'
+import { executeWait, validateWaitRequest, type WaitExecutionResult } from './waits'
+import type { NormalizedWaitRequest, WaitHost } from './conditions'
 import {
   ViceControl,
   type JoystickOptions,
@@ -31,31 +66,32 @@ import {
   type TimingSnapshot
 } from './control'
 import { diffPng } from './diff'
+import { DEFAULT_CROP_MODE, type CropMetadata, type DisplayGeometry } from './display'
 import {
   DEFAULT_FRAME_BUDGET_FRAMES,
   DEFAULT_FRAME_BUDGET_WARMUP,
-  MAX_FRAME_BUDGET_CYCLES,
-  MAX_FRAME_BUDGET_FRAMES,
-  MAX_FRAME_BUDGET_RESERVED,
   MAX_FRAME_BUDGET_TIMEOUT_MS,
-  MAX_FRAME_BUDGET_WARMUP,
-  MIN_FRAME_BUDGET_CYCLES,
-  MIN_FRAME_BUDGET_FRAMES,
-  MIN_FRAME_BUDGET_WARMUP,
   resolveFrameBudgetMarker,
   runFrameBudget,
+  type FrameBudgetMarkerResolution,
   type FrameBudgetRequest,
   type FrameBudgetResult,
   type FrameBudgetSession
 } from './frameBudget'
 import {
-  MAX_KEYBOARD_MATRIX_FRAMES,
-  MAX_KEYBOARD_MATRIX_KEYS,
-  MAX_KEYBOARD_MATRIX_KEY_LENGTH,
-  keyboardMatrixCapability
-} from './keyboardMatrix'
+  deterministicReportHash,
+  generateRunId,
+  writeFlatReportBundle,
+  type ReportManifestCore,
+  type ReportStatus
+} from './reportManifest'
+import { createOwnedCheckpoint, deleteOwnedCheckpoint, supportsRunToEntry } from './checkpoints'
+import { artifactTempName, preflightProjectPath, writeProjectExport } from './projectExport'
+import { parseSnapshotManifest, type SnapshotManifest } from './snapshot'
+import { keyboardMatrixCapability, keyboardMatrixUnsupportedReason } from './keyboardMatrix'
 import { machineProfile, type VideoStandard } from './machineProfiles'
-import { parseProfileFlat, type ProfileRow } from './profiler'
+import { parseProfileWithAttribution, type ProfileRow } from './profiler'
+import { decodeLiveScreenText } from './screenDecoder'
 import { TEXT_MONITOR_UNAVAILABLE_MESSAGE, ViceSession, type StopInfo } from './session'
 import { SymbolIndex } from './symbols'
 import type { ExecutionTraceResult } from './trace'
@@ -84,61 +120,12 @@ export const DEFAULT_WAIT_FRAMES = 120
 export const MIN_JOYSTICK_FRAMES = 1
 export const MAX_JOYSTICK_FRAMES = 600
 
+export { validateSafeRegex } from './scenarioCompiler'
+export type { CompiledScenario, ScenarioSchemaVersion, ScenarioVars } from './scenarioCompiler'
+
 const FILE_MODE = 0o600
-const DIRECTORY_MODE = 0o700
 const MAX_FRAME_ADVANCE_CHUNK = 1000
-const CHECKPOINT_NAME_SUFFIXES = ['.vsf', '.json'] as const
-const SHA256_PATTERN = /^[0-9a-f]{64}$/
 const SAFE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-const SAFE_KEY_PATTERN = /^[A-Za-z0-9_=:+\-.*]+$/
-const MACHINES: ReadonlySet<string> = new Set(['c64', 'c128', 'vic20', 'pet', 'plus4'])
-const VIDEO_STANDARDS: ReadonlySet<string> = new Set(['PAL', 'NTSC'])
-const WAIT_COMPARES: ReadonlySet<string> = new Set([
-  'eq',
-  'ne',
-  'lt',
-  'lte',
-  'gt',
-  'gte',
-  'changed'
-])
-const WAIT_REGISTERS: ReadonlySet<string> = new Set(['A', 'X', 'Y', 'SP', 'PC', 'FL'])
-const RECURSIVE_OPS: ReadonlySet<string> = new Set([
-  'gameplay_test',
-  'batch_execute',
-  'test_report'
-])
-const STEP_OPS = [
-  'waitFrames',
-  'waitUntil',
-  'joystick',
-  'keyboard',
-  'capture',
-  'assert',
-  'assertUntil',
-  'checkpoint',
-  'restore',
-  'measure',
-  'endMeasure',
-  'label'
-] as const
-const SNAPSHOT_MANIFEST_KEYS = new Set([
-  'schema',
-  'name',
-  'file',
-  'bytes',
-  'sha256',
-  'createdAt',
-  'viceVersion',
-  'machine',
-  'model',
-  'videoStandard',
-  'projectDir',
-  'labels',
-  'build',
-  'loadingMethod',
-  'previousBuildId'
-])
 
 const EMULATOR_CONTROL_MESSAGE =
   'Gameplay test requires the emulator-control permission; start the server with --emulator-control or --agent.'
@@ -192,6 +179,8 @@ export interface GameplayMemoryAssertion extends MemoryAssertion {
   kind: 'memory'
 }
 
+export type GameplayMemoryHashAssertion = ScenarioMemoryHashAssertion
+
 export interface GameplayRegisterAssertion {
   kind: 'register'
   register: 'A' | 'X' | 'Y' | 'SP' | 'PC' | 'FL'
@@ -221,6 +210,7 @@ export interface GameplaySymbolAssertion {
 
 export type GameplayAssertion =
   | GameplayMemoryAssertion
+  | GameplayMemoryHashAssertion
   | GameplayRegisterAssertion
   | GameplayScreenTextAssertion
   | GameplayPixelAssertion
@@ -247,6 +237,9 @@ export type GameplayScenarioStep =
   | {
       op: 'waitUntil'
       condition: GameplayWaitCondition
+      conditions?: GameplayWaitCondition[]
+      mode?: 'all' | 'any'
+      minFrames?: number
       timeoutFrames: number
     }
   | {
@@ -276,6 +269,9 @@ export type GameplayScenarioStep =
   | {
       op: 'assertUntil'
       condition: GameplayWaitCondition
+      conditions?: GameplayWaitCondition[]
+      mode?: 'all' | 'any'
+      minFrames?: number
       timeoutFrames: number
       message?: string
     }
@@ -303,13 +299,25 @@ export interface GameplayScenario {
   steps: GameplayScenarioStep[]
 }
 
+export interface GameplayScenarioV2 {
+  schemaVersion: 2
+  name?: string
+  vars?: Record<string, boolean | number | string>
+  macros?: Record<string, unknown>
+  ready?: unknown
+  steps: unknown[]
+  [key: string]: unknown
+}
+
+export type GameplayScenarioInput = GameplayScenario | GameplayScenarioV2
+
 export interface GameplayTestRequest {
   name?: string
   target: GameplayTarget
   source?: GameplaySource
   buildId?: string
   snapshot?: string
-  scenario: GameplayScenario | string
+  scenario: GameplayScenarioInput | string
   maxFrames: number
   stopOnFailure: boolean
   resume: boolean
@@ -317,6 +325,10 @@ export interface GameplayTestRequest {
   includeImage?: boolean
   reportName?: string
   exportPath?: string
+  retry?: { maxAttempts: number; falseStopRetries: number }
+  timeoutMs?: number
+  vars?: ScenarioVars
+  compiledScenario?: CompiledScenario
 }
 
 export interface GameplaySkip {
@@ -324,12 +336,18 @@ export interface GameplaySkip {
   stepIndex: number
   op: string
   reason: string
+  sourcePointer?: string
+  callPointers?: string[]
 }
 
 export interface GameplayFailure {
   step: number
   stepIndex: number
   op: string
+  kind?: string
+  phase?: 'ready'
+  sourcePointer?: string
+  callPointers?: string[]
   message: string
   expected?: unknown
   actual?: unknown
@@ -348,6 +366,8 @@ export interface GameplayScreenshotEvidence {
   width: number
   height: number
   frame?: number
+  crop?: CropMetadata
+  display?: DisplayGeometry
 }
 
 export interface GameplayDiffEvidence {
@@ -419,13 +439,18 @@ export interface GameplayTestResult {
   machine: MachineId
   videoStandard: VideoStandard
   ok: boolean
+  status: 'completed' | 'failed' | 'timeout' | 'cancelled'
+  partial: boolean
   scenario: {
     name: string
+    schemaVersion?: 1 | 2
+    compiledSteps?: number
     stepsTotal: number
     stepsPassed: number
     stepsFailed: number
     stepsSkipped: number
     skipped?: GameplaySkip[]
+    retries?: number
   }
   framesAdvanced: number
   hostDurationMs: number
@@ -434,6 +459,11 @@ export interface GameplayTestResult {
   failure?: GameplayFailure
   failures?: GameplayFailure[]
   warnings: string[]
+  retries?: number
+  metadata?: {
+    warmupFrames: number
+    barrierFrameAdvanced: boolean
+  }
   reportPath?: string
   reportCachePath?: string
   exportPath?: string
@@ -450,27 +480,13 @@ export interface GameplayRunOutcome {
   inlineImages: GameplayInlineImage[]
 }
 
-export interface GameplaySnapshotManifest {
-  schema: 1
-  name: string
-  file: string
-  bytes: number
-  sha256: string
-  createdAt: string
-  viceVersion: string
-  machine: MachineId
-  videoStandard: VideoStandard
-  model?: string
-  projectDir?: string
-  build?: BuildIdentity
-  loadingMethod?: 'prg' | 'hot_reload'
-  previousBuildId?: string
-}
+export type GameplaySnapshotManifest = SnapshotManifest
 
 export interface GameplaySnapshotDescriptor {
   ref: string
   path: string
   manifest: GameplaySnapshotManifest
+  warnings?: string[]
 }
 
 export interface GameplayBackendContext {
@@ -498,7 +514,13 @@ export interface GameplayBackend {
     timeoutMs?: number
   ): Promise<{ framesAdvanced: number; to: TimingSnapshot }>
   joystick(options: JoystickOptions): Promise<JoystickResult>
-  captureScreenshot(region?: Region): Promise<{ png: Buffer; width: number; height: number }>
+  captureScreenshot(region?: Region): Promise<{
+    png: Buffer
+    width: number
+    height: number
+    crop?: CropMetadata
+    display?: DisplayGeometry
+  }>
   readMemory(start: number, end: number): Promise<Buffer>
   readIoMemory(start: number, end: number): Promise<Buffer>
   registers(): Promise<ViceRegisterMap>
@@ -515,6 +537,38 @@ export interface GameplayBackend {
   profileOff(): Promise<void>
   measureBudget(request: FrameBudgetRequest): Promise<FrameBudgetResult>
   keyboardAction?(action: 'down' | 'up' | 'release', keys: string[]): Promise<void>
+  /** Reset control epoch/frame/stopwatch after consuming an isolated entry stop. */
+  resetTimeline?(): Promise<void>
+  /** Monotonic lifecycle generation used by condition wait freshness fences. */
+  sessionGeneration?(): number
+  /** Read a memory range using the shared memory-space selector rules. */
+  readMemorySpace?(address: number, length: number, selector: MemorySpaceSelector): Promise<Buffer>
+  /** Optional full wait request path backed by shared wait semantics. */
+  waitScenarioConditions?(request: NormalizedWaitRequest): Promise<WaitExecutionResult>
+  /** True while an active budget measure window is collecting markers. */
+  isActiveBudgetWindowActive?(): boolean
+  /** Optional active-budget window hooks delegated to the shared engine/backend. */
+  startActiveBudgetWindow?(input: {
+    subsystems: ActiveSubsystemSpec[]
+    budgets: ActiveBudgetSpec[]
+    markerPolicy: 'strict' | 'tolerant'
+    perFrame: boolean
+    includeVicDmaEstimate: boolean
+  }): Promise<void>
+  finishActiveBudgetWindow?(input: { framesAdvanced: number }): Promise<{
+    events?: Array<{
+      subsystem: string
+      role: 'start' | 'end'
+      timestamp: { frame: number; line: number; cycle: number; cycles: number }
+    }>
+    dmaSamples?: Array<{
+      frame: number
+      registers?: VicDmaRegisters
+      failure?: string
+    }>
+    warnings?: string[]
+  }>
+  cancelActiveBudgetWindow?(): Promise<void>
 }
 
 export interface GameplayBackendHandle {
@@ -544,6 +598,7 @@ export interface GameplayTestDeps {
   serverVersion: string
   permissions: ReadonlySet<ToolPermission>
   configMarker?: FrameBudgetMarker
+  frameBudgetConfig?: unknown
   createSession?: () => ViceSession
   createBackend?: (
     context: GameplayBackendContext
@@ -553,13 +608,42 @@ export interface GameplayTestDeps {
   newId?: () => string
   wallTimeoutMs?: number
   cleanupGraceMs?: number
+  signal?: AbortSignal
 }
 
 class GameplayAbortError extends Error {
   readonly fatal = true
-  constructor(message: string) {
+  readonly kind: 'timeout' | 'cancelled' | 'maxFrames' | 'backend' | 'permissions'
+  constructor(
+    message: string,
+    kind: 'timeout' | 'cancelled' | 'maxFrames' | 'backend' | 'permissions' = 'backend'
+  ) {
     super(message)
     this.name = 'GameplayAbortError'
+    this.kind = kind
+  }
+}
+
+class GameplayWaitTimeoutSignal extends Error {
+  constructor() {
+    super('Scenario wait reached its frame timeout.')
+    this.name = 'GameplayWaitTimeoutSignal'
+  }
+}
+
+class GameplayScenarioFailureError extends Error {
+  readonly scenarioKind: string
+  constructor(scenarioKind: string, message: string) {
+    super(message)
+    this.name = 'GameplayScenarioFailureError'
+    this.scenarioKind = scenarioKind
+  }
+}
+
+class GameplayEvidenceBudgetError extends Error {
+  constructor() {
+    super('Failure evidence cleanup grace budget exhausted.')
+    this.name = 'GameplayEvidenceBudgetError'
   }
 }
 
@@ -578,11 +662,17 @@ interface ActiveMeasure {
   reason?: string
   startFrames: number
   startCycles: number
+  startTiming?: TimingSnapshot
   top?: number
   samples?: number
   changedSamples?: number
   maxActiveVoices?: number
   previousSid?: Buffer
+  activeBudget?: {
+    resolved: ScenarioResolvedBudget
+    windowStarted: boolean
+    markerSource: 'request' | 'project-config'
+  }
 }
 
 interface PendingProfileStart {
@@ -609,6 +699,13 @@ interface PendingCheckpointSave {
   lateCleanupScheduled: boolean
 }
 
+interface MemoryRange {
+  address: number
+  end: number
+  label?: string
+  selector?: MemorySpaceSelector
+}
+
 interface EvidenceImageEntry {
   path: string
   ref: string
@@ -619,14 +716,52 @@ interface EvidenceImageEntry {
   allowInline?: boolean
 }
 
-interface MemoryRange {
-  address: number
-  end: number
-  label?: string
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const GAMEPLAY_REPORT_HASH_EXCLUDED_KEYS = new Set([
+  'hostDurationMs',
+  'reportCachePath',
+  'reportPath',
+  'exportPath',
+  'deterministicHash'
+])
+
+function stableGameplayReportProjection(value: unknown, key?: string): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => stableGameplayReportProjection(entry))
+  }
+  if (isRecord(value)) {
+    const projected: Record<string, unknown> = {}
+    for (const [entryKey, entryValue] of Object.entries(value)) {
+      if (GAMEPLAY_REPORT_HASH_EXCLUDED_KEYS.has(entryKey)) continue
+      projected[entryKey] = stableGameplayReportProjection(entryValue, entryKey)
+    }
+    return projected
+  }
+  if (typeof value === 'string' && (key === 'path' || key === 'ref')) {
+    const normalized = value.replace(/\\/g, '/')
+    const assetsMarker = '/assets/'
+    const assetsIndex = normalized.lastIndexOf(assetsMarker)
+    if (assetsIndex >= 0) {
+      return `assets/${normalized.slice(assetsIndex + assetsMarker.length)}`
+    }
+    if (key === 'path' && (normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized))) {
+      const parts = normalized.split('/')
+      return `assets/${parts[parts.length - 1] ?? ''}`
+    }
+  }
+  return value
+}
+
+/**
+ * Deterministic gameplay report hash over a stable projection of the report:
+ * host timing, local report paths, hash itself and run-specific asset roots are
+ * excluded/normalized so identical runs in different temp roots hash the same.
+ */
+export function gameplayReportDeterministicHash(report: unknown): string {
+  return deterministicReportHash(stableGameplayReportProjection(report))
 }
 
 function errorMessage(error: unknown): string {
@@ -783,1230 +918,88 @@ async function assertNoSymlinkPath(base: string, target: string, label: string):
   }
 }
 
-type RegexCharRange = readonly [number, number]
+export { decodeScreenCodes } from './screenDecoder'
 
-const REGEX_MAX_BOUNDED_REPEAT = 1000
-const REGEX_MAX_VARIABLE_QUANTIFIERS = 8
-const REGEX_DIGIT_RANGES: readonly RegexCharRange[] = [[0x30, 0x39]]
-const REGEX_WORD_RANGES: readonly RegexCharRange[] = [
-  [0x30, 0x39],
-  [0x41, 0x5a],
-  [0x5f, 0x5f],
-  [0x61, 0x7a]
-]
-const REGEX_SPACE_RANGES: readonly RegexCharRange[] = [
-  [0x09, 0x0d],
-  [0x20, 0x20],
-  [0xa0, 0xa0],
-  [0x1680, 0x1680],
-  [0x2000, 0x200a],
-  [0x2028, 0x2029],
-  [0x202f, 0x202f],
-  [0x205f, 0x205f],
-  [0x3000, 0x3000],
-  [0xfeff, 0xfeff]
-]
-const REGEX_DOT_RANGES: readonly RegexCharRange[] = [
-  [0x00, 0x09],
-  [0x0b, 0x0c],
-  [0x0e, 0x2027],
-  [0x202a, 0xffff]
-]
-
-function normaliseRegexRanges(ranges: readonly RegexCharRange[]): RegexCharRange[] {
-  const sorted = ranges
-    .filter(([low, high]) => high >= low)
-    .map(([low, high]): [number, number] => [low, high])
-    .sort((left, right) => left[0] - right[0] || left[1] - right[1])
-  const merged: Array<[number, number]> = []
-  for (const [low, high] of sorted) {
-    const last = merged[merged.length - 1]
-    if (last !== undefined && low <= last[1] + 1) {
-      if (high > last[1]) last[1] = high
-    } else {
-      merged.push([low, high])
-    }
-  }
-  return merged
-}
-
-function complementRegexRanges(ranges: readonly RegexCharRange[]): RegexCharRange[] {
-  const normalised = normaliseRegexRanges(ranges)
-  const result: RegexCharRange[] = []
-  let next = 0
-  for (const [low, high] of normalised) {
-    if (low > next) result.push([next, low - 1])
-    next = Math.max(next, high + 1)
-  }
-  if (next <= 0xffff) result.push([next, 0xffff])
-  return result
-}
-
-function regexRangesIntersect(
-  left: readonly RegexCharRange[],
-  right: readonly RegexCharRange[]
-): boolean {
-  let i = 0
-  let j = 0
-  while (i < left.length && j < right.length) {
-    const [leftLow, leftHigh] = left[i] as RegexCharRange
-    const [rightLow, rightHigh] = right[j] as RegexCharRange
-    if (leftHigh < rightLow) i += 1
-    else if (rightHigh < leftLow) j += 1
-    else return true
-  }
-  return false
-}
-
-/**
- * Validate a user-supplied regular expression against a deliberately small,
- * provably backtracking-safe subset for bounded screen text. Supported syntax:
- * literals, `.`, anchors `^ $ \b \B`, character classes/ranges, escapes
- * `\d \D \w \W \s \S \n \r \t \f \v` and escaped punctuation, plain and
- * non-capturing groups, and quantifiers `* + ? {m} {m,n} {m,}` (optional lazy
- * `?`). Alternation, lookaround/named groups, backreferences, inline flags and
- * nested quantifiers are rejected. Bounded repeats are capped at 1000. At most
- * 8 variable-width quantifiers are allowed, and every pair of variable-width
- * quantifiers must have disjoint character sets (so `.*.*`, `a*a*` and
- * `.*a.*` are rejected while ordered non-overlapping patterns such as
- * `\d+\s+[A-Z]+` are allowed). Exact `{m}` repeats are deterministic. These
- * restrictions leave no ambiguous branching path for exponential backtracking
- * on the fixed 1000-character screen sample.
- */
-export function validateSafeRegex(pattern: string): RegExp {
-  if (
-    typeof pattern !== 'string' ||
-    pattern.length === 0 ||
-    pattern.length > MAX_SCREEN_TEXT_REGEX_LENGTH
-  ) {
-    throw new Error(
-      `Gameplay screenText regex must be a non-empty string of at most ${MAX_SCREEN_TEXT_REGEX_LENGTH} characters.`
-    )
-  }
-  if (/[\0\r\n]/.test(pattern)) {
-    throw new Error('Gameplay screenText regex must not contain NUL or newline characters.')
-  }
-
-  const unsafe = (detail: string): never => {
-    throw new Error(
-      `Gameplay screenText regex uses an unsafe ${detail} that could cause catastrophic backtracking (ReDoS); simplify it to the documented safe subset.`
-    )
-  }
-
-  interface ParsedAtom {
-    ranges: readonly RegexCharRange[]
-    consuming: boolean
-    anchor: boolean
-    quantifiable: boolean
-    groupHasQuantifier: boolean
-  }
-
-  interface ParsedSequence {
-    ranges: readonly RegexCharRange[]
-    consuming: boolean
-    hasQuantifier: boolean
-  }
-
-  const variableQuantifiers: Array<{ ranges: readonly RegexCharRange[] }> = []
-  let index = 0
-
-  const parseEscape = (
-    inClass: boolean
-  ): { ranges?: readonly RegexCharRange[]; anchor?: boolean } => {
-    if (index >= pattern.length) {
-      throw new Error('Gameplay screenText regex ends with a dangling escape.')
-    }
-    const escaped = pattern[index] as string
-    index += 1
-    if (/[1-9]/.test(escaped)) {
-      throw new Error('Gameplay screenText regex must not use backreferences.')
-    }
-    if (escaped === '0') {
-      throw new Error('Gameplay screenText regex must not use octal or backreference escapes.')
-    }
-    if (escaped === 'd') return { ranges: REGEX_DIGIT_RANGES }
-    if (escaped === 'D') return { ranges: complementRegexRanges(REGEX_DIGIT_RANGES) }
-    if (escaped === 'w') return { ranges: REGEX_WORD_RANGES }
-    if (escaped === 'W') return { ranges: complementRegexRanges(REGEX_WORD_RANGES) }
-    if (escaped === 's') return { ranges: REGEX_SPACE_RANGES }
-    if (escaped === 'S') return { ranges: complementRegexRanges(REGEX_SPACE_RANGES) }
-    if (escaped === 'b' || escaped === 'B') {
-      if (!inClass) return { anchor: true }
-      if (escaped === 'b') return { ranges: [[0x08, 0x08]] }
-      throw new Error('Gameplay screenText regex has an unsupported escape "\\B" in a class.')
-    }
-    const control: Record<string, number> = {
-      n: 0x0a,
-      r: 0x0d,
-      t: 0x09,
-      f: 0x0c,
-      v: 0x0b
-    }
-    if (control[escaped] !== undefined) {
-      const code = control[escaped] as number
-      return { ranges: [[code, code]] }
-    }
-    if (/[A-Za-z]/.test(escaped)) {
-      throw new Error(
-        `Gameplay screenText regex escape "\\${escaped}" is not supported by the safe subset.`
-      )
-    }
-    const code = escaped.charCodeAt(0)
-    return { ranges: [[code, code]] }
-  }
-
-  const parseQuantifier = (): { exact: boolean } => {
-    const char = pattern[index] as string
-    let min: number
-    let max: number | null
-    if (char === '*') {
-      index += 1
-      min = 0
-      max = null
-    } else if (char === '+') {
-      index += 1
-      min = 1
-      max = null
-    } else if (char === '?') {
-      index += 1
-      min = 0
-      max = 1
-    } else {
-      const match = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(index))
-      if (!match) {
-        throw new Error(
-          'Gameplay screenText regex brace is not a valid bounded quantifier; escape a literal brace.'
-        )
-      }
-      min = Number.parseInt(match[1] ?? '', 10)
-      if (match[2] === undefined) {
-        max = min
-      } else if (match[2] === '') {
-        max = null
-      } else {
-        max = Number.parseInt(match[2], 10)
-      }
-      if (
-        !Number.isFinite(min) ||
-        min > REGEX_MAX_BOUNDED_REPEAT ||
-        (max !== null && (!Number.isFinite(max) || max > REGEX_MAX_BOUNDED_REPEAT))
-      ) {
-        throw new Error(
-          `Gameplay screenText regex bounded repeats must be ${REGEX_MAX_BOUNDED_REPEAT} or less to stay bounded.`
-        )
-      }
-      if (max !== null && max < min) {
-        throw new Error(
-          'Gameplay screenText regex has a repetition range whose maximum is below its minimum.'
-        )
-      }
-      index += match[0].length
-    }
-    // Optional lazy modifier; it does not add another quantifier.
-    if (pattern[index] === '?') index += 1
-    return { exact: max !== null && max === min }
-  }
-
-  const parseCharacterClass = (): ParsedAtom => {
-    index += 1
-    let negate = false
-    if (pattern[index] === '^') {
-      negate = true
-      index += 1
-    }
-    const ranges: RegexCharRange[] = []
-    let first = true
-    let closed = false
-    while (index < pattern.length) {
-      if (pattern[index] === ']') {
-        if (first) {
-          throw new Error(
-            'Gameplay screenText regex character class must contain a character before "]"; escape a literal "]".'
-          )
-        }
-        index += 1
-        closed = true
-        break
-      }
-      first = false
-      let single: number | undefined
-      let tokenRanges: readonly RegexCharRange[]
-      if (pattern[index] === '\\') {
-        index += 1
-        const escaped = parseEscape(true)
-        if (escaped.anchor || escaped.ranges === undefined) {
-          throw new Error('Gameplay screenText regex has an unsupported character class escape.')
-        }
-        tokenRanges = escaped.ranges
-        if (tokenRanges.length === 1 && tokenRanges[0]![0] === tokenRanges[0]![1]) {
-          single = tokenRanges[0]![0]
-        }
-      } else {
-        const code = pattern.charCodeAt(index)
-        index += 1
-        single = code
-        tokenRanges = [[code, code]]
-      }
-      if (index < pattern.length && pattern[index] === '-' && pattern[index + 1] !== ']') {
-        if (single === undefined) {
-          throw new Error(
-            'Gameplay screenText regex character class range must start with a single character.'
-          )
-        }
-        index += 1
-        let end: number
-        if (pattern[index] === '\\') {
-          index += 1
-          const escaped = parseEscape(true)
-          if (
-            escaped.anchor ||
-            escaped.ranges === undefined ||
-            escaped.ranges.length !== 1 ||
-            escaped.ranges[0]![0] !== escaped.ranges[0]![1]
-          ) {
-            throw new Error(
-              'Gameplay screenText regex character class range must end with a single character.'
-            )
-          }
-          end = escaped.ranges[0]![0]
-        } else {
-          if (index >= pattern.length) {
-            throw new Error('Gameplay screenText regex has an unterminated character class.')
-          }
-          end = pattern.charCodeAt(index)
-          index += 1
-        }
-        if (end < single) {
-          throw new Error('Gameplay screenText regex character class range is out of order.')
-        }
-        ranges.push([single, end])
-      } else {
-        ranges.push(...tokenRanges)
-      }
-    }
-    if (!closed) {
-      throw new Error('Gameplay screenText regex has an unterminated character class.')
-    }
-    const resolved = negate ? complementRegexRanges(ranges) : normaliseRegexRanges(ranges)
-    return {
-      ranges: resolved,
-      consuming: resolved.length > 0,
-      anchor: false,
-      quantifiable: true,
-      groupHasQuantifier: false
-    }
-  }
-
-  const parseAtom = (inGroup: boolean): ParsedAtom => {
-    const char = pattern[index] as string
-    if (char === '*' || char === '+' || char === '?' || char === '{') {
-      throw new Error('Gameplay screenText regex has a quantifier with no single preceding atom.')
-    }
-    if (char === '^' || char === '$') {
-      index += 1
-      return {
-        ranges: [],
-        consuming: false,
-        anchor: true,
-        quantifiable: false,
-        groupHasQuantifier: false
-      }
-    }
-    if (char === '\\') {
-      index += 1
-      const escaped = parseEscape(false)
-      if (escaped.anchor) {
-        return {
-          ranges: [],
-          consuming: false,
-          anchor: true,
-          quantifiable: false,
-          groupHasQuantifier: false
-        }
-      }
-      const ranges = escaped.ranges ?? []
-      return {
-        ranges,
-        consuming: ranges.length > 0,
-        anchor: false,
-        quantifiable: true,
-        groupHasQuantifier: false
-      }
-    }
-    if (char === '[') return parseCharacterClass()
-    if (char === '.') {
-      index += 1
-      return {
-        ranges: REGEX_DOT_RANGES,
-        consuming: true,
-        anchor: false,
-        quantifiable: true,
-        groupHasQuantifier: false
-      }
-    }
-    if (char === '(') {
-      index += 1
-      if (pattern[index] === '?') {
-        if (pattern[index + 1] !== ':') {
-          throw new Error(
-            'Gameplay screenText regex only supports plain and non-capturing groups; lookaround and named groups are not allowed.'
-          )
-        }
-        index += 2
-      }
-      const body = parseSequence(true)
-      if (pattern[index] !== ')') {
-        throw new Error('Gameplay screenText regex has an unclosed group.')
-      }
-      index += 1
-      return {
-        ranges: body.ranges,
-        consuming: body.consuming,
-        anchor: false,
-        quantifiable: true,
-        groupHasQuantifier: body.hasQuantifier
-      }
-    }
-    if (char === '|') {
-      unsafe('alternation')
-    }
-    if (char === ')' && !inGroup) {
-      throw new Error('Gameplay screenText regex has an unmatched closing parenthesis.')
-    }
-    index += 1
-    const code = char.charCodeAt(0)
-    return {
-      ranges: [[code, code]],
-      consuming: true,
-      anchor: false,
-      quantifiable: true,
-      groupHasQuantifier: false
-    }
-  }
-
-  function parseSequence(inGroup: boolean): ParsedSequence {
-    let hasQuantifier = false
-    let consuming = false
-    const ranges: RegexCharRange[] = []
-    for (;;) {
-      if (index >= pattern.length) {
-        if (inGroup) throw new Error('Gameplay screenText regex has an unclosed group.')
-        break
-      }
-      const char = pattern[index] as string
-      if (char === ')') {
-        if (!inGroup) {
-          throw new Error('Gameplay screenText regex has an unmatched closing parenthesis.')
-        }
-        break
-      }
-      if (char === '|') unsafe('alternation')
-      const atom = parseAtom(inGroup)
-      const next = pattern[index]
-      if (next === '*' || next === '+' || next === '?' || next === '{') {
-        if (!atom.quantifiable) {
-          throw new Error('Gameplay screenText regex cannot quantify an anchor.')
-        }
-        if (atom.anchor || !atom.consuming) {
-          throw new Error('Gameplay screenText regex cannot quantify an empty atom.')
-        }
-        if (atom.groupHasQuantifier) unsafe('nested quantifier')
-        const quantifier = parseQuantifier()
-        hasQuantifier = true
-        if (!quantifier.exact) {
-          if (variableQuantifiers.length >= REGEX_MAX_VARIABLE_QUANTIFIERS) {
-            throw new Error(
-              `Gameplay screenText regex uses more than ${REGEX_MAX_VARIABLE_QUANTIFIERS} variable quantifiers; simplify it to the safe subset.`
-            )
-          }
-          variableQuantifiers.push({ ranges: atom.ranges })
-        }
-      }
-      if (!atom.anchor) {
-        consuming = true
-        ranges.push(...atom.ranges)
-      }
-    }
-    return {
-      ranges: normaliseRegexRanges(ranges),
-      consuming,
-      hasQuantifier
-    }
-  }
-
-  parseSequence(false)
-  if (index !== pattern.length) {
-    throw new Error('Gameplay screenText regex is invalid.')
-  }
-  for (let left = 0; left < variableQuantifiers.length; left += 1) {
-    for (let right = left + 1; right < variableQuantifiers.length; right += 1) {
-      if (
-        regexRangesIntersect(variableQuantifiers[left]!.ranges, variableQuantifiers[right]!.ranges)
-      ) {
-        unsafe('set of overlapping quantifiers')
-      }
-    }
-  }
-  try {
-    return new RegExp(pattern)
-  } catch (error) {
-    throw new Error(`Gameplay screenText regex is invalid: ${sentence(errorMessage(error))}`, {
-      cause: error
-    })
-  }
-}
-
-export function decodeScreenCodes(bytes: Uint8Array): string {
-  const lines: string[] = []
-  for (let row = 0; row < 25; row += 1) {
-    let line = ''
-    for (let column = 0; column < 40; column += 1) {
-      const index = row * 40 + column
-      const code = index < bytes.length ? (bytes[index] ?? 0) : 32
-      let char = ' '
-      if (code === 0) char = '@'
-      else if (code <= 26) char = String.fromCharCode(0x40 + code)
-      else if (code === 27) char = '['
-      else if (code === 28) char = '£'
-      else if (code === 29) char = ']'
-      else if (code === 30) char = '^'
-      else if (code === 31) char = '_'
-      else if (code >= 32 && code <= 63) char = String.fromCharCode(code)
-      else if (code === 64) char = '@'
-      else if (code >= 65 && code <= 90) char = String.fromCharCode(code + 32)
-      else if (code === 91) char = '['
-      else if (code === 92) char = '£'
-      else if (code === 93) char = ']'
-      else if (code === 94) char = '^'
-      else if (code === 95) char = '_'
-      line += char
-    }
-    lines.push(line.replace(/\s+$/, ''))
-  }
-  return lines.join('\n')
-}
-
-function normalizeWaitCondition(raw: unknown, label: string): GameplayWaitCondition {
-  if (!isRecord(raw)) throw new Error(`${label} must be an object.`)
-  const type = raw.type
-  if (type === 'memory') {
-    rejectUnknown(raw, ['type', 'address', 'size', 'compare', 'value'], label)
-    const address = requireInteger(raw.address, `${label} address`, 0, 0xffff)
-    if (raw.size !== 1 && raw.size !== 2) {
-      throw new Error(`${label} size must be 1 or 2.`)
-    }
-    const compare = raw.compare
-    if (typeof compare !== 'string' || !WAIT_COMPARES.has(compare)) {
-      throw new Error(`${label} compare must be eq, ne, lt, lte, gt, gte or changed.`)
-    }
-    const condition: GameplayWaitCondition = {
-      type: 'memory',
-      address,
-      size: raw.size,
-      compare: compare as WaitCompare,
-      ...(raw.value !== undefined
-        ? {
-            value: requireInteger(raw.value, `${label} value`, 0, raw.size === 1 ? 0xff : 0xffff)
-          }
-        : {})
-    }
-    try {
-      validateWaitCondition(condition)
-    } catch (error) {
-      throw wrappedError(error)
-    }
-    return condition
-  }
-  if (type === 'register') {
-    rejectUnknown(raw, ['type', 'register', 'compare', 'value'], label)
-    const register = raw.register
-    if (typeof register !== 'string' || !WAIT_REGISTERS.has(register)) {
-      throw new Error(`${label} register must be one of A, X, Y, SP, PC or FL.`)
-    }
-    const compare = raw.compare
-    if (typeof compare !== 'string' || !WAIT_COMPARES.has(compare)) {
-      throw new Error(`${label} compare must be eq, ne, lt, lte, gt, gte or changed.`)
-    }
-    const condition: GameplayWaitCondition = {
-      type: 'register',
-      register: register as WaitRegister,
-      compare: compare as WaitCompare,
-      ...(raw.value !== undefined
-        ? {
-            value: requireInteger(raw.value, `${label} value`, 0, register === 'PC' ? 0xffff : 0xff)
-          }
-        : {})
-    }
-    try {
-      validateWaitCondition(condition)
-    } catch (error) {
-      throw wrappedError(error)
-    }
-    return condition
-  }
-  if (type === 'raster') {
-    rejectUnknown(raw, ['type', 'line', 'cycle'], label)
-    const condition: GameplayWaitCondition = {
-      type: 'raster',
-      line: requireInteger(raw.line, `${label} line`, 0, 0xffff),
-      ...(raw.cycle !== undefined
-        ? { cycle: requireInteger(raw.cycle, `${label} cycle`, 0, 0xffff) }
-        : {})
-    }
-    try {
-      validateWaitCondition(condition)
-    } catch (error) {
-      throw wrappedError(error)
-    }
-    return condition
-  }
-  if (type === 'frame') {
-    rejectUnknown(raw, ['type', 'frame'], label)
-    const condition: GameplayWaitCondition = {
-      type: 'frame',
-      frame: requireInteger(raw.frame, `${label} frame`, 0, Number.MAX_SAFE_INTEGER)
-    }
-    return condition
-  }
-  if (type === 'expression') {
-    rejectUnknown(raw, ['type', 'expression'], label)
-    if (
-      typeof raw.expression !== 'string' ||
-      raw.expression.trim().length === 0 ||
-      raw.expression.length > 255
-    ) {
-      throw new Error(`${label} expression must be a non-empty string of at most 255 characters.`)
-    }
-    const condition: GameplayWaitCondition = { type: 'expression', expression: raw.expression }
-    try {
-      validateWaitCondition(condition)
-    } catch (error) {
-      throw wrappedError(error)
-    }
-    return condition
-  }
-  throw new Error(`${label} type must be memory, register, raster, frame or expression.`)
-}
-
-function normalizeAssertion(raw: unknown, label: string): GameplayAssertion {
-  if (!isRecord(raw)) throw new Error(`${label} must be an object.`)
-  const kind = raw.kind
-  if (kind === 'memory') {
-    rejectUnknown(raw, ['kind', 'address', 'expected', 'mask', 'compare'], label)
-    const address = requireInteger(raw.address, `${label} address`, 0, 0xffff)
-    const expectedRaw = raw.expected
-    let expected: number | number[]
-    if (Array.isArray(expectedRaw)) {
-      if (expectedRaw.length < 1 || expectedRaw.length > 4096) {
-        throw new Error(`${label} expected sequence must contain 1 to 4096 bytes.`)
-      }
-      expected = expectedRaw.map((entry, index) =>
-        requireInteger(entry, `${label} expected[${index}]`, 0, 0xff)
-      )
-    } else {
-      expected = requireInteger(expectedRaw, `${label} expected`, 0, 0xff)
-    }
-    const mask =
-      raw.mask !== undefined ? requireInteger(raw.mask, `${label} mask`, 0, 0xff) : undefined
-    const compare = raw.compare === undefined ? 'eq' : raw.compare
-    if (compare !== 'eq' && compare !== 'ne') {
-      throw new Error(`${label} compare must be eq or ne.`)
-    }
-    if (Array.isArray(expected) && mask !== undefined) {
-      throw new Error(
-        `${label} cannot use mask with an expected sequence; mask one byte at a time.`
-      )
-    }
-    const length = Array.isArray(expected) ? expected.length : 1
-    if (address + length - 1 > 0xffff) {
-      throw new Error(`${label} memory assertion exceeds $ffff; move the address or shorten it.`)
-    }
-    return {
-      kind: 'memory',
-      address,
-      expected,
-      ...(mask !== undefined ? { mask } : {}),
-      ...(compare !== 'eq' ? { compare } : {})
-    }
-  }
-  if (kind === 'register') {
-    rejectUnknown(raw, ['kind', 'register', 'compare', 'value'], label)
-    const register = raw.register
-    if (typeof register !== 'string' || !['A', 'X', 'Y', 'SP', 'PC', 'FL'].includes(register)) {
-      throw new Error(`${label} register must be one of A, X, Y, SP, PC or FL.`)
-    }
-    if (raw.compare !== 'eq' && raw.compare !== 'ne') {
-      throw new Error(`${label} compare must be eq or ne.`)
-    }
-    const value = requireInteger(raw.value, `${label} value`, 0, register === 'PC' ? 0xffff : 0xff)
-    return {
-      kind: 'register',
-      register: register as GameplayRegisterAssertion['register'],
-      compare: raw.compare,
-      value
-    }
-  }
-  if (kind === 'screenText') {
-    rejectUnknown(raw, ['kind', 'contains', 'regex'], label)
-    const contains =
-      raw.contains !== undefined
-        ? requireString(raw.contains, `${label} contains`, MAX_SCREEN_TEXT_CONTAINS_LENGTH)
-        : undefined
-    const regex =
-      raw.regex !== undefined
-        ? requireString(raw.regex, `${label} regex`, MAX_SCREEN_TEXT_REGEX_LENGTH)
-        : undefined
-    if (contains === undefined && regex === undefined) {
-      throw new Error(`${label} screenText requires contains or regex.`)
-    }
-    if (regex !== undefined) validateSafeRegex(regex)
-    return {
-      kind: 'screenText',
-      ...(contains !== undefined ? { contains } : {}),
-      ...(regex !== undefined ? { regex } : {})
-    }
-  }
-  if (kind === 'pixel') {
-    rejectUnknown(raw, ['kind', 'x', 'y', 'color'], label)
-    return {
-      kind: 'pixel',
-      x: requireInteger(raw.x, `${label} x`, 0, 319),
-      y: requireInteger(raw.y, `${label} y`, 0, 199),
-      color: requireInteger(raw.color, `${label} color`, 0, 15)
-    }
-  }
-  if (kind === 'symbol') {
-    rejectUnknown(raw, ['kind', 'symbol', 'compare', 'value'], label)
-    if (
-      typeof raw.symbol !== 'string' ||
-      raw.symbol.trim().length === 0 ||
-      raw.symbol.length > 128 ||
-      /[\0\r\n]/.test(raw.symbol)
-    ) {
-      throw new Error(
-        `${label} symbol must be a non-empty single-line name of at most 128 characters.`
-      )
-    }
-    if (raw.compare !== 'eq' && raw.compare !== 'ne') {
-      throw new Error(`${label} compare must be eq or ne.`)
-    }
-    return {
-      kind: 'symbol',
-      symbol: raw.symbol,
-      compare: raw.compare,
-      value: requireInteger(raw.value, `${label} value`, 0, 0xffff)
-    }
-  }
-  throw new Error(`${label} kind must be memory, register, screenText, pixel or symbol.`)
-}
-
-function normalizeRegion(raw: unknown, label: string): Region {
-  if (!isRecord(raw)) throw new Error(`${label} must be an object.`)
-  rejectUnknown(raw, ['x', 'y', 'width', 'height', 'scale'], label)
-  const region: Region = {
-    x: requireInteger(raw.x, `${label} x`, 0, 319),
-    y: requireInteger(raw.y, `${label} y`, 0, 199),
-    width: requireInteger(raw.width, `${label} width`, 1, 320),
-    height: requireInteger(raw.height, `${label} height`, 1, 200),
-    scale: requireInteger(raw.scale, `${label} scale`, 1, 8)
-  }
-  try {
-    validateRegion(region)
-  } catch (error) {
-    throw wrappedError(error)
-  }
-  return region
-}
-
-function normalizeBudgetOptions(raw: unknown, label: string): GameplayBudgetMeasureOptions {
-  if (raw === undefined) return {}
-  if (!isRecord(raw)) throw new Error(`${label} must be an object.`)
-  rejectUnknown(
-    raw,
-    [
-      'frames',
-      'warmupFrames',
-      'marker',
-      'markerPolicy',
-      'budgetCycles',
-      'reservedCycles',
-      'boundaryLine',
-      'perFrame',
-      'includeWorstTrace'
-    ],
-    label
-  )
-  const result: GameplayBudgetMeasureOptions = {}
-  if (raw.frames !== undefined) {
-    result.frames = requireInteger(
-      raw.frames,
-      `${label}.frames`,
-      MIN_FRAME_BUDGET_FRAMES,
-      MAX_FRAME_BUDGET_FRAMES
-    )
-  }
-  if (raw.warmupFrames !== undefined) {
-    result.warmupFrames = requireInteger(
-      raw.warmupFrames,
-      `${label}.warmupFrames`,
-      MIN_FRAME_BUDGET_WARMUP,
-      MAX_FRAME_BUDGET_WARMUP
-    )
-  }
-  if (raw.marker !== undefined) {
-    try {
-      result.marker = parseFrameBudgetMarker(raw.marker)
-    } catch (error) {
-      throw new Error(`${label}.marker is invalid: ${sentence(errorMessage(error))}`, {
-        cause: error
-      })
-    }
-  }
-  if (raw.markerPolicy !== undefined) {
-    if (raw.markerPolicy !== 'strict' && raw.markerPolicy !== 'tolerant') {
-      throw new Error(`${label}.markerPolicy must be "strict" or "tolerant".`)
-    }
-    result.markerPolicy = raw.markerPolicy
-  }
-  if (raw.budgetCycles !== undefined) {
-    result.budgetCycles = requireInteger(
-      raw.budgetCycles,
-      `${label}.budgetCycles`,
-      MIN_FRAME_BUDGET_CYCLES,
-      MAX_FRAME_BUDGET_CYCLES
-    )
-  }
-  if (raw.reservedCycles !== undefined) {
-    result.reservedCycles = requireInteger(
-      raw.reservedCycles,
-      `${label}.reservedCycles`,
-      0,
-      MAX_FRAME_BUDGET_RESERVED
-    )
-  }
-  if (raw.boundaryLine !== undefined) {
-    result.boundaryLine = requireInteger(raw.boundaryLine, `${label}.boundaryLine`, 1, 0xffff)
-  }
-  if (raw.perFrame !== undefined)
-    result.perFrame = requireBoolean(raw.perFrame, `${label}.perFrame`)
-  if (raw.includeWorstTrace !== undefined) {
-    result.includeWorstTrace = requireBoolean(raw.includeWorstTrace, `${label}.includeWorstTrace`)
-  }
-  return result
-}
-
-function normalizeProfileOptions(raw: unknown, label: string): GameplayProfileMeasureOptions {
-  if (raw === undefined) return {}
-  if (!isRecord(raw)) throw new Error(`${label} must be an object.`)
-  rejectUnknown(raw, ['top'], label)
-  if (raw.top === undefined) return {}
-  return { top: requireInteger(raw.top, `${label}.top`, 1, 500) }
-}
-
-function normalizeSidOptions(raw: unknown, label: string): Record<string, never> {
-  if (raw === undefined) return {}
-  if (!isRecord(raw)) throw new Error(`${label} must be an object.`)
-  rejectUnknown(raw, [], label)
-  return {}
-}
-
-function validateMeasurementStep(
-  raw: Record<string, unknown>,
-  label: string,
-  stepNumber: number
-): GameplayScenarioStep {
-  rejectUnknown(raw, ['op', 'kind', 'name', 'options'], label)
-  const kind = raw.kind
-  if (kind !== 'budget' && kind !== 'profile' && kind !== 'sid') {
-    throw new Error(`${label} kind must be budget, profile or sid.`)
-  }
-  const name = validateSafeFlatName(raw.name, `${label} name`, MAX_MEASURE_NAME_LENGTH)
-  const optionsLabel = `${label} options`
-  if (kind === 'budget') {
-    return {
-      op: 'measure',
-      kind,
-      name,
-      ...(raw.options !== undefined
-        ? { options: normalizeBudgetOptions(raw.options, optionsLabel) }
-        : {})
-    }
-  }
-  if (kind === 'profile') {
-    return {
-      op: 'measure',
-      kind,
-      name,
-      ...(raw.options !== undefined
-        ? { options: normalizeProfileOptions(raw.options, optionsLabel) }
-        : {})
-    }
-  }
-  void stepNumber
-  return {
-    op: 'measure',
-    kind,
-    name,
-    ...(raw.options !== undefined
-      ? { options: normalizeSidOptions(raw.options, optionsLabel) }
-      : {})
-  }
-}
-
-function validateStep(
+export function parseGameplayScenario(
   raw: unknown,
-  index: number,
-  state: { activeMeasure?: { name: string; kind: string } }
-): GameplayScenarioStep {
-  const stepNumber = index + 1
-  const label = `Gameplay scenario step ${stepNumber}`
-  if (!isRecord(raw)) throw new Error(`${label} must be an object.`)
-  const op = raw.op
-  if (typeof op !== 'string') throw new Error(`${label} is missing a supported op.`)
-  if (RECURSIVE_OPS.has(op)) {
-    throw new Error(
-      `${label} uses recursive composite op "${op}", which is not allowed; gameplay_test, batch_execute and test_report cannot be scenario steps.`
-    )
-  }
-  if (!(STEP_OPS as readonly string[]).includes(op)) {
-    throw new Error(`${label} has unsupported op "${op}"; use ${STEP_OPS.join(', ')}.`)
-  }
-  if (op === 'waitFrames') {
-    rejectUnknown(raw, ['op', 'count'], label)
-    return {
-      op,
-      count: requireInteger(raw.count, `${label} count`, 1, MAX_FRAMES)
-    }
-  }
-  if (op === 'waitUntil') {
-    rejectUnknown(raw, ['op', 'condition', 'timeoutFrames'], label)
-    return {
-      op,
-      condition: normalizeWaitCondition(raw.condition, `${label} condition`),
-      timeoutFrames:
-        raw.timeoutFrames === undefined
-          ? DEFAULT_WAIT_FRAMES
-          : requireInteger(raw.timeoutFrames, `${label} timeoutFrames`, 1, MAX_FRAMES)
-    }
-  }
-  if (op === 'assertUntil') {
-    rejectUnknown(raw, ['op', 'condition', 'timeoutFrames', 'message'], label)
-    return {
-      op,
-      condition: normalizeWaitCondition(raw.condition, `${label} condition`),
-      timeoutFrames:
-        raw.timeoutFrames === undefined
-          ? DEFAULT_WAIT_FRAMES
-          : requireInteger(raw.timeoutFrames, `${label} timeoutFrames`, 1, MAX_FRAMES),
-      ...(raw.message !== undefined
-        ? { message: requireSingleLine(raw.message, `${label} message`, 1, MAX_LABEL_LENGTH) }
-        : {})
-    }
-  }
-  if (op === 'joystick') {
-    rejectUnknown(
-      raw,
-      ['op', 'port', 'action', 'up', 'down', 'left', 'right', 'fire', 'frames'],
-      label
-    )
-    const port = raw.port === undefined ? 2 : requireInteger(raw.port, `${label} port`, 1, 2)
-    if (raw.action !== 'set' && raw.action !== 'press' && raw.action !== 'release') {
-      throw new Error(`${label} joystick action must be "set", "press" or "release".`)
-    }
-    for (const flag of ['up', 'down', 'left', 'right', 'fire'] as const) {
-      if (raw[flag] !== undefined && typeof raw[flag] !== 'boolean') {
-        throw new Error(`${label} joystick ${flag} must be a boolean.`)
-      }
-    }
-    const frames =
-      raw.frames !== undefined
-        ? requireInteger(raw.frames, `${label} joystick frames`, 1, MAX_JOYSTICK_FRAMES)
-        : undefined
-    if (raw.action === 'press' && frames === undefined) {
-      throw new Error(
-        `${label} joystick press requires frames between 1 and ${MAX_JOYSTICK_FRAMES}.`
-      )
-    }
-    return {
-      op,
-      port: port as 1 | 2,
-      action: raw.action,
-      ...(raw.up !== undefined ? { up: raw.up as boolean } : {}),
-      ...(raw.down !== undefined ? { down: raw.down as boolean } : {}),
-      ...(raw.left !== undefined ? { left: raw.left as boolean } : {}),
-      ...(raw.right !== undefined ? { right: raw.right as boolean } : {}),
-      ...(raw.fire !== undefined ? { fire: raw.fire as boolean } : {}),
-      ...(frames !== undefined ? { frames } : {})
-    }
-  }
-  if (op === 'keyboard') {
-    rejectUnknown(raw, ['op', 'action', 'keys', 'frames'], label)
-    if (
-      raw.action !== 'down' &&
-      raw.action !== 'up' &&
-      raw.action !== 'tap' &&
-      raw.action !== 'release'
-    ) {
-      throw new Error(`${label} keyboard action must be "down", "up", "tap" or "release".`)
-    }
-    if (
-      !Array.isArray(raw.keys) ||
-      raw.keys.length < 1 ||
-      raw.keys.length > MAX_KEYBOARD_MATRIX_KEYS
-    ) {
-      throw new Error(
-        `${label} keyboard keys must contain 1-${MAX_KEYBOARD_MATRIX_KEYS} key names.`
-      )
-    }
-    const keys: string[] = []
-    const seen = new Set<string>()
-    for (const entry of raw.keys) {
-      if (
-        typeof entry !== 'string' ||
-        entry.length === 0 ||
-        entry.length > MAX_KEYBOARD_MATRIX_KEY_LENGTH ||
-        !SAFE_KEY_PATTERN.test(entry)
-      ) {
-        throw new Error(
-          `${label} keyboard keys must be safe key names of at most ${MAX_KEYBOARD_MATRIX_KEY_LENGTH} characters.`
-        )
-      }
-      if (seen.has(entry)) throw new Error(`${label} keyboard keys must not contain duplicates.`)
-      seen.add(entry)
-      keys.push(entry)
-    }
-    const frames =
-      raw.frames !== undefined
-        ? requireInteger(raw.frames, `${label} keyboard frames`, 1, MAX_KEYBOARD_MATRIX_FRAMES)
-        : undefined
-    return {
-      op,
-      action: raw.action,
-      keys,
-      ...(frames !== undefined ? { frames } : {})
-    }
-  }
-  if (op === 'capture') {
-    rejectUnknown(raw, ['op', 'name', 'region', 'includeImage'], label)
-    return {
-      op,
-      name: validateSafeFlatName(raw.name, `${label} capture name`, MAX_CAPTURE_NAME_LENGTH),
-      ...(raw.region !== undefined
-        ? { region: normalizeRegion(raw.region, `${label} region`) }
-        : {}),
-      ...(raw.includeImage !== undefined
-        ? { includeImage: requireBoolean(raw.includeImage, `${label} includeImage`) }
-        : {})
-    }
-  }
-  if (op === 'assert') {
-    rejectUnknown(raw, ['op', 'assertion', 'message'], label)
-    return {
-      op,
-      assertion: normalizeAssertion(raw.assertion, `${label} assertion`),
-      ...(raw.message !== undefined
-        ? { message: requireSingleLine(raw.message, `${label} message`, 1, MAX_LABEL_LENGTH) }
-        : {})
-    }
-  }
-  if (op === 'checkpoint') {
-    rejectUnknown(raw, ['op', 'name'], label)
-    return {
-      op,
-      name: validateSafeFlatName(
-        raw.name,
-        `${label} checkpoint name`,
-        MAX_CHECKPOINT_NAME_LENGTH,
-        CHECKPOINT_NAME_SUFFIXES
-      )
-    }
-  }
-  if (op === 'restore') {
-    rejectUnknown(raw, ['op', 'name'], label)
-    return {
-      op,
-      name: validateSafeFlatName(
-        raw.name,
-        `${label} restore name`,
-        MAX_CAPTURE_NAME_LENGTH,
-        CHECKPOINT_NAME_SUFFIXES
-      )
-    }
-  }
-  if (op === 'measure') {
-    if (state.activeMeasure !== undefined) {
-      throw new Error(
-        `${label} cannot start measure "${String(raw.name)}" while measure "${state.activeMeasure.name}" is still open; call endMeasure first.`
-      )
-    }
-    const step = validateMeasurementStep(raw, label, stepNumber)
-    if (step.op !== 'measure') throw new Error(`${label} is not a measure step.`)
-    state.activeMeasure = { name: step.name, kind: step.kind }
-    return step
-  }
-  if (op === 'endMeasure') {
-    rejectUnknown(raw, ['op', 'name'], label)
-    const name = validateSafeFlatName(raw.name, `${label} endMeasure name`, MAX_MEASURE_NAME_LENGTH)
-    if (state.activeMeasure === undefined) {
-      throw new Error(`${label} endMeasure "${name}" has no matching open measure.`)
-    }
-    if (state.activeMeasure.name !== name) {
-      throw new Error(
-        `${label} endMeasure "${name}" does not match the open measure "${state.activeMeasure.name}".`
-      )
-    }
-    state.activeMeasure = undefined
-    return { op, name }
-  }
-  rejectUnknown(raw, ['op', 'text'], label)
-  if (
-    typeof raw.text !== 'string' ||
-    raw.text.trim().length === 0 ||
-    raw.text.length > MAX_LABEL_LENGTH ||
-    /[\0\r\n]/.test(raw.text)
-  ) {
-    throw new Error(
-      `Gameplay scenario step ${stepNumber} label text must be a non-empty single-line string of at most ${MAX_LABEL_LENGTH} characters.`
-    )
-  }
-  return { op: 'label', text: raw.text }
-}
-
-export function parseGameplayScenario(raw: unknown): GameplayScenario {
+  options: { maxFrames?: number } = {}
+): GameplayScenario {
   if (!isRecord(raw)) throw new Error('Gameplay scenario must be a JSON object.')
-  rejectUnknown(raw, ['schemaVersion', 'name', 'steps'], 'Gameplay scenario')
   if (raw.schemaVersion !== GAMEPLAY_SCHEMA_VERSION) {
     throw new Error('Gameplay scenario schemaVersion must be 1.')
   }
-  let name: string | undefined
-  if (raw.name !== undefined) {
-    name = requireSingleLine(raw.name, 'Gameplay scenario name', 1, 120)
-  }
-  if (!Array.isArray(raw.steps)) throw new Error('Gameplay scenario steps must be an array.')
-  if (raw.steps.length > MAX_SCENARIO_STEPS) {
-    throw new Error(`Gameplay scenario may contain at most ${MAX_SCENARIO_STEPS} steps.`)
-  }
-  const state: { activeMeasure?: { name: string; kind: string } } = {}
-  const steps = raw.steps.map((entry, index) => validateStep(entry, index, state))
-  if (state.activeMeasure !== undefined) {
-    throw new Error(
-      `Gameplay scenario measure "${state.activeMeasure.name}" has no matching endMeasure.`
-    )
-  }
+  const maxFrames =
+    options.maxFrames === undefined
+      ? MAX_FRAMES
+      : requireInteger(options.maxFrames, 'Gameplay scenario maxFrames', MIN_MAX_FRAMES, MAX_FRAMES)
+  const compiled = compileGameplayScenario({
+    scenario: raw,
+    schemaVersion: 1,
+    flags: { maxFrames }
+  })
+  return scenarioFromCompiledV1(compiled)
+}
+
+export function scenarioFromCompiledV1(compiled: CompiledScenario): GameplayScenario {
+  const rawRecord = isRecord(compiled.raw) ? compiled.raw : {}
+  const name = typeof rawRecord.name === 'string' ? rawRecord.name : undefined
   return {
     schemaVersion: 1,
     ...(name !== undefined ? { name } : {}),
-    steps
+    steps: compiled.steps.map((entry) => entry.step as GameplayScenarioStep)
   }
 }
 
-function validateSnapshotValue(raw: unknown, ref: string): GameplaySnapshotManifest {
-  if (!isRecord(raw)) throw new Error(`Gameplay snapshot manifest for "${ref}" must be an object.`)
-  const record = raw
-  for (const key of Object.keys(record)) {
-    if (!SNAPSHOT_MANIFEST_KEYS.has(key)) {
-      throw new Error(`Gameplay snapshot manifest for "${ref}" has unknown field "${key}".`)
-    }
-  }
-  const problems: string[] = []
-  if (record.schema !== 1) problems.push('schema must be 1')
-  if (typeof record.name !== 'string' || record.name.length === 0) {
-    problems.push('name must be a non-empty string')
-  }
-  if (typeof record.file !== 'string' || record.file.length === 0) {
-    problems.push('file must be a non-empty string')
-  }
-  if (!Number.isInteger(record.bytes) || (record.bytes as number) < 0) {
-    problems.push('bytes must be a non-negative integer')
-  }
-  if (typeof record.sha256 !== 'string' || !SHA256_PATTERN.test(record.sha256)) {
-    problems.push('sha256 must be 64 lowercase hex characters')
-  }
-  if (typeof record.createdAt !== 'string' || Number.isNaN(Date.parse(record.createdAt))) {
-    problems.push('createdAt must be a valid ISO date')
-  }
-  if (typeof record.viceVersion !== 'string' || record.viceVersion.length === 0) {
-    problems.push('viceVersion must be a non-empty string')
-  }
-  if (typeof record.machine !== 'string' || !MACHINES.has(record.machine)) {
-    problems.push('machine must be a supported machine ID')
-  }
-  if (typeof record.videoStandard !== 'string' || !VIDEO_STANDARDS.has(record.videoStandard)) {
-    problems.push('videoStandard must be PAL or NTSC')
-  }
-  if (
-    record.model !== undefined &&
-    (typeof record.model !== 'string' ||
-      record.model.length === 0 ||
-      record.model.length > 64 ||
-      /[\0\r\n]/.test(record.model))
-  ) {
-    problems.push('model must be a short single-line string')
-  }
-  if (
-    record.projectDir !== undefined &&
-    (typeof record.projectDir !== 'string' || record.projectDir.length === 0)
-  ) {
-    problems.push('projectDir must be a non-empty string')
-  }
-  if (
-    record.loadingMethod !== undefined &&
-    record.loadingMethod !== 'prg' &&
-    record.loadingMethod !== 'hot_reload'
-  ) {
-    problems.push('loadingMethod must be "prg" or "hot_reload"')
-  }
-  if (
-    record.previousBuildId !== undefined &&
-    (typeof record.previousBuildId !== 'string' || !SHA256_PATTERN.test(record.previousBuildId))
-  ) {
-    problems.push('previousBuildId must be 64 lowercase hex characters')
-  }
-  let build: BuildIdentity | undefined
-  if (record.build !== undefined) {
-    try {
-      build = validateBuildIdentityObject(record.build, `Gameplay snapshot "${ref}" build`)
-    } catch (error) {
-      problems.push(`build is invalid: ${sentence(errorMessage(error)).replace(/\.$/, '')}`)
-    }
-  }
-  if (problems.length > 0) {
-    throw new Error(`Gameplay snapshot manifest for "${ref}" is invalid: ${problems.join('; ')}.`)
-  }
-  return {
-    schema: 1,
-    name: record.name as string,
-    file: record.file as string,
-    bytes: record.bytes as number,
-    sha256: record.sha256 as string,
-    createdAt: record.createdAt as string,
-    viceVersion: record.viceVersion as string,
-    machine: record.machine as MachineId,
-    videoStandard: record.videoStandard as VideoStandard,
-    ...(record.model !== undefined ? { model: record.model as string } : {}),
-    ...(record.projectDir !== undefined ? { projectDir: record.projectDir as string } : {}),
-    ...(build !== undefined ? { build } : {}),
-    ...(record.loadingMethod !== undefined
-      ? { loadingMethod: record.loadingMethod as 'prg' | 'hot_reload' }
+interface GameplayScenarioCompileRequest {
+  requestVars?: ScenarioVars
+  maxFrames: number
+  stopOnFailure: boolean
+  retry?: { maxAttempts: number; falseStopRetries: number }
+  timeoutMs?: number
+  activeBudgetConfig?: unknown
+}
+
+function compileScenarioForRequest(
+  scenario: unknown,
+  request: GameplayScenarioCompileRequest
+): CompiledScenario {
+  return compileGameplayScenario({
+    scenario,
+    ...(request.requestVars !== undefined ? { requestVars: request.requestVars } : {}),
+    ...(request.activeBudgetConfig !== undefined
+      ? { activeBudgetConfig: request.activeBudgetConfig }
       : {}),
-    ...(record.previousBuildId !== undefined
-      ? { previousBuildId: record.previousBuildId as string }
-      : {})
-  }
+    flags: {
+      stopOnFailure: request.stopOnFailure,
+      maxFrames: request.maxFrames,
+      ...(request.retry !== undefined ? { retry: request.retry } : {}),
+      ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {})
+    }
+  })
 }
 
 async function loadGameplayScenario(
   store: ArtifactStore,
   projectDir: string,
-  scenarioInput: GameplayScenario | string
-): Promise<{ scenario: GameplayScenario; sha256: string; source: 'inline' | 'path' }> {
+  scenarioInput: GameplayScenarioInput | string,
+  compileRequest: GameplayScenarioCompileRequest
+): Promise<{
+  scenario: GameplayScenarioInput
+  compiled: CompiledScenario
+  sha256: string
+  source: 'inline' | 'path'
+}> {
   if (typeof scenarioInput !== 'string') {
-    const scenario = parseGameplayScenario(scenarioInput)
+    const compiled = compileScenarioForRequest(scenarioInput, compileRequest)
+    const scenario: GameplayScenarioInput =
+      compiled.schemaVersion === 1
+        ? scenarioFromCompiledV1(compiled)
+        : (scenarioInput as GameplayScenarioV2)
     const text = JSON.stringify(scenario)
     if (Buffer.byteLength(text, 'utf8') > MAX_SCENARIO_BYTES) {
       throw new Error('Gameplay scenario exceeds the 1 MB limit.')
     }
-    return { scenario, sha256: sha256Hex(text), source: 'inline' }
+    return { scenario, compiled, sha256: sha256Hex(text), source: 'inline' }
   }
   const ref = scenarioInput
   if (ref.length === 0 || ref.length > 4096 || ref.includes('\0')) {
@@ -2075,14 +1068,21 @@ async function loadGameplayScenario(
   } catch (error) {
     throw new Error(`Gameplay scenario "${ref}" contains invalid JSON.`, { cause: error })
   }
+  const compiled = compileScenarioForRequest(parsed, compileRequest)
+  const scenario: GameplayScenarioInput =
+    compiled.schemaVersion === 1 ? scenarioFromCompiledV1(compiled) : (parsed as GameplayScenarioV2)
   return {
-    scenario: parseGameplayScenario(parsed),
+    scenario,
+    compiled,
     sha256: sha256Hex(bytes),
     source: 'path'
   }
 }
 
-function parseGameplayTestRequest(raw: unknown): GameplayTestRequest {
+function parseGameplayTestRequest(
+  raw: unknown,
+  options: { activeBudgetConfig?: unknown } = {}
+): GameplayTestRequest {
   if (!isRecord(raw)) throw new Error('Gameplay test request must be an object.')
   rejectUnknown(
     raw,
@@ -2099,7 +1099,11 @@ function parseGameplayTestRequest(raw: unknown): GameplayTestRequest {
       'includeImages',
       'includeImage',
       'reportName',
-      'exportPath'
+      'exportPath',
+      'retry',
+      'timeoutMs',
+      'vars',
+      'compiledScenario'
     ],
     'Gameplay test request'
   )
@@ -2146,13 +1150,53 @@ function parseGameplayTestRequest(raw: unknown): GameplayTestRequest {
     raw.snapshot !== undefined
       ? requireString(raw.snapshot, 'Gameplay test snapshot', 4096)
       : undefined
+  const maxFrames =
+    raw.maxFrames === undefined
+      ? DEFAULT_MAX_FRAMES
+      : requireInteger(raw.maxFrames, 'Gameplay test maxFrames', MIN_MAX_FRAMES, MAX_FRAMES)
+  const stopOnFailure =
+    raw.stopOnFailure === undefined
+      ? true
+      : requireBoolean(raw.stopOnFailure, 'Gameplay test stopOnFailure')
+  const retry = normalizeScenarioRetryPolicy(raw.retry)
+  const timeoutMs = normalizeScenarioTimeoutMs(raw.timeoutMs)
+  const vars =
+    raw.vars === undefined ? undefined : normalizeScenarioVars(raw.vars, 'Gameplay test vars')
   if (raw.scenario === undefined)
     throw new Error('Gameplay test requires a scenario object or path.')
-  let scenario: GameplayScenario | string
+  let scenario: GameplayScenarioInput | string
+  let compiledScenario: CompiledScenario | undefined
   if (typeof raw.scenario === 'string') {
     scenario = requireString(raw.scenario, 'Gameplay test scenario path', 4096)
+  } else if (isRecord(raw.compiledScenario)) {
+    const provided = raw.compiledScenario as unknown as CompiledScenario
+    if (
+      (provided.schemaVersion !== 1 && provided.schemaVersion !== 2) ||
+      !Array.isArray(provided.steps) ||
+      typeof provided.compiledSteps !== 'number'
+    ) {
+      throw new Error('Gameplay test request compiledScenario is not a compiled scenario plan.')
+    }
+    compiledScenario = provided
+    scenario =
+      compiledScenario.schemaVersion === 1
+        ? scenarioFromCompiledV1(compiledScenario)
+        : (raw.scenario as GameplayScenarioV2)
   } else {
-    scenario = parseGameplayScenario(raw.scenario)
+    compiledScenario = compileScenarioForRequest(raw.scenario, {
+      ...(vars !== undefined ? { requestVars: vars } : {}),
+      maxFrames,
+      stopOnFailure,
+      retry,
+      timeoutMs,
+      ...(options.activeBudgetConfig !== undefined
+        ? { activeBudgetConfig: options.activeBudgetConfig }
+        : {})
+    })
+    scenario =
+      compiledScenario.schemaVersion === 1
+        ? scenarioFromCompiledV1(compiledScenario)
+        : (raw.scenario as GameplayScenarioV2)
     let text: string
     try {
       text = JSON.stringify(scenario)
@@ -2168,14 +1212,6 @@ function parseGameplayTestRequest(raw: unknown): GameplayTestRequest {
       throw new Error('Gameplay scenario exceeds the 1 MB limit.')
     }
   }
-  const maxFrames =
-    raw.maxFrames === undefined
-      ? DEFAULT_MAX_FRAMES
-      : requireInteger(raw.maxFrames, 'Gameplay test maxFrames', MIN_MAX_FRAMES, MAX_FRAMES)
-  const stopOnFailure =
-    raw.stopOnFailure === undefined
-      ? true
-      : requireBoolean(raw.stopOnFailure, 'Gameplay test stopOnFailure')
   const resume =
     raw.resume === undefined ? false : requireBoolean(raw.resume, 'Gameplay test resume')
   if (target === 'isolated' && resume) {
@@ -2235,6 +1271,10 @@ function parseGameplayTestRequest(raw: unknown): GameplayTestRequest {
     stopOnFailure,
     resume,
     includeImages,
+    retry,
+    timeoutMs,
+    ...(vars !== undefined ? { vars } : {}),
+    ...(compiledScenario !== undefined ? { compiledScenario } : {}),
     ...(reportName !== undefined ? { reportName } : {}),
     ...(exportPath !== undefined ? { exportPath } : {})
   }
@@ -2305,7 +1345,8 @@ async function resolveGameplaySnapshot(
   } catch (error) {
     throw new Error(`${label} manifest for "${ref}" contains invalid JSON.`, { cause: error })
   }
-  const manifest = validateSnapshotValue(manifestValue, ref)
+  const parsedManifest = parseSnapshotManifest(manifestValue, manifestPath)
+  const manifest = parsedManifest.manifest
   if (manifest.file !== basename(snapshotPath)) {
     throw new Error(
       `${label} manifest file "${manifest.file}" does not match snapshot "${basename(snapshotPath)}".`
@@ -2333,7 +1374,12 @@ async function resolveGameplaySnapshot(
       `${label} "${ref}" SHA-256 ${sha} does not match the manifest hash ${manifest.sha256}.`
     )
   }
-  return { ref, path: snapshotPath, manifest }
+  return {
+    ref,
+    path: snapshotPath,
+    manifest,
+    ...(parsedManifest.warnings.length > 0 ? { warnings: parsedManifest.warnings } : {})
+  }
 }
 
 function checkSnapshotContext(
@@ -2470,49 +1516,17 @@ async function preflightProjectReport(
   projectDir: string,
   label: string
 ): Promise<void> {
-  const existing = await lstatIfExists(target)
-  if (existing) {
-    if (existing.isSymbolicLink()) {
-      throw new Error(`Gameplay report export path "${label}" is a symlink, which is not allowed.`)
-    }
-    if (!existing.isFile()) {
-      throw new Error(`Gameplay report export path "${label}" exists but is not a regular file.`)
-    }
-  }
   const root = resolve(projectDir)
-  const parent = dirname(resolve(target))
-  const rel = relative(root, parent)
-  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  const absolute = resolve(target)
+  const rel = relative(root, absolute)
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel === '') {
     throw new Error(`Gameplay report export path "${label}" is outside the project directory.`)
   }
-  let current = root
-  let nearestExisting = root
-  if (rel !== '') {
-    for (const part of rel.split(sep)) {
-      current = join(current, part)
-      const info = await lstatIfExists(current)
-      if (!info) break
-      if (info.isSymbolicLink()) {
-        throw new Error(
-          `Gameplay report export path "${label}" uses a symlink in its parent directory, which is not allowed.`
-        )
-      }
-      if (!info.isDirectory()) {
-        throw new Error(
-          `Gameplay report export path "${label}" has a parent that is not a directory.`
-        )
-      }
-      nearestExisting = current
-    }
-  }
-  const rootReal = await realpath(root)
-  const ancestorReal = await realpath(nearestExisting)
-  const realRel = relative(rootReal, ancestorReal)
-  if (realRel === '..' || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
-    throw new Error(
-      `Gameplay report export path "${label}" resolves outside the project directory.`
-    )
-  }
+  await preflightProjectPath(projectDir, rel.split(sep).join('/'), {
+    expected: 'file',
+    allowExisting: true,
+    overwrite: true
+  })
 }
 
 async function writeProjectReport(
@@ -2521,17 +1535,15 @@ async function writeProjectReport(
   data: Buffer,
   label: string
 ): Promise<void> {
-  await preflightProjectReport(target, projectDir, label)
-  const parent = dirname(target)
-  await mkdir(parent, { recursive: true, mode: DIRECTORY_MODE })
-  const temporary = `${target}.tmp-${randomUUID()}`
+  const root = resolve(projectDir)
+  const absolute = resolve(target)
+  const rel = relative(root, absolute)
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel === '') {
+    throw new Error(`Gameplay report export path "${label}" is outside the project directory.`)
+  }
   try {
-    await writeFile(temporary, data, { mode: FILE_MODE, flag: 'wx' })
-    await chmod(temporary, FILE_MODE).catch(() => undefined)
-    await rename(temporary, target)
-    await chmod(target, FILE_MODE).catch(() => undefined)
+    await writeProjectExport(projectDir, rel.split(sep).join('/'), data, { overwrite: true })
   } catch (error) {
-    await rm(temporary, { force: true }).catch(() => undefined)
     throw new Error(
       `Could not write gameplay report export "${label}": ${sentence(errorMessage(error))}`,
       {
@@ -2539,98 +1551,6 @@ async function writeProjectReport(
       }
     )
   }
-}
-
-function slugify(value: string | undefined): string {
-  if (value === undefined) return 'scenario'
-  const slug = value
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^[-.]+|[-.]+$/g, '')
-    .slice(0, 32)
-  return slug.length > 0 ? slug : 'scenario'
-}
-
-async function createRunDirectory(
-  store: ArtifactStore,
-  label: string | undefined,
-  now: Date,
-  newId: (() => string) | undefined
-): Promise<{ runId: string; runDir: string; refPrefix: string }> {
-  const reportsDir = join(store.root, 'reports')
-  const existing = await lstatIfExists(reportsDir)
-  if (existing) {
-    if (existing.isSymbolicLink()) {
-      throw new Error('The reports artifact directory uses a symlink, which is not allowed.')
-    }
-    if (!existing.isDirectory()) {
-      throw new Error('The reports artifact path exists but is not a directory.')
-    }
-  } else {
-    await mkdir(reportsDir, { recursive: true, mode: DIRECTORY_MODE })
-    await chmod(reportsDir, DIRECTORY_MODE).catch(() => undefined)
-  }
-  await assertNoSymlinkPath(store.root, reportsDir, 'The reports artifact directory')
-  const pad2 = (value: number): string => value.toString().padStart(2, '0')
-  const date = `${now.getUTCFullYear()}${pad2(now.getUTCMonth() + 1)}${pad2(now.getUTCDate())}`
-  const time = `${pad2(now.getUTCHours())}${pad2(now.getUTCMinutes())}${pad2(now.getUTCSeconds())}`
-  const slug = slugify(label)
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const rawSuffix = newId ? newId() : randomUUID().replaceAll('-', '').slice(0, 8)
-    const suffix =
-      String(rawSuffix)
-        .replace(/[^A-Za-z0-9]/g, '')
-        .slice(0, 12) || randomUUID().slice(0, 8)
-    const runId = `gameplay-${slug}-${date}-${time}-${suffix}`.slice(0, 120)
-    const runDir = join(reportsDir, runId)
-    try {
-      await mkdir(runDir, { mode: DIRECTORY_MODE })
-      await chmod(runDir, DIRECTORY_MODE).catch(() => undefined)
-      return { runId, runDir, refPrefix: `reports/${runId}` }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException | undefined)?.code !== 'EEXIST') throw error
-    }
-  }
-  throw new Error('Could not create a unique gameplay report folder under reports/.')
-}
-
-async function writeRunFile(
-  runDir: string,
-  relativePath: string,
-  data: Buffer
-): Promise<{ path: string; bytes: number; sha256: string }> {
-  if (
-    relativePath.length === 0 ||
-    relativePath.includes('\0') ||
-    isAbsolute(relativePath) ||
-    relativePath.split(/[\\/]+/).includes('..')
-  ) {
-    throw new Error(`Gameplay evidence path "${relativePath}" is outside the run folder.`)
-  }
-  const target = resolve(runDir, relativePath)
-  if (!isWithin(runDir, target)) {
-    throw new Error(`Gameplay evidence path "${relativePath}" is outside the run folder.`)
-  }
-  const parent = dirname(target)
-  const parentInfo = await lstatIfExists(parent)
-  if (parentInfo) {
-    if (parentInfo.isSymbolicLink() || !parentInfo.isDirectory()) {
-      throw new Error(`Gameplay evidence directory for "${relativePath}" is not a safe directory.`)
-    }
-  } else {
-    await mkdir(parent, { recursive: true, mode: DIRECTORY_MODE })
-  }
-  const temporary = join(parent, `.${basename(target)}.tmp-${randomUUID()}`)
-  try {
-    await writeFile(temporary, data, { mode: FILE_MODE, flag: 'wx' })
-    await chmod(temporary, FILE_MODE).catch(() => undefined)
-    await rename(temporary, target)
-    await chmod(target, FILE_MODE).catch(() => undefined)
-  } catch (error) {
-    await rm(temporary, { force: true }).catch(() => undefined)
-    throw error
-  }
-  return { path: target, bytes: data.length, sha256: sha256Hex(data) }
 }
 
 async function withTimeout<T>(timeoutMs: number, operation: () => Promise<T>): Promise<T> {
@@ -2676,11 +1596,320 @@ function makeRealBackend(
     if (!session.textAvailable) throw new Error(TEXT_MONITOR_UNAVAILABLE_MESSAGE)
     return session.textCommand(command, timeoutMs, { discardUnsolicited: true })
   }
+  let frameOffset = 0
+  const baseTiming = async (): Promise<TimingSnapshot> => {
+    const timing = await control.timing()
+    return { ...timing, frame: timing.frame + frameOffset }
+  }
+  const readStopRegister = (registers: ViceRegisterMap, name: string): number => {
+    const direct = registers[name]
+    if (typeof direct === 'number') return direct
+    const upper = name.toUpperCase()
+    for (const [key, value] of Object.entries(registers)) {
+      if (key.toUpperCase() === upper && typeof value === 'number') return value
+    }
+    return 0
+  }
+  interface ActiveWindowState {
+    framesCrossed: number
+    events: Array<{
+      subsystem: string
+      role: 'start' | 'end'
+      timestamp: { frame: number; line: number; cycle: number; cycles: number }
+    }>
+    dmaSamples: Array<{ frame: number; registers?: VicDmaRegisters; failure?: string }>
+    includeVicDmaEstimate: boolean
+    checkpoints: number[]
+    markerRoles: Map<number, Array<{ subsystem: string; role: 'start' | 'end' }>>
+    boundaryCheckpoint: number
+    phase: 'before' | 'at'
+    cyclesPerLine: number
+    linesPerFrame: number
+    frameCycles: number
+    boundaryLine: number
+  }
+  let activeWindow: ActiveWindowState | undefined
+  const stopTimeoutMs = (timeoutMs?: number): number =>
+    Math.max(1, Math.min(timeoutMs ?? 10_000, Math.max(1, context.wallDeadline - Date.now())))
+  const resumeAndWaitStop = async (
+    timeoutMs?: number
+  ): Promise<{ checkpoint?: number; pc: number; registers?: ViceRegisterMap }> => {
+    const limit = stopTimeoutMs(timeoutMs)
+    if (context.wallDeadline - Date.now() <= 0) {
+      throw new Error(`VICE did not stop within ${limit} ms.`)
+    }
+    const stopped = session.waitForStop(limit, undefined, { requireCheckpoint: true })
+    stopped.catch(() => undefined)
+    let running: Promise<void> | undefined
+    try {
+      running = session.run()
+      running.catch(() => undefined)
+      await Promise.race([running, stopped.then(() => undefined)])
+    } catch (error) {
+      stopped.catch(() => undefined)
+      throw error
+    }
+    return await stopped
+  }
+  const cleanupActiveWindow = async (state: ActiveWindowState): Promise<void> => {
+    let firstFailure: unknown
+    for (const checkpoint of [...state.checkpoints].reverse()) {
+      try {
+        await deleteOwnedCheckpoint(session, 'gameplay', checkpoint)
+      } catch (error) {
+        if (firstFailure === undefined) firstFailure = error
+      }
+    }
+    if (firstFailure !== undefined) throw firstFailure
+  }
+  const advanceActiveFrame = async (
+    state: ActiveWindowState,
+    timeoutMs?: number
+  ): Promise<void> => {
+    const boundary = state.boundaryLine
+    const targetLine = state.phase === 'before' ? boundary - 1 : boundary
+    await session.setCondition(state.boundaryCheckpoint, `RL == $${targetLine.toString(16)}`)
+    const started = Date.now()
+    for (;;) {
+      const left = timeoutMs !== undefined ? timeoutMs - (Date.now() - started) : undefined
+      const stop = await resumeAndWaitStop(left)
+      if (stop.checkpoint === state.boundaryCheckpoint) {
+        if (state.phase === 'before') {
+          state.phase = 'at'
+          await session.setCondition(state.boundaryCheckpoint, `RL == $${boundary.toString(16)}`)
+          continue
+        }
+        state.phase = 'before'
+        state.framesCrossed += 1
+        frameOffset += 1
+        if (state.includeVicDmaEstimate) {
+          try {
+            const bytes = Buffer.from(await session.readMemory(0xd000, 0xd01d, true))
+            state.dmaSamples.push({
+              frame: state.framesCrossed,
+              registers: decodeVicDmaRegisters(Array.from(bytes))
+            })
+          } catch (error) {
+            state.dmaSamples.push({
+              frame: state.framesCrossed,
+              failure: sentence(errorMessage(error))
+            })
+          }
+        }
+        return
+      }
+      const roles =
+        stop.checkpoint === undefined ? undefined : state.markerRoles.get(stop.checkpoint)
+      if (roles === undefined || stop.checkpoint === undefined) {
+        throw new Error(
+          `Gameplay test stopped on a foreign checkpoint at PC $${stop.pc.toString(16).padStart(4, '0')}; remove other breakpoints and watchpoints before retrying.`
+        )
+      }
+      const registers = stop.registers ?? (await session.registers())
+      const line = readStopRegister(registers, 'LIN')
+      const cycle = readStopRegister(registers, 'CYC')
+      const windowFrame = state.framesCrossed + 1
+      const relativeLine =
+        line >= boundary ? line - boundary : line + state.linesPerFrame - boundary
+      const cycles = windowFrame * state.frameCycles + relativeLine * state.cyclesPerLine + cycle
+      for (const role of roles) {
+        state.events.push({
+          subsystem: role.subsystem,
+          role: role.role,
+          timestamp: { frame: windowFrame, line, cycle, cycles }
+        })
+      }
+    }
+  }
+  const advanceFramesImpl = async (
+    count: number,
+    timeoutMs?: number
+  ): Promise<{ framesAdvanced: number; to: TimingSnapshot }> => {
+    const left = timeoutMs ?? Math.max(1, context.wallDeadline - Date.now())
+    if (activeWindow !== undefined) {
+      for (let index = 0; index < count; index += 1) {
+        await advanceActiveFrame(activeWindow, Math.max(1, left))
+      }
+      return { framesAdvanced: count, to: await baseTiming() }
+    }
+    const advance = await control.frameAdvance({
+      count,
+      align: false,
+      resume: false,
+      timeoutMs: Math.max(1, left)
+    })
+    if (!advance.completed) {
+      if (advance.breakpoint !== undefined) {
+        const pc = advance.breakpoint.pc
+        throw new Error(
+          `Gameplay test stopped on a foreign checkpoint at PC $${pc.toString(16).padStart(4, '0')}; remove other breakpoints and watchpoints before retrying.`
+        )
+      }
+      throw new Error(
+        `Gameplay test advanced ${advance.framesAdvanced} of ${count} frames before an unexpected stop.`
+      )
+    }
+    return { framesAdvanced: advance.framesAdvanced, to: await baseTiming() }
+  }
   return {
     machine: context.machine,
     videoStandard: context.videoStandard,
     labels: context.labels,
-    timing: () => control.timing(),
+    timing: () => baseTiming(),
+    resetTimeline: async () => {
+      await control.resetEpoch(control.boundaryLine)
+    },
+    startActiveBudgetWindow: async (input) => {
+      if (activeWindow !== undefined) {
+        throw new Error('An active budget window is already running.')
+      }
+      const activeProfile = machineProfile(context.machine, context.videoStandard)
+      if (activeProfile.cyclesPerLine === null || activeProfile.linesPerFrame === null) {
+        throw new Error(
+          'Gameplay test active budget measure requires C64 or C128 VIC-II raster geometry.'
+        )
+      }
+      const aligned = await control.frameAdvance({
+        count: 0,
+        align: true,
+        resume: false,
+        timeoutMs: stopTimeoutMs()
+      })
+      if (!aligned.completed) {
+        throw new Error(
+          'Gameplay test could not align to a frame boundary before starting the active budget window.'
+        )
+      }
+      const markerPlan = new Map<
+        string,
+        {
+          spec: { start: number; end: number; operation: 0x02 | 0x04; condition?: string }
+          roles: Array<{ subsystem: string; role: 'start' | 'end' }>
+        }
+      >()
+      for (const subsystem of input.subsystems) {
+        for (const [marker, role] of [
+          [subsystem.start, 'start'],
+          [subsystem.end, 'end']
+        ] as const) {
+          const resolvedMarker = resolveFrameBudgetMarker(marker, context.labels)
+          for (const spec of resolvedMarker.checkpoints) {
+            const key = `${spec.start}:${spec.end}:${spec.operation}:${spec.condition ?? ''}`
+            const existing = markerPlan.get(key)
+            if (existing === undefined) {
+              markerPlan.set(key, {
+                spec,
+                roles: [{ subsystem: subsystem.name, role }]
+              })
+            } else {
+              existing.roles.push({ subsystem: subsystem.name, role })
+            }
+          }
+        }
+      }
+      if (markerPlan.size > 64) {
+        throw new Error(
+          'Active budget marker plan resolves to more than 64 unique checkpoint specs; reduce marker ranges or subsystems.'
+        )
+      }
+      const checkpoints: number[] = []
+      const markerRoles = new Map<number, Array<{ subsystem: string; role: 'start' | 'end' }>>()
+      try {
+        for (const entry of markerPlan.values()) {
+          const checkpoint = await createOwnedCheckpoint(session, 'gameplay', {
+            start: entry.spec.start,
+            end: entry.spec.end,
+            operation: entry.spec.operation,
+            stop: true,
+            enabled: true,
+            temporary: false
+          })
+          checkpoints.push(checkpoint)
+          markerRoles.set(checkpoint, entry.roles)
+          if (entry.spec.condition !== undefined) {
+            await session.setCondition(checkpoint, entry.spec.condition)
+          }
+        }
+        const boundaryCheckpoint = await createOwnedCheckpoint(session, 'gameplay', {
+          start: 0x0000,
+          end: 0xffff,
+          operation: 0x04,
+          stop: true,
+          enabled: true,
+          temporary: false
+        })
+        checkpoints.push(boundaryCheckpoint)
+        activeWindow = {
+          framesCrossed: 0,
+          events: [],
+          dmaSamples: [],
+          includeVicDmaEstimate: input.includeVicDmaEstimate,
+          checkpoints,
+          markerRoles,
+          boundaryCheckpoint,
+          phase: 'before',
+          cyclesPerLine: activeProfile.cyclesPerLine,
+          linesPerFrame: activeProfile.linesPerFrame,
+          frameCycles: activeProfile.cyclesPerLine * activeProfile.linesPerFrame,
+          boundaryLine: control.boundaryLine
+        }
+      } catch (error) {
+        for (const checkpoint of [...checkpoints].reverse()) {
+          await deleteOwnedCheckpoint(session, 'gameplay', checkpoint).catch(() => undefined)
+        }
+        throw error
+      }
+    },
+    finishActiveBudgetWindow: async () => {
+      const state = activeWindow
+      if (state === undefined) {
+        return { events: [], warnings: [] }
+      }
+      activeWindow = undefined
+      await cleanupActiveWindow(state)
+      return { events: state.events, dmaSamples: state.dmaSamples, warnings: [] }
+    },
+    cancelActiveBudgetWindow: async () => {
+      const state = activeWindow
+      activeWindow = undefined
+      if (state !== undefined) await cleanupActiveWindow(state)
+    },
+    sessionGeneration: () => session.stateGeneration,
+    readMemorySpace: async (address, length, selector) => {
+      const { bytes } = await readMemoryRangeWithSpace(
+        session as unknown as MemorySpaceReader,
+        address,
+        length,
+        selector,
+        context.machine
+      )
+      return bytes
+    },
+    isActiveBudgetWindowActive: () => activeWindow !== undefined,
+    waitScenarioConditions: async (request) => {
+      if (activeWindow !== undefined) {
+        throw new Error(
+          'Active budget window waits must run through scenario frame-poll advancement so marker checkpoints stay owned by the active window.'
+        )
+      }
+      const {
+        resume: _resume,
+        granularity: _granularity,
+        combinedExpression: _combinedExpression,
+        ...input
+      } = request
+      void _resume
+      void _granularity
+      void _combinedExpression
+      const only = request.conditions.length === 1 ? request.conditions[0] : undefined
+      if (only !== undefined && (only.type === 'raster' || only.type === 'expression')) {
+        const { conditions: _conditions, mode: _mode, ...common } = input
+        void _conditions
+        void _mode
+        return control.waitForCondition({ ...common, condition: only, resume: false })
+      }
+      return control.waitForCondition({ ...input, resume: false })
+    },
     align: async (timeoutMs) => {
       const left = timeoutMs ?? Math.max(1, context.wallDeadline - Date.now())
       const aligned = await control.frameAdvance({
@@ -2696,37 +1925,31 @@ function makeRealBackend(
         )
       }
     },
-    advanceFrames: async (count, timeoutMs) => {
-      const left = timeoutMs ?? Math.max(1, context.wallDeadline - Date.now())
-      const advance = await control.frameAdvance({
-        count,
-        align: false,
-        resume: false,
-        timeoutMs: Math.max(1, left)
-      })
-      if (!advance.completed) {
-        if (advance.breakpoint !== undefined) {
-          const pc = advance.breakpoint.pc
-          throw new Error(
-            `Gameplay test stopped on a foreign checkpoint at PC $${pc.toString(16).padStart(4, '0')}; remove other breakpoints and watchpoints before retrying.`
-          )
-        }
-        throw new Error(
-          `Gameplay test advanced ${advance.framesAdvanced} of ${count} frames before an unexpected stop.`
-        )
-      }
-      return { framesAdvanced: advance.framesAdvanced, to: advance.to }
-    },
+    advanceFrames: advanceFramesImpl,
     joystick: (options) => control.joystick(options),
     captureScreenshot: async (region) => {
+      const crop = DEFAULT_CROP_MODE[context.machine]
       if (region !== undefined) {
-        const captured = await control.captureRegion(region)
-        return { png: captured.png, width: captured.width, height: captured.height }
+        const captured = await control.captureRegion(region, { crop })
+        return {
+          png: captured.png,
+          width: captured.width,
+          height: captured.height,
+          crop: captured.crop,
+          display: captured.display
+        }
       }
-      const png = decodeScreenshotDataUrl(await session.refreshScreenshot())
+      const captured = await session.captureScreenshot({ crop })
+      const png = decodeScreenshotDataUrl(captured.dataUrl)
       try {
         const decoded = PNG.sync.read(png)
-        return { png, width: decoded.width, height: decoded.height }
+        return {
+          png,
+          width: decoded.width,
+          height: decoded.height,
+          crop: captured.crop,
+          display: captured.display
+        }
       } catch (error) {
         throw new Error(`The screenshot is not a valid PNG: ${sentence(errorMessage(error))}`, {
           cause: error
@@ -2769,12 +1992,7 @@ function makeRealBackend(
     },
     registers: () => session.registers(),
     screenText: async () => {
-      const vic = await control.vicState()
-      if (!vic.supported) {
-        throw new Error(`Screen text is not available on ${context.machine}.`)
-      }
-      const bytes = await session.readMemoryBank('ram', vic.screenAddress, vic.screenAddress + 999)
-      return decodeScreenCodes(bytes)
+      return (await decodeLiveScreenText(session, { machine: context.machine })).text
     },
     waitCondition: (condition, timeoutMs) =>
       control.waitForCondition({ condition, timeoutMs, resume: false }),
@@ -2829,16 +2047,21 @@ function makeRealBackend(
           await session.pause()
         },
         registers: () => session.registers(),
-        setCheckpoint: (options) => session.setCheckpoint(options),
+        createInternalCheckpoint: (owner, options, options2) =>
+          createOwnedCheckpoint(session, owner, options, options2),
+        deleteInternalCheckpoint: (checkpoint, owner) =>
+          deleteOwnedCheckpoint(session, owner, checkpoint),
+        setCheckpoint: (options) =>
+          createOwnedCheckpoint(session, 'gameplay', options, { rearmable: true }),
+        removeBreakpoint: (checkpoint) => deleteOwnedCheckpoint(session, 'gameplay', checkpoint),
         setCondition: (checkpoint, expression) => session.setCondition(checkpoint, expression),
-        removeBreakpoint: (checkpoint) => session.removeBreakpoint(checkpoint),
         waitForStop: (timeoutMs) => session.waitForStop(timeoutMs),
         run: () => session.run(),
         textCommand: (command, timeoutMs, options) =>
           session.textCommand(command, timeoutMs, options)
       }
       return runFrameBudget(
-        { ...request, target: 'primary' },
+        { ...request, target: 'primary', checkpointOwner: 'gameplay' },
         {
           createSession: () => {
             throw new Error('Gameplay scenario budget measurement reuses the current session.')
@@ -2937,9 +2160,7 @@ async function createRealGameplayBackend(
       throw new Error('Gameplay test target "primary" requires the live MCP primary session.')
     }
     const warnings: string[] = []
-    if (session.state === 'running') {
-      await session.pause()
-    }
+    const pauseState = await control.pausePrimary()
     if (context.snapshot !== undefined) {
       const loaded = await control.loadSnapshot({ path: context.snapshot.path })
       warnings.push(...loaded.warnings)
@@ -2952,7 +2173,7 @@ async function createRealGameplayBackend(
       backend,
       initialWarnings: warnings,
       cleanup: async ({ resume }) => {
-        if (resume) {
+        if (resume && pauseState.wasRunning) {
           if (session.state !== 'running') await session.run()
         } else if (session.live && session.state === 'running') {
           await session.pause()
@@ -3002,10 +2223,14 @@ async function createRealGameplayBackend(
       started = true
       const entryCheckpoint = session.checkpoint
       if (entryCheckpoint !== undefined) {
-        if (runAddress !== undefined) {
-          await waitForGameplayEntryStop(session, entryCheckpoint, context.wallDeadline)
+        if (runAddress !== undefined && supportsRunToEntry(session)) {
+          await session.runToEntry(Math.max(1, context.wallDeadline - Date.now()))
+        } else {
+          if (runAddress !== undefined) {
+            await waitForGameplayEntryStop(session, entryCheckpoint, context.wallDeadline)
+          }
+          await deleteOwnedCheckpoint(session, 'entry', entryCheckpoint)
         }
-        await session.removeBreakpoint(entryCheckpoint)
       }
     }
   } catch (error) {
@@ -3052,37 +2277,237 @@ function parseProfileRoutines(
   return { routines, routineCount: rows.length, profiledCycles }
 }
 
-function collectMemoryRanges(
-  scenario: GameplayScenario,
+function collectCompiledSteps(
+  steps: readonly CompiledScenarioStep[],
+  out: CompiledScenarioStep[] = []
+): CompiledScenarioStep[] {
+  for (const entry of steps) {
+    out.push(entry)
+    if (entry.op === 'until') {
+      const body = (entry.step as { body?: CompiledScenarioStep[] }).body
+      if (Array.isArray(body)) collectCompiledSteps(body, out)
+    }
+  }
+  return out
+}
+
+function mergeActiveRangesLocal(ranges: ReadonlyArray<[number, number]>): Array<[number, number]> {
+  const sorted = [...ranges].sort((left, right) => left[0] - right[0] || left[1] - right[1])
+  const merged: Array<[number, number]> = []
+  for (const range of sorted) {
+    const previous = merged[merged.length - 1]
+    if (previous === undefined || range[0] > previous[1]) merged.push([range[0], range[1]])
+    else previous[1] = Math.max(previous[1], range[1])
+  }
+  return merged
+}
+
+function buildGameplayActiveDma(input: {
+  include: boolean
+  perFrameRows: ReadonlyArray<{ frame: number; activeCycles: number }>
+  intervals: ReadonlyArray<{
+    start: { frame: number; cycles: number }
+    end: { frame: number; cycles: number }
+  }>
+  samples: ReadonlyMap<number, { frame: number; registers?: VicDmaRegisters; failure?: string }>
+  cyclesPerLine: number
+  linesPerFrame: number
+  boundaryLine: number
+  frameCycles: number
+}): {
+  estimate?: ActiveVicDmaEstimate
+  perFrameMap: Map<
+    number,
+    {
+      badlineCycles: number
+      spriteDmaCycles: number
+      totalCycles: number
+      activeOverlapCycles: number
+      idleOverlapCycles: number
+    }
+  >
+  warnings: string[]
+} {
+  const perFrameMap = new Map<
+    number,
+    {
+      badlineCycles: number
+      spriteDmaCycles: number
+      totalCycles: number
+      activeOverlapCycles: number
+      idleOverlapCycles: number
+    }
+  >()
+  if (!input.include) return { perFrameMap, warnings: [] }
+  const badlineDmaCycles = 40
+  const badlineStartCycle = 18
+  const spriteStartCycle = 0
+  const dmaSamples: Array<{
+    frame: number
+    badlineCycles: number
+    spriteDmaCycles: number
+    totalCycles: number
+    activeOverlapCycles: number
+    idleOverlapCycles: number
+    activeExcludingStalls: number
+    failure?: string
+  }> = []
+  for (const row of input.perFrameRows) {
+    const raw = input.samples.get(row.frame)
+    if (raw === undefined || raw.failure !== undefined || raw.registers === undefined) {
+      dmaSamples.push({
+        frame: row.frame,
+        badlineCycles: 0,
+        spriteDmaCycles: 0,
+        totalCycles: 0,
+        activeOverlapCycles: 0,
+        idleOverlapCycles: 0,
+        activeExcludingStalls: 0,
+        failure: raw?.failure ?? 'the VIC register sample was not collected for this measured frame'
+      })
+      continue
+    }
+    const registers = raw.registers
+    let badlineLines = 0
+    const stalls: Array<[number, number]> = []
+    for (let line = 0; line < input.linesPerFrame; line += 1) {
+      const relativeLine =
+        line >= input.boundaryLine
+          ? line - input.boundaryLine
+          : line + input.linesPerFrame - input.boundaryLine
+      const lineOffset = relativeLine * input.cyclesPerLine
+      const spriteCycles = spriteDmaCyclesPerLine(registers, line, input.linesPerFrame)
+      if (spriteCycles > 0) {
+        stalls.push([lineOffset + spriteStartCycle, lineOffset + spriteStartCycle + spriteCycles])
+      }
+      if (isBadlineEligible(registers, line, input.linesPerFrame)) {
+        badlineLines += 1
+        stalls.push([
+          lineOffset + badlineStartCycle,
+          lineOffset + badlineStartCycle + badlineDmaCycles
+        ])
+      }
+    }
+    const badlineCycles = badlineLines * badlineDmaCycles
+    const frameDma = computeVicDmaForBucket(registers, 0, input.linesPerFrame, input.linesPerFrame)
+    const spriteDmaCycles = frameDma.spriteDmaEstimate
+    const totalCycles = badlineCycles + spriteDmaCycles
+    const localActive = mergeActiveRangesLocal(
+      input.intervals
+        .filter(
+          (interval) => interval.start.frame === row.frame || interval.end.frame === row.frame
+        )
+        .map((interval) => {
+          const start = Math.max(
+            0,
+            Math.min(input.frameCycles, interval.start.cycles - row.frame * input.frameCycles)
+          )
+          const end = Math.max(
+            0,
+            Math.min(input.frameCycles, interval.end.cycles - row.frame * input.frameCycles)
+          )
+          return [start, end] as [number, number]
+        })
+    )
+    let overlap = 0
+    for (const [stallStart, stallEnd] of stalls) {
+      for (const [activeStart, activeEnd] of localActive) {
+        const start = Math.max(stallStart, activeStart)
+        const end = Math.min(stallEnd, activeEnd)
+        if (end > start) overlap += end - start
+      }
+    }
+    const activeOverlapCycles = Math.max(0, Math.min(totalCycles, Math.round(overlap)))
+    const idleOverlapCycles = totalCycles - activeOverlapCycles
+    const activeExcludingStalls = Math.max(0, Math.round(row.activeCycles - activeOverlapCycles))
+    const perFrame = {
+      badlineCycles,
+      spriteDmaCycles,
+      totalCycles,
+      activeOverlapCycles,
+      idleOverlapCycles
+    }
+    perFrameMap.set(row.frame, perFrame)
+    dmaSamples.push({ frame: row.frame, ...perFrame, activeExcludingStalls })
+  }
+  const estimate = summarizeActiveVicDma(dmaSamples, input.perFrameRows.length)
+  const warnings: string[] = []
+  if (estimate.available) {
+    warnings.push(
+      'The VIC DMA estimate is an approximate static-register model and never affects the active pass decision.'
+    )
+  } else {
+    perFrameMap.clear()
+    warnings.push(
+      `The optional VIC DMA estimate is unavailable: ${(estimate.reason ?? 'no reason was reported.').replace(/\.$/, '')}.`
+    )
+  }
+  return { estimate, perFrameMap, warnings }
+}
+
+function collectCompiledMemoryRanges(
+  leaves: readonly CompiledScenarioStep[],
   build: BuildIdentity
 ): { ranges: MemoryRange[]; warnings: string[] } {
   const warnings: string[] = []
   const ranges: MemoryRange[] = []
   const seen = new Set<string>()
-  const add = (range: MemoryRange): boolean => {
-    const key = `${range.address}-${range.end}`
-    if (seen.has(key)) return false
+  const add = (range: MemoryRange): void => {
+    const selectorKey = `${range.selector?.bank ?? ''}:${range.selector?.io === true}:${range.selector?.colorRam === true}`
+    const key = `${range.address}-${range.end}:${selectorKey}`
+    if (seen.has(key)) return
     const total = ranges.reduce((sum, entry) => sum + (entry.end - entry.address + 1), 0)
     if (ranges.length >= MAX_MEMORY_DUMP_RANGES) {
       warnings.push(`Failure memory dumps are capped at ${MAX_MEMORY_DUMP_RANGES} ranges.`)
-      return false
+      return
     }
     if (total + (range.end - range.address + 1) > MAX_MEMORY_DUMP_BYTES) {
       warnings.push('Failure memory dumps are capped at 128 KiB; later ranges were omitted.')
-      return false
+      return
     }
     seen.add(key)
     ranges.push(range)
-    return true
   }
-  for (const [index, step] of scenario.steps.entries()) {
-    if (step.op !== 'assert' || step.assertion.kind !== 'memory') continue
-    const length = Array.isArray(step.assertion.expected) ? step.assertion.expected.length : 1
-    add({
-      address: step.assertion.address,
-      end: step.assertion.address + length - 1,
-      label: `assertion step ${index + 1}`
-    })
+  for (const [index, entry] of leaves.entries()) {
+    if (entry.op !== 'assert') continue
+    const step = entry.step as Record<string, unknown>
+    const assertion = isRecord(step.assertion) ? step.assertion : undefined
+    if (assertion === undefined) continue
+    if (assertion.kind === 'memory') {
+      let length: number
+      try {
+        length = memoryAssertionLength(assertion.expected as MemoryAssertion['expected'])
+      } catch {
+        continue
+      }
+      if (
+        typeof assertion.address === 'number' &&
+        Number.isInteger(assertion.address) &&
+        Number.isInteger(length)
+      ) {
+        add({
+          address: assertion.address,
+          end: assertion.address + length - 1,
+          label: `assertion step ${index + 1}`
+        })
+      }
+    } else if (
+      assertion.kind === 'memoryHash' &&
+      typeof assertion.address === 'number' &&
+      typeof assertion.length === 'number'
+    ) {
+      const selector: MemorySpaceSelector = {
+        ...(typeof assertion.bank === 'string' ? { bank: assertion.bank } : {}),
+        ...(assertion.io === true ? { io: true } : {}),
+        ...(assertion.colorRam === true ? { colorRam: true } : {})
+      }
+      add({
+        address: assertion.address,
+        end: assertion.address + assertion.length - 1,
+        label: `assertion step ${index + 1}`,
+        ...(Object.keys(selector).length > 0 ? { selector } : {})
+      })
+    }
   }
   if (build.payloadLength > 0) {
     add({
@@ -3122,7 +2547,8 @@ function describeCondition(condition: WaitCondition): string {
   }
   if (condition.type === 'raster') return `raster line ${condition.line}`
   if (condition.type === 'frame') return `frame ${condition.frame}`
-  return `expression ${condition.expression}`
+  if (condition.type === 'expression') return `expression ${condition.expression}`
+  return `memoryHash $${condition.address.toString(16).padStart(4, '0')} ${condition.compare}`
 }
 
 function excerpt(text: string, max = 200): string {
@@ -3134,20 +2560,54 @@ export async function runGameplayTest(
   rawRequest: unknown,
   deps: GameplayTestDeps
 ): Promise<GameplayRunOutcome> {
-  const request = parseGameplayTestRequest(rawRequest)
+  const request = parseGameplayTestRequest(rawRequest, {
+    ...(deps.frameBudgetConfig !== undefined ? { activeBudgetConfig: deps.frameBudgetConfig } : {})
+  })
   if (!deps.permissions.has('emulator-control')) throw new Error(EMULATOR_CONTROL_MESSAGE)
-  const loaded = await loadGameplayScenario(deps.store, deps.projectDir, request.scenario)
-  const scenario = loaded.scenario
+  let loaded: {
+    scenario: GameplayScenarioInput
+    compiled: CompiledScenario
+    sha256: string
+    source: 'inline' | 'path'
+  }
+  if (typeof request.scenario !== 'string' && request.compiledScenario !== undefined) {
+    const compiled = request.compiledScenario
+    const scenario: GameplayScenarioInput =
+      compiled.schemaVersion === 1
+        ? scenarioFromCompiledV1(compiled)
+        : (request.scenario as GameplayScenarioV2)
+    const text = JSON.stringify(scenario)
+    loaded = {
+      scenario,
+      compiled,
+      sha256: sha256Hex(text),
+      source: 'inline'
+    }
+  } else {
+    loaded = await loadGameplayScenario(deps.store, deps.projectDir, request.scenario, {
+      ...(request.vars !== undefined ? { requestVars: request.vars } : {}),
+      maxFrames: request.maxFrames,
+      stopOnFailure: request.stopOnFailure,
+      ...(request.retry !== undefined ? { retry: request.retry } : {}),
+      ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
+      ...(deps.frameBudgetConfig !== undefined
+        ? { activeBudgetConfig: deps.frameBudgetConfig }
+        : {})
+    })
+  }
+  const compiled = loaded.compiled
+  const allCompiledSteps = collectCompiledSteps(compiled.steps)
+  const allCompiledLeaves = allCompiledSteps.filter((entry) => entry.op !== 'until')
 
   // Dynamic permission + export-target preflight before any session or emulator side effect.
   if (request.snapshot !== undefined && !deps.permissions.has('emulator-write')) {
     throw new Error(SNAPSHOT_WRITE_MESSAGE)
   }
-  for (const step of scenario.steps) {
-    if (step.op === 'checkpoint' && !deps.permissions.has('emulator-write')) {
+  for (const entry of allCompiledSteps) {
+    if (entry.op === 'checkpoint' && !deps.permissions.has('emulator-write')) {
       throw new Error(CHECKPOINT_WRITE_MESSAGE)
     }
-    if (step.op === 'restore' && !deps.permissions.has('emulator-write')) {
+    if (entry.op === 'restore' && !deps.permissions.has('emulator-write')) {
       throw new Error(RESTORE_WRITE_MESSAGE)
     }
   }
@@ -3171,7 +2631,7 @@ export async function runGameplayTest(
   const resolved = await resolveGameplayTarget(request, deps)
   let videoStandard = resolved.videoStandard
   let model = resolved.model
-  const warnings: string[] = []
+  const warnings: string[] = [...compiled.warnings]
   let requestSnapshot: GameplaySnapshotDescriptor | undefined
   if (request.snapshot !== undefined) {
     const snapshot = await resolveGameplaySnapshot(
@@ -3190,6 +2650,7 @@ export async function runGameplayTest(
       'Gameplay test snapshot'
     )
     warnings.push(...snapshotWarnings)
+    if (snapshot.warnings !== undefined) warnings.push(...snapshot.warnings)
     if (request.target === 'isolated') {
       videoStandard = snapshot.manifest.videoStandard
       if (snapshot.manifest.model !== undefined) model = snapshot.manifest.model
@@ -3205,15 +2666,16 @@ export async function runGameplayTest(
 
   // Preflight external restore snapshots that are not declared earlier as checkpoints.
   const declaredCheckpoints = new Set<string>()
-  for (const step of scenario.steps) {
-    if (step.op === 'checkpoint') {
-      declaredCheckpoints.add(step.name)
-    } else if (step.op === 'restore' && !declaredCheckpoints.has(step.name)) {
+  for (const entry of allCompiledSteps) {
+    const step = entry.step as Record<string, unknown>
+    if (entry.op === 'checkpoint') {
+      declaredCheckpoints.add(step.name as string)
+    } else if (entry.op === 'restore' && !declaredCheckpoints.has(step.name as string)) {
       const snapshot = await resolveGameplaySnapshot(
         deps.store,
         deps.projectDir,
-        step.name,
-        `Gameplay test restore snapshot "${step.name}"`
+        step.name as string,
+        `Gameplay test restore snapshot "${step.name as string}"`
       )
       const snapshotWarnings = checkSnapshotContext(
         snapshot,
@@ -3222,19 +2684,68 @@ export async function runGameplayTest(
           videoStandard,
           ...(model !== undefined ? { model } : {})
         },
-        `Gameplay test restore snapshot "${step.name}"`
+        `Gameplay test restore snapshot "${step.name as string}"`
       )
       warnings.push(...snapshotWarnings)
+      if (snapshot.warnings !== undefined) warnings.push(...snapshot.warnings)
     }
   }
 
   // Budget measures require a marker before any emulator work begins.
-  for (const [index, step] of scenario.steps.entries()) {
-    if (step.op !== 'measure' || step.kind !== 'budget') continue
-    const marker = step.options?.marker ?? deps.configMarker
+  const runtimeResolvedBudgets = new Map<CompiledScenarioStep, ScenarioResolvedBudget>()
+  for (const entry of allCompiledLeaves) {
+    if (entry.op !== 'measure') continue
+    const measureStep = entry.step as Record<string, unknown>
+    if (measureStep.kind !== 'budget') continue
+    const options = isRecord(measureStep.options) ? measureStep.options : {}
+    if (isRecord(deps.frameBudgetConfig) || entry.resolvedBudget?.mode === 'active') {
+      const config = isRecord(deps.frameBudgetConfig) ? deps.frameBudgetConfig : {}
+      const resolvedBudget = resolveActiveFrameBudgetConfig({
+        requestMode: options.mode as 'period' | 'active' | undefined,
+        configMode: config.mode as 'period' | 'active' | undefined,
+        requestSubsystems: options.subsystems as ActiveSubsystemSpec[] | undefined,
+        configSubsystems: config.subsystems as ActiveSubsystemSpec[] | undefined,
+        requestBudgets: options.budgets as ActiveBudgetSpec[] | undefined,
+        configBudgets: config.budgets as ActiveBudgetSpec[] | undefined,
+        requestBudgetCycles: options.budgetCycles as number | undefined,
+        configIncludeVicDmaEstimate: config.includeVicDmaEstimate as boolean | undefined,
+        requestIncludeVicDmaEstimate: options.includeVicDmaEstimate as boolean | undefined,
+        configMarker: config.marker as FrameBudgetMarker | undefined
+      })
+      warnings.push(...resolvedBudget.warnings)
+      runtimeResolvedBudgets.set(entry, {
+        mode: resolvedBudget.mode,
+        active: resolvedBudget.active,
+        markerPolicy: (options.markerPolicy as 'strict' | 'tolerant' | undefined) ?? 'strict',
+        perFrame: (options.perFrame as boolean | undefined) ?? true,
+        warnings: [...resolvedBudget.warnings]
+      })
+    }
+    const effectiveBudget = runtimeResolvedBudgets.get(entry) ?? entry.resolvedBudget
+    if (effectiveBudget?.mode === 'active') {
+      const active = effectiveBudget.active
+      if (active !== null) {
+        const specs = new Set<string>()
+        for (const subsystem of active.subsystems) {
+          for (const marker of [subsystem.start, subsystem.end]) {
+            const resolvedMarker = resolveFrameBudgetMarker(marker, resolved.labels)
+            for (const spec of resolvedMarker.checkpoints) {
+              specs.add(`${spec.start}:${spec.end}:${spec.operation}:${spec.condition ?? ''}`)
+            }
+          }
+        }
+        if (specs.size > 64) {
+          throw new Error(
+            'Active budget marker plan resolves to more than 64 unique checkpoint specs; reduce marker ranges or subsystems.'
+          )
+        }
+      }
+      continue
+    }
+    const marker = options.marker ?? deps.configMarker
     if (marker === undefined) {
       throw new Error(
-        `Gameplay test budget measure at step ${index + 1} requires a marker; pass options.marker or configure testing.frameBudget.marker in commodore-studio.json.`
+        `Gameplay test budget measure at step ${entry.planIndex + 1} requires a marker; pass options.marker or configure testing.frameBudget.marker in commodore-studio.json.`
       )
     }
     try {
@@ -3242,7 +2753,7 @@ export async function runGameplayTest(
       resolveFrameBudgetMarker(parsedMarker, resolved.labels)
     } catch (error) {
       throw new Error(
-        `Gameplay test budget marker at step ${index + 1} is invalid: ${sentence(errorMessage(error))}`,
+        `Gameplay test budget marker at step ${entry.planIndex + 1} is invalid: ${sentence(errorMessage(error))}`,
         { cause: error }
       )
     }
@@ -3251,29 +2762,43 @@ export async function runGameplayTest(
   const nowFn = deps.now ?? (() => new Date())
   const startedAt = nowFn()
   const startMs = Date.now()
-  const wallTimeoutMs = deps.wallTimeoutMs ?? GAMEPLAY_WALL_BUDGET_MS
+  const wallTimeoutMs = deps.wallTimeoutMs ?? request.timeoutMs ?? GAMEPLAY_WALL_BUDGET_MS
   const cleanupGraceMs = deps.cleanupGraceMs ?? GAMEPLAY_CLEANUP_GRACE_MS
   const deadline = startMs + wallTimeoutMs
+  const signal = deps.signal ?? new AbortController().signal
   const wallMessage = (detail: string): string =>
     `Gameplay test wall-clock safety budget of ${wallTimeoutMs} ms exceeded while ${detail}; reduce frames or simplify the scenario and retry.`
+  const abortMessage = (detail: string): string => `Gameplay test was cancelled while ${detail}.`
+  const checkAbort = (detail: string): void => {
+    if (signal.aborted) throw new GameplayAbortError(abortMessage(detail), 'cancelled')
+  }
   const runBounded = async <T>(operation: () => Promise<T>, detail: string): Promise<T> => {
+    checkAbort(detail)
     const left = deadline - Date.now()
-    if (left <= 0) throw new GameplayAbortError(wallMessage(detail))
+    if (left <= 0) throw new GameplayAbortError(wallMessage(detail), 'timeout')
     const promise = operation()
     promise.catch(() => undefined)
     let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort: (() => void) | undefined
     try {
       return await Promise.race([
         promise,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(
-            () => reject(new GameplayAbortError(wallMessage(detail))),
+            () => reject(new GameplayAbortError(wallMessage(detail), 'timeout')),
             Math.max(1, Math.ceil(left))
           )
+          if (signal.aborted) {
+            reject(new GameplayAbortError(abortMessage(detail), 'cancelled'))
+            return
+          }
+          onAbort = () => reject(new GameplayAbortError(abortMessage(detail), 'cancelled'))
+          signal.addEventListener('abort', onAbort, { once: true })
         })
       ])
     } finally {
       if (timer !== undefined) clearTimeout(timer)
+      if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
     }
   }
 
@@ -3285,7 +2810,32 @@ export async function runGameplayTest(
 
   let handle: GameplayBackendHandle | undefined
   let backend: GameplayBackend | undefined
-  let runDirectory: { runId: string; runDir: string; refPrefix: string } | undefined
+  const requestedRunId = request.reportName
+  let runId = requestedRunId ?? generateRunId('gameplay', startedAt, deps.newId)
+  if (requestedRunId !== undefined) {
+    const existing = await lstatIfExists(join(deps.store.root, 'reports', runId))
+    if (existing !== null) {
+      throw new Error(
+        `Gameplay report bundle "${runId}" already exists; choose another reportName or remove the existing run.`
+      )
+    }
+  } else {
+    let existing = await lstatIfExists(join(deps.store.root, 'reports', runId))
+    for (let attempt = 0; existing !== null && attempt < 5; attempt += 1) {
+      runId = generateRunId('gameplay', startedAt, () => randomUUID())
+      existing = await lstatIfExists(join(deps.store.root, 'reports', runId))
+    }
+    if (existing !== null) {
+      throw new Error(
+        `Could not allocate a unique gameplay report bundle under reports/ for run "${runId}".`
+      )
+    }
+  }
+  const runDirectory = {
+    runId,
+    runDir: join(deps.store.root, 'reports', runId),
+    refPrefix: `reports/${runId}`
+  }
   const evidence: GameplayEvidence = {
     screenshots: [],
     diffs: [],
@@ -3303,9 +2853,13 @@ export async function runGameplayTest(
   const heldKeys = new Set<string>()
   const usedCaptureNames = new Set<string>()
   const reservedScreenshotNames = new Set<string>(
-    scenario.steps.map((_step, index) => `failure-step-${index + 1}.png`)
+    Array.from(
+      { length: Math.max(1, compiled.compiledSteps + 1) },
+      (_entry, index) => `failure-step-${index + 1}.png`
+    )
   )
-  const memoryRanges = collectMemoryRanges(scenario, resolved.build)
+  reservedScreenshotNames.add('failure-step-0.png')
+  const memoryRanges = collectCompiledMemoryRanges(allCompiledLeaves, resolved.build)
   warnings.push(...memoryRanges.warnings)
   let activeMeasure: ActiveMeasure | undefined
   let profilerActive = false
@@ -3313,14 +2867,22 @@ export async function runGameplayTest(
   let framesAdvanced = 0
   let stepsPassed = 0
   let stepsFailed = 0
-  let failureEvidenceCaptured = 0
+  let executionOrdinal = 0
+  let executedLeafSteps = 0
+  let retryCount = 0
+  let lifecycleStatus: 'completed' | 'failed' | 'timeout' | 'cancelled' = 'completed'
   let fatalAbort = false
+  let failureEvidenceCaptured = 0
   let stoppedLoop = false
+  const pendingAssets = new Map<string, Buffer>()
+  let outputFailureForLifecycle: GameplayFailure | undefined
   let needsAlign = false
   let setupCompleted = false
   let cleanupFailure: Error | undefined
   let cleanupStarted = false
   let cleanupDeadline = Number.POSITIVE_INFINITY
+  let lifecycleGraceDeadline: number | undefined
+  let sharedEvidenceGraceDeadline: number | undefined
   const pendingProfileStarts = new Set<PendingProfileStart>()
   const trackedCheckpointSaves = new Set<PendingCheckpointSave>()
   const lateCheckpointCleanups = new Set<Promise<void>>()
@@ -3516,16 +3078,42 @@ export async function runGameplayTest(
     expected?: unknown,
     actual?: unknown,
     details?: Record<string, unknown>,
-    preserveMessage = false
+    preserveMessage = false,
+    extra: {
+      kind?: string
+      phase?: 'ready'
+      sourcePointer?: string
+      callPointers?: string[]
+    } = {}
   ): GameplayFailure => ({
     step: stepNumber,
     stepIndex,
     op,
+    ...(extra.kind !== undefined ? { kind: extra.kind } : {}),
+    ...(extra.phase !== undefined ? { phase: extra.phase } : {}),
+    ...(extra.sourcePointer !== undefined ? { sourcePointer: extra.sourcePointer } : {}),
+    ...(extra.callPointers !== undefined && extra.callPointers.length > 0
+      ? { callPointers: [...extra.callPointers] }
+      : {}),
     message: preserveMessage ? message.trim() : sentence(message),
     ...(expected !== undefined ? { expected } : {}),
     ...(actual !== undefined ? { actual } : {}),
     ...(details !== undefined ? { details } : {})
   })
+
+  const stageAsset = (
+    assetName: string,
+    bytes: Buffer
+  ): { path: string; ref: string; bytes: number; sha256: string } => {
+    const run = runDirectory as { runId: string; runDir: string; refPrefix: string }
+    pendingAssets.set(assetName, bytes)
+    return {
+      path: join(run.runDir, 'assets', assetName),
+      ref: `${run.refPrefix}/assets/${assetName}`,
+      bytes: bytes.length,
+      sha256: sha256Hex(bytes)
+    }
+  }
 
   const captureFailureEvidence = async (
     failure: GameplayFailure,
@@ -3540,27 +3128,76 @@ export async function runGameplayTest(
     }
     failureEvidenceCaptured += 1
     const stepNumber = failure.step
-    const runDir = runDirectory.runDir
-    const refPrefix = runDirectory.refPrefix
     const graceMs = Math.max(200, Math.min(cleanupGraceMs, 2_000))
+    const lifecycleFailure =
+      failure.kind === 'timeout' ||
+      failure.kind === 'cancelled' ||
+      lifecycleStatus === 'timeout' ||
+      lifecycleStatus === 'cancelled'
+    if (lifecycleFailure && lifecycleGraceDeadline === undefined) {
+      lifecycleGraceDeadline = Date.now() + cleanupGraceMs
+    }
+    if (!lifecycleFailure && sharedEvidenceGraceDeadline === undefined) {
+      sharedEvidenceGraceDeadline = Date.now() + cleanupGraceMs
+    }
+    const evidenceGraceDeadline = lifecycleFailure
+      ? (lifecycleGraceDeadline as number)
+      : Math.min(deadline, sharedEvidenceGraceDeadline as number)
+    const evidenceReserveMs = lifecycleFailure ? Math.min(1_000, Math.floor(cleanupGraceMs / 2)) : 0
+    const evidenceStartedBeforeWallDeadline = !lifecycleFailure && Date.now() < deadline
+    let evidenceBudgetExhausted = false
+    let evidenceWallExpired = false
+    const boundedEvidence = async <T>(limitMs: number, operation: () => Promise<T>): Promise<T> => {
+      let effective = limitMs
+      const now = Date.now()
+      if (!lifecycleFailure && (!evidenceStartedBeforeWallDeadline || now >= deadline)) {
+        evidenceWallExpired = true
+        evidenceBudgetExhausted = true
+        throw new GameplayEvidenceBudgetError()
+      }
+      const left = evidenceGraceDeadline - evidenceReserveMs - now
+      if (left <= 0) {
+        evidenceBudgetExhausted = true
+        throw new GameplayEvidenceBudgetError()
+      }
+      effective = Math.min(effective, left)
+      if (!lifecycleFailure) effective = Math.min(effective, Math.max(1, deadline - now))
+      try {
+        return await withTimeout(Math.max(1, Math.ceil(effective)), operation)
+      } catch (error) {
+        if (!lifecycleFailure && evidenceStartedBeforeWallDeadline && Date.now() >= deadline) {
+          evidenceWallExpired = true
+          evidenceBudgetExhausted = true
+          throw new GameplayEvidenceBudgetError()
+        }
+        throw error
+      }
+    }
+    const handleEvidenceError = (label: string, error: unknown): void => {
+      if (error instanceof GameplayEvidenceBudgetError) {
+        evidenceBudgetExhausted = true
+        return
+      }
+      warnings.push(`Failure ${label} at step ${stepNumber}: ${sentence(errorMessage(error))}`)
+    }
     let failurePng: Buffer | undefined
     try {
-      const shot = await withTimeout(graceMs, () => backend!.captureScreenshot())
+      const shot = await boundedEvidence(graceMs, () => backend!.captureScreenshot())
       failurePng = shot.png
       const fileName = `failure-step-${stepNumber}.png`
-      const stored = await withTimeout(graceMs, () =>
-        writeRunFile(runDir, `screenshots/${fileName}`, shot.png)
-      )
+      const stored = stageAsset(fileName, shot.png)
       const entry: GameplayScreenshotEvidence = {
         step: stepNumber,
         kind: 'failure',
         name: `failure-step-${stepNumber}`,
         path: stored.path,
-        ref: `${refPrefix}/screenshots/${fileName}`,
+        ref: stored.ref,
         bytes: stored.bytes,
         sha256: stored.sha256,
         width: shot.width,
-        height: shot.height
+        height: shot.height,
+        ...(shot.crop !== undefined ? { crop: shot.crop } : {}),
+        ...(shot.display !== undefined ? { display: shot.display } : {})
       }
       evidence.screenshots.push(entry)
       evidenceImages.push({
@@ -3572,29 +3209,31 @@ export async function runGameplayTest(
         name: entry.name
       })
     } catch (error) {
-      warnings.push(
-        `Failure screenshot unavailable at step ${stepNumber}: ${sentence(errorMessage(error))}`
-      )
+      if (error instanceof GameplayEvidenceBudgetError) {
+        evidenceBudgetExhausted = true
+      } else {
+        warnings.push(
+          `Failure screenshot unavailable at step ${stepNumber}: ${sentence(errorMessage(error))}`
+        )
+      }
     }
-    if (failurePng !== undefined && initialScreenshot === undefined) {
+    if (!evidenceBudgetExhausted && failurePng !== undefined && initialScreenshot === undefined) {
       warnings.push(
         `Failure diff unavailable at step ${stepNumber}: the initial reference screenshot was not captured.`
       )
     }
-    if (failurePng !== undefined && initialScreenshot !== undefined) {
+    if (!evidenceBudgetExhausted && failurePng !== undefined && initialScreenshot !== undefined) {
       try {
         const diff = await diffPng(initialScreenshot, failurePng, 0, true)
         if (diff.diffPng !== undefined) {
           const fileName = `failure-step-${stepNumber}-diff.png`
-          const stored = await withTimeout(graceMs, () =>
-            writeRunFile(runDir, `diffs/${fileName}`, diff.diffPng as Buffer)
-          )
           const png = diff.diffPng
+          const stored = stageAsset(fileName, png)
           const entry: GameplayDiffEvidence = {
             step: stepNumber,
             kind: 'failure-diff',
             path: stored.path,
-            ref: `${refPrefix}/diffs/${fileName}`,
+            ref: stored.ref,
             bytes: stored.bytes,
             sha256: stored.sha256,
             width: shotWidth(failurePng),
@@ -3616,72 +3255,75 @@ export async function runGameplayTest(
           })
         }
       } catch (error) {
-        warnings.push(
-          `Failure diff unavailable at step ${stepNumber}: ${sentence(errorMessage(error))}`
-        )
+        handleEvidenceError('diff unavailable', error)
       }
     }
-    try {
-      failure.registers = await withTimeout(graceMs, () => backend!.registers())
-    } catch (error) {
-      warnings.push(
-        `Failure registers unavailable at step ${stepNumber}: ${sentence(errorMessage(error))}`
-      )
-    }
-    if (backend.textAvailable()) {
+    if (!evidenceBudgetExhausted) {
       try {
-        const trace = await withTimeout(graceMs * 2, () => backend!.executionTrace(50))
-        const payload = {
-          schemaVersion: 1,
-          tool: 'gameplay_test',
-          step: stepNumber,
-          op: failure.op,
-          count: trace.count,
-          instructions: trace.instructions,
-          raw: trace.raw
-        }
-        const bytes = Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, 'utf8')
-        const fileName = `failure-step-${stepNumber}-trace.json`
-        const stored = await withTimeout(graceMs, () =>
-          writeRunFile(runDir, `traces/${fileName}`, bytes)
-        )
-        evidence.traces.push({
-          step: stepNumber,
-          kind: 'cpu-history',
-          path: stored.path,
-          ref: `${refPrefix}/traces/${fileName}`,
-          bytes: stored.bytes,
-          sha256: stored.sha256,
-          count: trace.count
-        })
+        failure.registers = await boundedEvidence(graceMs, () => backend!.registers())
       } catch (error) {
+        handleEvidenceError('registers unavailable', error)
+      }
+    }
+    if (!evidenceBudgetExhausted) {
+      if (backend.textAvailable()) {
+        try {
+          const trace = await boundedEvidence(graceMs * 2, () => backend!.executionTrace(50))
+          const payload = {
+            schemaVersion: 1,
+            tool: 'gameplay_test',
+            step: stepNumber,
+            op: failure.op,
+            count: trace.count,
+            instructions: trace.instructions,
+            raw: trace.raw
+          }
+          const bytes = Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+          const fileName = `failure-step-${stepNumber}-trace.json`
+          const stored = stageAsset(fileName, bytes)
+          evidence.traces.push({
+            step: stepNumber,
+            kind: 'cpu-history',
+            path: stored.path,
+            ref: stored.ref,
+            bytes: stored.bytes,
+            sha256: stored.sha256,
+            count: trace.count
+          })
+        } catch (error) {
+          handleEvidenceError('CPU history trace (chis) unavailable', error)
+        }
+      } else {
         warnings.push(
-          `CPU history trace (chis) unavailable at step ${stepNumber}: ${sentence(errorMessage(error))}`
+          `CPU history trace (chis) unavailable at step ${stepNumber}: the VICE text monitor is unavailable.`
         )
       }
-    } else {
-      warnings.push(
-        `CPU history trace (chis) unavailable at step ${stepNumber}: the VICE text monitor is unavailable.`
-      )
     }
     for (const range of memoryRanges.ranges) {
+      if (evidenceBudgetExhausted) break
       if (evidence.memoryDumps.length >= 64) {
         warnings.push('Failure memory dump count is capped at 64 files.')
         break
       }
       try {
-        const bytes = await withTimeout(graceMs * 2, () =>
-          backend!.readMemory(range.address, range.end)
-        )
-        if (bytes.length !== range.end - range.address + 1) {
-          throw new Error(
-            `memory read returned ${bytes.length} bytes for ${range.end - range.address + 1} requested`
+        const length = range.end - range.address + 1
+        const readRange = async (): Promise<Buffer> => {
+          if (range.selector === undefined || Object.keys(range.selector).length === 0) {
+            return backend!.readMemory(range.address, range.end)
+          }
+          return await readSpaceBytes(
+            range.address,
+            length,
+            range.selector,
+            `reading failure memory dump ${range.address.toString(16)}-${range.end.toString(16)}`
           )
         }
+        const bytes = await boundedEvidence(graceMs * 2, readRange)
+        if (bytes.length !== length) {
+          throw new Error(`memory read returned ${bytes.length} bytes for ${length} requested`)
+        }
         const fileName = `step-${stepNumber}-${range.address.toString(16).padStart(4, '0')}-${range.end.toString(16).padStart(4, '0')}.bin`
-        const stored = await withTimeout(graceMs, () =>
-          writeRunFile(runDir, `memory/${fileName}`, bytes)
-        )
+        const stored = stageAsset(fileName, bytes)
         evidence.memoryDumps.push({
           step: stepNumber,
           ...(range.label !== undefined ? { label: range.label } : {}),
@@ -3690,28 +3332,27 @@ export async function runGameplayTest(
           length: bytes.length,
           bytes: stored.bytes,
           path: stored.path,
-          ref: `${refPrefix}/memory/${fileName}`,
+          ref: stored.ref,
           sha256: stored.sha256
         })
       } catch (error) {
-        warnings.push(
-          `Failure memory dump unavailable for $${range.address.toString(16).padStart(4, '0')}-$${range.end.toString(16).padStart(4, '0')}: ${sentence(errorMessage(error))}`
-        )
+        if (error instanceof GameplayEvidenceBudgetError) {
+          evidenceBudgetExhausted = true
+        } else {
+          warnings.push(
+            `Failure memory dump unavailable for $${range.address.toString(16).padStart(4, '0')}-$${range.end.toString(16).padStart(4, '0')}: ${sentence(errorMessage(error))}`
+          )
+        }
       }
     }
-    if (evidence.snapshot === undefined) {
+    if (!evidenceBudgetExhausted && evidence.snapshot === undefined) {
       const fileName = `failure-step-${stepNumber}.vsf`
-      const target = resolve(runDir, `snapshots/${fileName}`)
-      const temporary = resolve(
-        runDir,
-        `snapshots/.failure-step-${stepNumber}-${randomUUID().slice(0, 12)}.tmp.vsf`
-      )
+      const temporary = join(deps.store.root, artifactTempName('tmp', '.vsf'))
       try {
-        if (!isWithin(runDir, target) || !isWithin(runDir, temporary)) {
-          throw new Error('failure snapshot path escapes the run folder')
+        if (!isWithin(deps.store.root, temporary)) {
+          throw new Error('failure snapshot temporary path escapes the artifact store')
         }
-        await mkdir(dirname(target), { recursive: true, mode: DIRECTORY_MODE })
-        await withTimeout(graceMs * 2, () => backend!.dumpSnapshot(temporary))
+        await boundedEvidence(graceMs * 2, () => backend!.dumpSnapshot(temporary))
         const info = await lstatIfExists(temporary)
         if (!info || info.isSymbolicLink() || !info.isFile() || info.size === 0) {
           throw new Error('VICE did not write a non-empty failure snapshot')
@@ -3721,30 +3362,67 @@ export async function runGameplayTest(
         } catch (error) {
           if (process.platform !== 'win32') throw error
         }
-        await rename(temporary, target)
-        try {
-          await chmod(target, FILE_MODE)
-        } catch (error) {
-          if (process.platform !== 'win32') throw error
-        }
-        const bytes = await readFile(target)
+        const bytes = await readFile(temporary)
         if (bytes.length === 0 || bytes.length !== info.size) {
           throw new Error('VICE wrote an incomplete failure snapshot')
         }
+        await rm(temporary, { force: true }).catch(() => undefined)
+        const stored = stageAsset(fileName, bytes)
         evidence.snapshot = {
           step: stepNumber,
-          path: target,
-          ref: `${refPrefix}/snapshots/${fileName}`,
-          bytes: bytes.length,
-          sha256: sha256Hex(bytes)
+          path: stored.path,
+          ref: stored.ref,
+          bytes: stored.bytes,
+          sha256: stored.sha256
         }
       } catch (error) {
         await rm(temporary, { force: true }).catch(() => undefined)
-        await rm(target, { force: true }).catch(() => undefined)
-        warnings.push(
-          `Failure snapshot unavailable at step ${stepNumber}: ${sentence(errorMessage(error))}`
-        )
+        if (error instanceof GameplayEvidenceBudgetError) {
+          evidenceBudgetExhausted = true
+        } else {
+          warnings.push(
+            `Failure snapshot unavailable at step ${stepNumber}: ${sentence(errorMessage(error))}`
+          )
+        }
       }
+    }
+    if (evidenceWallExpired) {
+      warnings.push(
+        `Failure evidence capture for step ${stepNumber} stopped at the wall-clock deadline; remaining evidence was skipped.`
+      )
+      if (!lifecycleFailure && evidenceStartedBeforeWallDeadline) {
+        lifecycleStatus = 'timeout'
+        fatalAbort = true
+        stoppedLoop = true
+        if (lifecycleGraceDeadline === undefined) {
+          lifecycleGraceDeadline = Date.now() + cleanupGraceMs
+        }
+        const timeoutFailure = buildFailure(
+          stepNumber,
+          stepIndex,
+          failure.op,
+          wallMessage(`capturing failure evidence for step ${stepNumber}`),
+          undefined,
+          undefined,
+          undefined,
+          false,
+          {
+            kind: 'timeout',
+            ...(failure.phase !== undefined ? { phase: failure.phase } : {}),
+            ...(failure.sourcePointer !== undefined
+              ? { sourcePointer: failure.sourcePointer }
+              : {}),
+            ...(failure.callPointers !== undefined ? { callPointers: failure.callPointers } : {})
+          }
+        )
+        failures.push(timeoutFailure)
+        stepsFailed += 1
+        outputFailureForLifecycle = timeoutFailure
+      }
+    } else if (evidenceBudgetExhausted) {
+      warnings.push(
+        `Failure evidence capture for step ${stepNumber} was bounded by the cleanup grace; remaining evidence was skipped.`
+      )
     }
     void stepIndex
   }
@@ -3793,7 +3471,8 @@ export async function runGameplayTest(
     if (framesAdvanced + count > request.maxFrames) {
       throw new GameplayAbortError(
         `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}); ` +
-          `${framesAdvanced} frames already advanced and ${count} more were requested; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`
+          `${framesAdvanced} frames already advanced and ${count} more were requested; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+        'maxFrames'
       )
     }
     if (backend === undefined) throw new Error('Gameplay backend is not ready.')
@@ -3810,7 +3489,8 @@ export async function runGameplayTest(
       const chunk = sidActive ? 1 : Math.min(remaining, MAX_FRAME_ADVANCE_CHUNK)
       if (deadline - Date.now() <= 0) {
         throw new GameplayAbortError(
-          wallMessage(`advancing ${count} frames at step ${stepIndex + 1} (${op})`)
+          wallMessage(`advancing ${count} frames at step ${stepIndex + 1} (${op})`),
+          'timeout'
         )
       }
       const beforeChunk = await runBounded(
@@ -3820,7 +3500,8 @@ export async function runGameplayTest(
       const left = deadline - Date.now()
       if (left <= 0) {
         throw new GameplayAbortError(
-          wallMessage(`advancing ${count} frames at step ${stepIndex + 1} (${op})`)
+          wallMessage(`advancing ${count} frames at step ${stepIndex + 1} (${op})`),
+          'timeout'
         )
       }
       let result: { framesAdvanced: number; to: TimingSnapshot }
@@ -3853,145 +3534,584 @@ export async function runGameplayTest(
     }
   }
 
-  const conditionValue = async (condition: GameplayWaitCondition): Promise<number | string> => {
-    if (backend === undefined) throw new Error('Gameplay backend is not ready.')
-    if (condition.type === 'memory') {
-      const bytes = await runBounded(
-        () => backend!.readMemory(condition.address, condition.address + condition.size - 1),
-        `reading memory for condition at $${condition.address.toString(16)}`
+  let localStateGeneration = 0
+  const currentGeneration = (): number =>
+    backend?.sessionGeneration !== undefined ? backend.sessionGeneration() : localStateGeneration
+
+  const recordRetries = (
+    stepIndex: number,
+    op: string,
+    retries: ReadonlyArray<{ attempt: number; reason: string }>
+  ): void => {
+    if (retries.length === 0) return
+    retryCount += retries.length
+    for (const retry of retries) {
+      warnings.push(
+        `Scenario step ${stepIndex + 1} (${op}) retried condition attempt ${retry.attempt}: ${retry.reason}.`
       )
-      const low = bytes[0] ?? 0
-      const high = bytes[1] ?? 0
-      return condition.size === 1 ? low : low + high * 256
     }
-    if (condition.type === 'register') {
-      const registers = normaliseRegisters(
-        await runBounded(() => backend!.registers(), `reading registers for condition`)
-      )
-      const values: Record<WaitRegister, number> = {
-        A: registers.a,
-        X: registers.x,
-        Y: registers.y,
-        SP: registers.sp,
-        PC: registers.pc,
-        FL: registers.flags
-      }
-      return values[condition.register]
-    }
-    const timing = await runBounded(() => backend!.timing(), 'reading timing for condition')
-    if (condition.type === 'raster') return timing.rasterLine * 1000 + timing.rasterCycle
-    if (condition.type === 'frame') return timing.frame
-    return 0
   }
 
-  const waitForPrimitiveCondition = async (
-    condition: Extract<GameplayWaitCondition, { type: 'raster' | 'expression' }>,
-    timeoutFrames: number,
-    stepIndex: number,
-    op: string
-  ): Promise<boolean> => {
+  const waitTimeoutMs = (timeoutFrames: number): number => {
+    const hz = profile.refreshHz ?? 50
+    const wallLeft = Math.max(1, deadline - Date.now())
+    return Math.max(1, Math.min(wallLeft, Math.max(1, Math.ceil((timeoutFrames * 1000) / hz))))
+  }
+
+  const readSpaceBytes = async (
+    address: number,
+    length: number,
+    selector: MemorySpaceSelector,
+    detail: string
+  ): Promise<Buffer> => {
     if (backend === undefined) throw new Error('Gameplay backend is not ready.')
+    return await runBounded(async () => {
+      if (backend!.readMemorySpace !== undefined) {
+        return backend!.readMemorySpace(address, length, selector)
+      }
+      if (selector.bank !== undefined) {
+        throw new Error('This gameplay backend does not expose named VICE memory banks.')
+      }
+      if (selector.io === true) {
+        return backend!.readIoMemory(address, address + length - 1)
+      }
+      if (selector.colorRam === true) {
+        throw new Error(
+          'This gameplay backend does not expose color RAM memory space reads; read the low nibble from a backend with readMemorySpace support instead.'
+        )
+      }
+      return backend!.readMemory(address, address + length - 1)
+    }, detail)
+  }
+
+  const readWaitMemory = async (
+    address: number,
+    size: 1 | 2,
+    condition: Extract<WaitCondition, { type: 'memory' }>
+  ): Promise<number> => {
+    const selector: MemorySpaceSelector = {
+      ...(condition.bank !== undefined ? { bank: condition.bank } : {}),
+      ...(condition.io === true ? { io: true } : {}),
+      ...(condition.colorRam === true ? { colorRam: true } : {})
+    }
+    const bytes = await readSpaceBytes(
+      address,
+      size,
+      selector,
+      `reading memory for condition at $${address.toString(16)}`
+    )
+    if (bytes.length < size) {
+      throw new Error(`Memory read returned ${bytes.length} byte(s) for a ${size}-byte condition.`)
+    }
+    return size === 1 ? (bytes[0] as number) : (bytes[0] as number) + (bytes[1] as number) * 256
+  }
+
+  const readWaitMemoryHash = async (
+    condition: Extract<WaitCondition, { type: 'memoryHash' }>
+  ): Promise<string> => {
+    const selector: MemorySpaceSelector = {
+      ...(condition.bank !== undefined ? { bank: condition.bank } : {}),
+      ...(condition.io === true ? { io: true } : {}),
+      ...(condition.colorRam === true ? { colorRam: true } : {})
+    }
+    const bytes = await readSpaceBytes(
+      condition.address,
+      condition.length,
+      selector,
+      `hashing memory for condition at $${condition.address.toString(16)}`
+    )
+    return computeChecksum(bytes, condition.algorithm ?? 'fnv1a32')
+  }
+
+  const buildWaitRequest = (
+    conditions: readonly WaitCondition[],
+    mode: 'all' | 'any',
+    timeoutFrames: number,
+    minFrames: number,
+    multi: boolean
+  ): NormalizedWaitRequest => {
+    const retry = request.retry ?? { maxAttempts: 3, falseStopRetries: 2 }
+    const input = {
+      ...(multi ? { conditions: [...conditions], mode } : { condition: conditions[0] }),
+      timeoutMs: waitTimeoutMs(timeoutFrames),
+      minFrames,
+      retry,
+      ...(timeoutFrames > 0 ? { maxFrames: timeoutFrames } : {})
+    }
+    return validateWaitRequest(input)
+  }
+
+  const createScenarioWaitHost = (
+    stepIndex: number,
+    conditions: readonly WaitCondition[],
+    mode: 'all' | 'any',
+    timeoutFrames: number,
+    op: string,
+    multi: boolean
+  ): { host: WaitHost; framesCounter: { frames: number } } => {
+    const framesCounter = { frames: 0 }
+    void conditions
+    void mode
+    void multi
+    void timeoutFrames
+    const registerCache = new Map<string, Promise<ViceRegisterMap>>()
+    const memoryCache = new Map<string, Promise<number>>()
+    const hashCache = new Map<string, Promise<string>>()
+    const positionCache = { value: undefined as Promise<TimingSnapshot> | undefined }
+    const clearCache = (): void => {
+      registerCache.clear()
+      memoryCache.clear()
+      hashCache.clear()
+      positionCache.value = undefined
+    }
+    const cached = <T>(
+      map: Map<string, Promise<T>>,
+      key: string,
+      load: () => Promise<T>
+    ): Promise<T> => {
+      const existing = map.get(key)
+      if (existing !== undefined) return existing
+      const promise = load()
+      map.set(key, promise)
+      promise.catch(() => {
+        if (map.get(key) === promise) map.delete(key)
+      })
+      return promise
+    }
+    const readPosition = (): Promise<TimingSnapshot> => {
+      if (positionCache.value === undefined) {
+        positionCache.value = runBounded(
+          () => backend!.timing(),
+          `reading timing for condition at step ${stepIndex + 1}`
+        )
+        positionCache.value.catch(() => {
+          positionCache.value = undefined
+        })
+      }
+      return positionCache.value
+    }
+    const host: WaitHost = {
+      sessionGeneration: currentGeneration,
+      state: () => 'stopped',
+      readRegisters: async () =>
+        cached(registerCache, 'registers', () =>
+          runBounded(
+            () => backend!.registers(),
+            `reading registers for condition at step ${stepIndex + 1}`
+          )
+        ),
+      readMemory: async (address, size, condition) => {
+        const selector: MemorySpaceSelector = {
+          ...(condition.bank !== undefined ? { bank: condition.bank } : {}),
+          ...(condition.io === true ? { io: true } : {}),
+          ...(condition.colorRam === true ? { colorRam: true } : {})
+        }
+        const key = `${address}:${size}:${condition.bank ?? ''}:${condition.io === true}:${condition.colorRam === true}`
+        return await cached(memoryCache, key, async () => {
+          const bytes = await readSpaceBytes(
+            address,
+            size,
+            selector,
+            `reading memory for condition at $${address.toString(16)}`
+          )
+          if (bytes.length < size) {
+            throw new Error(
+              `Memory read returned ${bytes.length} byte(s) for a ${size}-byte condition.`
+            )
+          }
+          return size === 1
+            ? (bytes[0] as number)
+            : (bytes[0] as number) + (bytes[1] as number) * 256
+        })
+      },
+      readMemoryHash: async (condition) => {
+        const selector: MemorySpaceSelector = {
+          ...(condition.bank !== undefined ? { bank: condition.bank } : {}),
+          ...(condition.io === true ? { io: true } : {}),
+          ...(condition.colorRam === true ? { colorRam: true } : {})
+        }
+        const key = `${condition.address}:${condition.length}:${condition.algorithm ?? 'fnv1a32'}:${condition.bank ?? ''}:${condition.io === true}:${condition.colorRam === true}`
+        return await cached(hashCache, key, async () => {
+          const bytes = await readSpaceBytes(
+            condition.address,
+            condition.length,
+            selector,
+            `hashing memory for condition at $${condition.address.toString(16)}`
+          )
+          return computeChecksum(bytes, condition.algorithm ?? 'fnv1a32')
+        })
+      },
+      readFrame: async () => (await readPosition()).frame,
+      readPosition,
+      readRaster: async () => {
+        const timing = await readPosition()
+        return { line: timing.rasterLine, cycle: timing.rasterCycle }
+      },
+      armStop: async () => {
+        throw new Error('Frame-poll gameplay waits do not arm VICE checkpoints.')
+      },
+      deleteStop: async () => undefined,
+      resume: async () => undefined,
+      halt: async () => undefined,
+      advanceFrame: async (waitSignal, waitDeadline) => {
+        if (waitSignal.aborted)
+          throw new GameplayAbortError(
+            abortMessage(`waiting at step ${stepIndex + 1}`),
+            'cancelled'
+          )
+        if (waitDeadline.expired()) throw new GameplayWaitTimeoutSignal()
+        await advanceBy(1, stepIndex, op)
+        framesCounter.frames += 1
+        clearCache()
+      },
+      waitForStop: async () => ({ kind: 'timeout', pc: 0, registers: {} }),
+      now: () => Date.now()
+    }
+    return { host, framesCounter }
+  }
+
+  const executeScenarioWait = async (
+    conditions: readonly WaitCondition[],
+    mode: 'all' | 'any',
+    timeoutFrames: number,
+    minFrames: number,
+    stepIndex: number,
+    op: string,
+    label: string,
+    multi: boolean,
+    conditionMeta?: Array<{ index: number; edge: string }>
+  ): Promise<{ met: boolean; timedOut: boolean; result?: WaitExecutionResult }> => {
+    if (backend === undefined) throw new Error('Gameplay backend is not ready.')
+    void conditionMeta
     const remainingMax = request.maxFrames - framesAdvanced
     if (remainingMax <= 0) {
       throw new GameplayAbortError(
-        `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${describeCondition(condition)}; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`
+        `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${label}; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+        'maxFrames'
       )
     }
-    const frameBudget = Math.min(timeoutFrames, remainingMax)
     const wallLeft = deadline - Date.now()
     if (wallLeft <= 0) {
       throw new GameplayAbortError(
-        wallMessage(`waiting for ${describeCondition(condition)} at step ${stepIndex + 1} (${op})`)
+        wallMessage(`waiting for ${label} at step ${stepIndex + 1} (${op})`),
+        'timeout'
       )
     }
-    const hz = profile.refreshHz ?? 50
-    const timeoutMs = Math.max(
+    const retryPolicy = request.retry ?? { maxAttempts: 3, falseStopRetries: 2 }
+    const frameTimeoutMs = Math.max(
       1,
-      Math.min(wallLeft, Math.max(1, Math.ceil((frameBudget * 1000) / hz)))
+      Math.ceil((timeoutFrames * 1000) / (profile.refreshHz ?? 50))
     )
-    const before = await runBounded(
-      () => backend!.timing(),
-      `reading timing before waiting for ${describeCondition(condition)}`
-    )
-    let result: WaitForConditionResult
-    try {
-      result = await runBounded(
-        () => backend!.waitCondition(condition, timeoutMs),
-        `waiting for ${describeCondition(condition)} at step ${stepIndex + 1} (${op})`
-      )
-    } catch (error) {
-      if (error instanceof GameplayAbortError) throw error
-      if (/foreign checkpoint/i.test(errorMessage(error))) {
-        throw new GameplayAbortError(sentence(errorMessage(error)))
-      }
-      throw error
-    }
-    const advanced = waitFrameProgress(before, result.position)
-    framesAdvanced += advanced
-    if (result.breakpoint !== undefined) {
-      throw new GameplayAbortError(
-        `Gameplay test stopped on a foreign checkpoint at PC $${result.breakpoint.pc.toString(16).padStart(4, '0')}; remove other breakpoints and watchpoints before retrying.`
-      )
-    }
-    if (framesAdvanced > request.maxFrames) {
-      throw new GameplayAbortError(
-        `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${describeCondition(condition)}; ${framesAdvanced} frames have been advanced; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`
-      )
-    }
-    if (result.conditionMet) return true
-    if (result.timedOut) {
-      if (remainingMax < timeoutFrames) {
+    const boundedByWall = deadline - Date.now() <= frameTimeoutMs
+    const assertWaitLifecycle = (): void => {
+      if (signal.aborted) {
         throw new GameplayAbortError(
-          `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${describeCondition(condition)}; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`
+          abortMessage(`waiting at step ${stepIndex + 1} (${op})`),
+          'cancelled'
         )
       }
-      return false
     }
-    return false
-  }
-
-  const conditionMet = async (
-    condition: GameplayWaitCondition,
-    initial: number | undefined
-  ): Promise<boolean> => {
-    const value = await conditionValue(condition)
-    if (condition.type === 'memory' || condition.type === 'register') {
-      if (condition.compare === 'changed') {
-        return typeof value === 'number' && initial !== undefined && value !== initial
+    const assertWaitTimeout = (timedOut: boolean): void => {
+      if (timedOut && boundedByWall) {
+        throw new GameplayAbortError(
+          wallMessage(`waiting for ${label} at step ${stepIndex + 1} (${op})`),
+          'timeout'
+        )
       }
-      return (
-        typeof value === 'number' &&
-        compareWaitValues(value, condition.compare, condition.value as number)
+    }
+    const activeWindowFramePoll = backend.isActiveBudgetWindowActive?.() === true
+    if (
+      activeWindowFramePoll &&
+      conditions.some((condition) => condition.type === 'raster' || condition.type === 'expression')
+    ) {
+      throw new GameplayScenarioFailureError(
+        'validation',
+        `Wait conditions inside an active budget measure only support memory, register, frame and memoryHash conditions; ${label} at step ${stepIndex + 1} (${op}) cannot arm checkpoints while the active window owns them.`
       )
     }
-    if (condition.type === 'frame') {
-      return typeof value === 'number' && value >= condition.frame
+    const onlyPrimitive =
+      conditions.length === 1 &&
+      (conditions[0]!.type === 'raster' || conditions[0]!.type === 'expression')
+    if (!activeWindowFramePoll && onlyPrimitive && backend.waitScenarioConditions === undefined) {
+      const condition = conditions[0] as Extract<
+        GameplayWaitCondition,
+        { type: 'raster' | 'expression' }
+      >
+      const waitStartFrames = framesAdvanced
+      let attempt = 0
+      const retries: Array<{
+        attempt: number
+        reason: 'transport-transient' | 'session-generation-changed'
+      }> = []
+      for (;;) {
+        attempt += 1
+        const attemptGeneration = currentGeneration()
+        const frameGate = Math.max(0, minFrames - (framesAdvanced - waitStartFrames))
+        if (frameGate > 0) {
+          await advanceBy(frameGate, stepIndex, op)
+        }
+        const before = await runBounded(
+          () => backend!.timing(),
+          `reading timing before waiting for ${describeCondition(condition)}`
+        )
+        let result: WaitForConditionResult
+        try {
+          result = await runBounded(
+            () => backend!.waitCondition(condition, waitTimeoutMs(timeoutFrames)),
+            `waiting for ${describeCondition(condition)} at step ${stepIndex + 1} (${op})`
+          )
+        } catch (error) {
+          if (error instanceof GameplayAbortError) throw error
+          if (signal.aborted) {
+            throw new GameplayAbortError(
+              abortMessage(`waiting at step ${stepIndex + 1} (${op})`),
+              'cancelled'
+            )
+          }
+          if (deadline - Date.now() <= 0) {
+            throw new GameplayAbortError(
+              wallMessage(
+                `waiting for ${describeCondition(condition)} at step ${stepIndex + 1} (${op})`
+              ),
+              'timeout'
+            )
+          }
+          if (/foreign checkpoint/i.test(errorMessage(error))) {
+            throw new GameplayAbortError(sentence(errorMessage(error)), 'backend')
+          }
+          const transient =
+            /disconnect|busy|text monitor.*timed out|text monitor.*reset|text monitor.*closed|text command|protocol error|socket|connection|EPIPE|ECONNRESET|ECONNREFUSED|not connected|stopwatch|position/i.test(
+              errorMessage(error)
+            )
+          if (!transient) throw error
+          if (attempt >= retryPolicy.maxAttempts) {
+            recordRetries(stepIndex, op, retries)
+            throw error
+          }
+          retries.push({ attempt, reason: 'transport-transient' })
+          continue
+        }
+        const advanced = waitFrameProgress(before, result.position)
+        framesAdvanced += advanced
+        if (currentGeneration() !== attemptGeneration) {
+          retries.push({ attempt, reason: 'session-generation-changed' })
+          if (attempt < retryPolicy.maxAttempts) continue
+          recordRetries(stepIndex, op, retries)
+          throw new Error(
+            `Gameplay scenario wait at step ${stepIndex + 1} (${op}) stayed stale after ${attempt} attempts because the session generation changed.`
+          )
+        }
+        if (result.breakpoint !== undefined) {
+          throw new GameplayAbortError(
+            `Gameplay test stopped on a foreign checkpoint at PC $${result.breakpoint.pc.toString(16).padStart(4, '0')}; remove other breakpoints and watchpoints before retrying.`,
+            'backend'
+          )
+        }
+        if (framesAdvanced > request.maxFrames) {
+          throw new GameplayAbortError(
+            `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${describeCondition(condition)}; ${framesAdvanced} frames have been advanced; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+            'maxFrames'
+          )
+        }
+        recordRetries(stepIndex, op, retries)
+        assertWaitLifecycle()
+        assertWaitTimeout(result.timedOut)
+        if (result.conditionMet) return { met: true, timedOut: false }
+        if (result.timedOut && remainingMax < timeoutFrames) {
+          throw new GameplayAbortError(
+            `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${describeCondition(condition)}; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+            'maxFrames'
+          )
+        }
+        return { met: false, timedOut: result.timedOut }
+      }
     }
-    return false
-  }
-
-  const waitForConditionFrames = async (
-    condition: GameplayWaitCondition,
-    timeoutFrames: number,
-    stepIndex: number,
-    op: string
-  ): Promise<boolean> => {
-    if (condition.type === 'raster' || condition.type === 'expression') {
-      return waitForPrimitiveCondition(condition, timeoutFrames, stepIndex, op)
+    if (!activeWindowFramePoll && backend.waitScenarioConditions !== undefined) {
+      let attempt = 0
+      const retries: Array<{
+        attempt: number
+        reason: 'transport-transient' | 'session-generation-changed'
+      }> = []
+      for (;;) {
+        attempt += 1
+        const waitRequest = buildWaitRequest(conditions, mode, timeoutFrames, minFrames, multi)
+        const before = await runBounded(
+          () => backend!.timing(),
+          `reading timing before waiting for ${label}`
+        )
+        let result: WaitExecutionResult
+        try {
+          result = await runBounded(
+            () => backend!.waitScenarioConditions!(waitRequest),
+            `waiting for ${label} at step ${stepIndex + 1} (${op})`
+          )
+        } catch (error) {
+          if (error instanceof GameplayAbortError) throw error
+          if (signal.aborted) {
+            throw new GameplayAbortError(
+              abortMessage(`waiting for ${label} at step ${stepIndex + 1} (${op})`),
+              'cancelled'
+            )
+          }
+          if (deadline - Date.now() <= 0) {
+            throw new GameplayAbortError(
+              wallMessage(`waiting for ${label} at step ${stepIndex + 1} (${op})`),
+              'timeout'
+            )
+          }
+          if (/foreign checkpoint/i.test(errorMessage(error))) {
+            throw new GameplayAbortError(sentence(errorMessage(error)), 'backend')
+          }
+          if (/Wait exceeded maxFrames/i.test(errorMessage(error))) {
+            result = {
+              conditionMet: false,
+              timedOut: true,
+              elapsedMs: 0,
+              position: await runBounded(
+                () => backend!.timing(),
+                'reading timing after wait timeout'
+              ),
+              cycles: 0,
+              pc: 0,
+              conditions: [],
+              matchedIndex: null,
+              granularity: 'frame-poll',
+              framesAdvanced: timeoutFrames,
+              attempts: attempt,
+              retries: [...retries],
+              minFrameSatisfied: false,
+              sessionGeneration: currentGeneration()
+            }
+          } else {
+            throw error
+          }
+        }
+        const staleGeneration = result.sessionGeneration !== currentGeneration()
+        if (staleGeneration && attempt < retryPolicy.maxAttempts) {
+          retries.push({ attempt, reason: 'session-generation-changed' })
+          continue
+        }
+        if (staleGeneration) {
+          result = { ...result, conditionMet: false, timedOut: false }
+        }
+        const advanced = waitFrameProgress(before, result.position)
+        framesAdvanced += advanced
+        if (result.breakpoint !== undefined) {
+          throw new GameplayAbortError(
+            `Gameplay test stopped on a foreign checkpoint at PC $${result.breakpoint.pc.toString(16).padStart(4, '0')}; remove other breakpoints and watchpoints before retrying.`,
+            'backend'
+          )
+        }
+        if (framesAdvanced > request.maxFrames) {
+          throw new GameplayAbortError(
+            `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${label}; ${framesAdvanced} frames have been advanced; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+            'maxFrames'
+          )
+        }
+        recordRetries(stepIndex, op, retries)
+        recordRetries(stepIndex, op, result.retries)
+        assertWaitLifecycle()
+        assertWaitTimeout(result.timedOut)
+        if (result.conditionMet) return { met: true, timedOut: false, result }
+        if (result.timedOut) {
+          if (remainingMax < timeoutFrames) {
+            throw new GameplayAbortError(
+              `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${label}; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+              'maxFrames'
+            )
+          }
+          return { met: false, timedOut: true, result }
+        }
+        return { met: false, timedOut: false, result }
+      }
     }
-    let initial: number | undefined
-    if (
-      (condition.type === 'memory' || condition.type === 'register') &&
-      condition.compare === 'changed'
-    ) {
-      const value = await conditionValue(condition)
-      if (typeof value === 'number') initial = value
+    const { host } = createScenarioWaitHost(stepIndex, conditions, mode, timeoutFrames, op, multi)
+    const waitRequest = buildWaitRequest(conditions, mode, timeoutFrames, minFrames, multi)
+    const framePollRequest: NormalizedWaitRequest = {
+      ...waitRequest,
+      granularity: 'frame-poll'
     }
-    for (let consumed = 0; ; consumed += 1) {
-      if (await conditionMet(condition, initial)) return true
-      if (consumed >= timeoutFrames) return false
-      await advanceBy(1, stepIndex, op)
+    let result: WaitExecutionResult
+    try {
+      result = await executeWait(framePollRequest, { ...host, signal }, signal)
+    } catch (error) {
+      if (signal.aborted) {
+        throw new GameplayAbortError(
+          abortMessage(`waiting at step ${stepIndex + 1} (${op})`),
+          'cancelled'
+        )
+      }
+      if (error instanceof GameplayWaitTimeoutSignal) {
+        result = {
+          conditionMet: false,
+          timedOut: true,
+          elapsedMs: 0,
+          position: await runBounded(() => backend!.timing(), 'reading timing after wait timeout'),
+          cycles: 0,
+          pc: 0,
+          conditions: [],
+          matchedIndex: null,
+          granularity: 'frame-poll',
+          framesAdvanced: 0,
+          attempts: 1,
+          retries: [],
+          minFrameSatisfied: false,
+          sessionGeneration: currentGeneration()
+        }
+      } else if (error instanceof Error && /Wait exceeded maxFrames/i.test(errorMessage(error))) {
+        result = {
+          conditionMet: false,
+          timedOut: true,
+          elapsedMs: 0,
+          position: await runBounded(() => backend!.timing(), 'reading timing after wait timeout'),
+          cycles: 0,
+          pc: 0,
+          conditions: [],
+          matchedIndex: null,
+          granularity: 'frame-poll',
+          framesAdvanced: timeoutFrames,
+          attempts: 1,
+          retries: [],
+          minFrameSatisfied: false,
+          sessionGeneration: currentGeneration()
+        }
+      } else if (error instanceof GameplayAbortError) {
+        throw error
+      } else if (error instanceof Error && /run was cancelled/i.test(errorMessage(error))) {
+        throw new GameplayAbortError(abortMessage(`waiting at step ${stepIndex + 1}`), 'cancelled')
+      } else if (error instanceof Error && /wall deadline/i.test(errorMessage(error))) {
+        throw new GameplayAbortError(wallMessage(`waiting at step ${stepIndex + 1}`), 'timeout')
+      } else if (/foreign checkpoint/i.test(errorMessage(error))) {
+        throw new GameplayAbortError(sentence(errorMessage(error)), 'backend')
+      } else {
+        throw error
+      }
     }
+    if (deadline - Date.now() <= 0) {
+      throw new GameplayAbortError(wallMessage(`waiting at step ${stepIndex + 1}`), 'timeout')
+    }
+    assertWaitLifecycle()
+    assertWaitTimeout(result.timedOut)
+    recordRetries(stepIndex, op, result.retries)
+    if (result.conditionMet && framesAdvanced > request.maxFrames) {
+      throw new GameplayAbortError(
+        `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${label}; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+        'maxFrames'
+      )
+    }
+    if (result.breakpoint !== undefined) {
+      throw new GameplayAbortError(
+        `Gameplay test stopped on a foreign checkpoint at PC $${result.breakpoint.pc.toString(16).padStart(4, '0')}; remove other breakpoints and watchpoints before retrying.`,
+        'backend'
+      )
+    }
+    if (result.timedOut && framesAdvanced >= request.maxFrames && remainingMax <= timeoutFrames) {
+      throw new GameplayAbortError(
+        `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (${op}) while waiting for ${label}; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+        'maxFrames'
+      )
+    }
+    return { met: result.conditionMet, timedOut: result.timedOut, result }
   }
 
   const evaluateAssertion = async (
@@ -4095,6 +4215,38 @@ export async function runGameplayTest(
         }
       }
     }
+    if (assertion.kind === 'memoryHash') {
+      const selector: MemorySpaceSelector = {
+        ...(assertion.bank !== undefined ? { bank: assertion.bank } : {}),
+        ...(assertion.io === true ? { io: true } : {}),
+        ...(assertion.colorRam === true ? { colorRam: true } : {})
+      }
+      const bytes = await readSpaceBytes(
+        assertion.address,
+        assertion.length,
+        selector,
+        `reading memory hash range $${assertion.address.toString(16)} at step ${stepIndex + 1}`
+      )
+      if (bytes.length < assertion.length) {
+        throw new Error(
+          `Memory hash read returned ${bytes.length} bytes for ${assertion.length} requested at $${assertion.address.toString(16)}.`
+        )
+      }
+      const actualDigest = computeChecksum(bytes, assertion.algorithm)
+      const details = memoryHashFailureDetails(assertion, actualDigest)
+      if (details.pass) return { status: 'passed' }
+      const failureDetails: Record<string, unknown> = {
+        ...details,
+        pass: false
+      }
+      return {
+        status: 'failed',
+        message: `Assertion failed at step ${stepIndex + 1}: ${details.message}`,
+        expected: details.expected,
+        actual: details.actual,
+        details: failureDetails
+      }
+    }
     if (assertion.kind === 'pixel') {
       const shot = await runBounded(
         () => backend!.captureScreenshot(),
@@ -4184,14 +4336,385 @@ export async function runGameplayTest(
     }
   }
 
+  const joystickFlags = (mask: number): Record<string, boolean> => ({
+    up: (mask & 1) !== 0,
+    down: (mask & 2) !== 0,
+    left: (mask & 4) !== 0,
+    right: (mask & 8) !== 0,
+    fire: (mask & 16) !== 0
+  })
+
+  const applyInputEvent = async (
+    event: import('./replayEvents').ExpandedReplayEvent,
+    owner: CompiledScenarioStep,
+    stepNumber: number
+  ): Promise<void> => {
+    if (backend === undefined) throw new Error('Gameplay backend is not ready.')
+    if (event.type === 'joystick') {
+      const port = event.port ?? 2
+      if (event.action === 'release') {
+        await runBounded(
+          () => backend!.joystick({ port, action: 'release' }),
+          `releasing joystick port ${port} at step ${stepNumber}`
+        )
+        heldJoystick.delete(port)
+        return
+      }
+      const mask = event.mask ?? 0
+      await runBounded(
+        () => backend!.joystick({ port, action: 'set', ...joystickFlags(mask) }),
+        `applying joystick port ${port} at step ${stepNumber}`
+      )
+      if (mask !== 0) heldJoystick.add(port)
+      else heldJoystick.delete(port)
+      return
+    }
+    const capability =
+      deps.keyboardCapability?.(backend.machine) ?? keyboardMatrixCapability(backend.machine)
+    if (!capability.supported) return
+    if (typeof backend.keyboardAction !== 'function') {
+      throw new Error(
+        `Keyboard step ${stepNumber} failed: the selected backend reports keyboard support but exposes no keyboard action method.`
+      )
+    }
+    const ownerAction = isRecord(owner.step) ? owner.step.action : undefined
+    let action: 'down' | 'up' | 'release'
+    if (event.synthetic === true || event.action === 'release') {
+      action = event.synthetic !== true && ownerAction === 'up' ? 'up' : 'release'
+    } else {
+      action = 'down'
+    }
+    const keys = event.keys ?? []
+    await runBounded(
+      () => backend!.keyboardAction!(action, keys),
+      `${action} keyboard keys at step ${stepNumber}`
+    )
+    if (action === 'down') {
+      for (const key of keys) heldKeys.add(key)
+    } else {
+      for (const key of keys) heldKeys.delete(key)
+    }
+  }
+
+  const compiledInputPlan = new Map<number, import('./replayEvents').ExpandedReplayEvent>()
+  for (const entry of allCompiledSteps) {
+    for (const event of entry.inputPlan ?? []) compiledInputPlan.set(event.expandedIndex, event)
+  }
+  for (const event of compiled.inputPlan ?? []) {
+    compiledInputPlan.set(event.expandedIndex, event)
+  }
+  const globalInputEvents = [...compiledInputPlan.values()].sort(
+    (left, right) => left.expandedIndex - right.expandedIndex
+  )
+  const inputEventOwners = new Map<number, CompiledScenarioStep>()
+  for (const entry of allCompiledSteps) {
+    for (const event of entry.inputPlan ?? []) {
+      inputEventOwners.set(event.expandedIndex, entry)
+    }
+  }
+  const inputScopeMembers = new Map<CompiledScenarioStep, CompiledScenarioStep[]>()
+  const assignInputScope = (entries: readonly CompiledScenarioStep[]): void => {
+    const list = [...entries].sort((left, right) => left.planIndex - right.planIndex)
+    for (const entry of entries) inputScopeMembers.set(entry, list)
+    for (const entry of entries) {
+      if (entry.op !== 'until') continue
+      const body = (entry.step as { body?: CompiledScenarioStep[] }).body ?? []
+      assignInputScope(body)
+    }
+  }
+  assignInputScope(compiled.steps)
+  const appliedInputEventsByContext = new Map<number, Set<number>>()
+  let currentInputContext = 0
+  let nextInputContext = 1
+  const activeAppliedInputEvents = (): Set<number> => {
+    let applied = appliedInputEventsByContext.get(currentInputContext)
+    if (applied === undefined) {
+      applied = new Set<number>()
+      appliedInputEventsByContext.set(currentInputContext, applied)
+    }
+    return applied
+  }
+  const consumeInputPlan = (entry: CompiledScenarioStep): void => {
+    const applied = activeAppliedInputEvents()
+    for (const event of entry.inputPlan ?? []) applied.add(event.expandedIndex)
+  }
+  const canApplyInputOwner = (owner: CompiledScenarioStep): boolean => {
+    if (owner.op !== 'keyboard') return true
+    if (backend === undefined) return false
+    const capability =
+      deps.keyboardCapability?.(backend.machine) ?? keyboardMatrixCapability(backend.machine)
+    return capability.supported && typeof backend.keyboardAction === 'function'
+  }
+
+  const applyInputPlan = async (
+    entry: CompiledScenarioStep,
+    stepNumber: number,
+    phase: 'start' | 'end' | 'all'
+  ): Promise<void> => {
+    const own = [...(entry.inputPlan ?? [])].sort(
+      (left, right) => left.expandedIndex - right.expandedIndex
+    )
+    if (own.length === 0) return
+    const hasSynthetic = own.some((event) => event.synthetic === true)
+    let targetFrame: number
+    let eligibleOwn: typeof own
+    if (phase === 'end') {
+      targetFrame = Math.max(...own.map((event) => event.frame))
+      eligibleOwn = own.filter((event) => event.frame <= targetFrame)
+    } else if (phase === 'start' && hasSynthetic) {
+      eligibleOwn = own.filter((event) => event.synthetic !== true)
+      targetFrame = Math.min(...eligibleOwn.map((event) => event.frame))
+    } else {
+      targetFrame = Math.min(...own.map((event) => event.frame))
+      eligibleOwn = own.filter(
+        (event) => event.frame <= targetFrame && (phase === 'all' || event.synthetic !== true)
+      )
+    }
+    if (eligibleOwn.length === 0) return
+    const eligibleOwnIndexes = new Set(eligibleOwn.map((event) => event.expandedIndex))
+    const maxExpandedIndex = Math.max(...eligibleOwn.map((event) => event.expandedIndex))
+    // The expanded plan orders same-frame events globally (frame, type, sequence).
+    // Events owned by immediately following input steps may be applied early only
+    // when doing so cannot fire across an intervening non-input step, and never
+    // across a keyboard step that would be skipped or fail capability checks.
+    const allowedFutureOwners = new Set<CompiledScenarioStep>()
+    const scope = inputScopeMembers.get(entry) ?? []
+    const ownPosition = scope.findIndex((member) => member === entry)
+    if (ownPosition >= 0) {
+      for (let position = ownPosition + 1; position < scope.length; position += 1) {
+        const next = scope[position] as CompiledScenarioStep
+        if (next.op !== 'joystick' && next.op !== 'keyboard') break
+        if (canApplyInputOwner(next)) allowedFutureOwners.add(next)
+      }
+    }
+    const appliedInputEvents = activeAppliedInputEvents()
+    for (const event of globalInputEvents) {
+      if (appliedInputEvents.has(event.expandedIndex)) continue
+      if (event.frame > targetFrame || event.expandedIndex > maxExpandedIndex) continue
+      const owner = inputEventOwners.get(event.expandedIndex) ?? entry
+      if (owner === entry) {
+        if (!eligibleOwnIndexes.has(event.expandedIndex)) continue
+      } else if (owner.planIndex < entry.planIndex) {
+        continue
+      } else if (owner.planIndex > entry.planIndex) {
+        if (!allowedFutureOwners.has(owner)) continue
+      } else if (!eligibleOwnIndexes.has(event.expandedIndex)) {
+        continue
+      }
+      appliedInputEvents.add(event.expandedIndex)
+      await applyInputEvent(event, owner, stepNumber)
+    }
+  }
+
+  const refreshHzFor = (): number => profile.refreshHz ?? 50
+  const cyclesPerSecondFor = (): number =>
+    (profile.cyclesPerLine ?? 0) * (profile.linesPerFrame ?? 0) * refreshHzFor()
+
+  const durationMetadata = (
+    frames: number,
+    cycles: number
+  ): { actualDurationSeconds: number; seconds: number; nominalSeconds: number } => {
+    const cyclesPerSecond = cyclesPerSecondFor()
+    const actual =
+      cyclesPerSecond > 0 ? Math.max(0, cycles) / cyclesPerSecond : frames / refreshHzFor()
+    const nominal = frames / refreshHzFor()
+    return {
+      actualDurationSeconds: round6(actual),
+      seconds: round6(actual),
+      nominalSeconds: round6(nominal)
+    }
+  }
+
+  const resolveActiveMarkerResolution = (
+    markerSpec: unknown,
+    source: 'request' | 'project-config'
+  ): FrameBudgetMarkerResolution => {
+    const resolvedMarker = resolveFrameBudgetMarker(markerSpec, resolved.labels)
+    const markerRecord = isRecord(markerSpec) ? markerSpec : {}
+    return {
+      source,
+      kind: resolvedMarker.kind,
+      ...(resolvedMarker.kind === 'pc' && typeof markerRecord.symbol === 'string'
+        ? { symbol: markerRecord.symbol }
+        : {}),
+      address: resolvedMarker.address,
+      ...(resolvedMarker.endAddress !== undefined ? { endAddress: resolvedMarker.endAddress } : {}),
+      ...(resolvedMarker.value !== undefined ? { value: resolvedMarker.value } : {}),
+      ...(resolvedMarker.mask !== undefined ? { mask: resolvedMarker.mask } : {}),
+      method: resolvedMarker.method,
+      checkpointCount: resolvedMarker.checkpoints.length
+    }
+  }
+
+  const finishActiveBudgetMeasure = async (
+    measure: ActiveMeasure,
+    stepNumber: number
+  ): Promise<GameplayMetricRecord> => {
+    const context = measure.activeBudget as NonNullable<ActiveMeasure['activeBudget']>
+    const active = context.resolved.active
+    if (active === null) {
+      throw new GameplayScenarioFailureError(
+        'step',
+        `Active budget measure "${measure.name}" has no resolved active configuration.`
+      )
+    }
+    const frames = framesAdvanced - measure.startFrames
+    if (frames < 1) {
+      throw new GameplayScenarioFailureError(
+        'step',
+        `Active budget measure "${measure.name}" at step ${stepNumber} requires at least one frame advanced between measure and endMeasure.`
+      )
+    }
+    const activeProfile = machineProfile(resolved.machine, backend!.videoStandard)
+    if (activeProfile.cyclesPerLine === null || activeProfile.linesPerFrame === null) {
+      throw new Error(
+        `Gameplay test active budget measure requires C64 or C128 VIC-II raster geometry for frame stepping; machine "${resolved.machine}" is not supported.`
+      )
+    }
+    const boundaryLine = 250
+    const cyclesPerLine = activeProfile.cyclesPerLine
+    const linesPerFrame = activeProfile.linesPerFrame
+    const frameCycles = cyclesPerLine * linesPerFrame
+    const endTiming = await runBounded(
+      () => backend!.timing(),
+      `reading end timing for active budget measure "${measure.name}"`
+    )
+    let hookEvents: Array<{
+      subsystem: string
+      role: 'start' | 'end'
+      timestamp: { frame: number; line: number; cycle: number; cycles: number }
+    }> = []
+    let hookWarnings: string[] = []
+    const hookDmaSamples = new Map<
+      number,
+      { frame: number; registers?: VicDmaRegisters; failure?: string }
+    >()
+    if (backend?.finishActiveBudgetWindow !== undefined) {
+      const finished = await runBounded(
+        () => backend!.finishActiveBudgetWindow!({ framesAdvanced: frames }),
+        `finishing active budget measure "${measure.name}" at step ${stepNumber}`
+      )
+      hookEvents = finished.events ?? []
+      hookWarnings = finished.warnings ?? []
+      for (const sample of finished.dmaSamples ?? []) hookDmaSamples.set(sample.frame, sample)
+    }
+    const subsystemBudgets: Record<
+      string,
+      { metric: 'inclusive' | 'exclusive'; budgetCycles: number }
+    > = {}
+    for (const subsystem of active.subsystems) {
+      if (subsystem.budgetCycles !== undefined) {
+        subsystemBudgets[subsystem.name] = {
+          metric: subsystem.budgetMetric ?? 'inclusive',
+          budgetCycles: subsystem.budgetCycles
+        }
+      }
+    }
+    const budgetRecord: Record<string, number> = {}
+    for (const budget of active.budgets) budgetRecord[budget.name] = budget.cycles
+    const analysis = analyzeActiveFrameBudget({
+      windowCount: frames + 1,
+      framesRequested: frames,
+      warmupFrames: 0,
+      frameCycles,
+      boundaryLine,
+      events: hookEvents,
+      subsystems: active.subsystems.map((subsystem) => subsystem.name),
+      subsystemBudgets,
+      budgets: budgetRecord,
+      markerPolicy: context.resolved.markerPolicy
+    })
+    const dma = buildGameplayActiveDma({
+      include: active.includeVicDmaEstimate,
+      perFrameRows: analysis.perFrame,
+      intervals: analysis.intervals,
+      samples: hookDmaSamples,
+      cyclesPerLine,
+      linesPerFrame,
+      boundaryLine,
+      frameCycles
+    })
+    const startResolutions = active.subsystems.map((subsystem) =>
+      resolveActiveMarkerResolution(subsystem.start, context.markerSource)
+    )
+    const endResolutions = active.subsystems.map((subsystem) =>
+      resolveActiveMarkerResolution(subsystem.end, context.markerSource)
+    )
+    const warningsForMetric = [...analysis.warnings, ...hookWarnings, ...dma.warnings]
+    warnings.push(...warningsForMetric)
+    const activeResult = {
+      mode: 'active' as const,
+      status: 'completed' as const,
+      ok: true,
+      build: resolved.build,
+      serverVersion: deps.serverVersion,
+      target: request.target,
+      framesRequested: frames,
+      framesMeasured: analysis.framesMeasured,
+      warmupFrames: 0,
+      markersFound: analysis.markersFound,
+      frameCycles,
+      cyclesPerLine,
+      linesPerFrame,
+      videoStandard: activeProfile.videoStandard,
+      boundaryLine,
+      measurement: analysis.measurement,
+      activeCycles: analysis.activeCycles,
+      idleCycles: analysis.idleCycles,
+      subsystems: analysis.subsystems.map((subsystem, index) => ({
+        name: subsystem.name,
+        start: startResolutions[index] as FrameBudgetMarkerResolution,
+        end: endResolutions[index] as FrameBudgetMarkerResolution,
+        intervalsMeasured: subsystem.intervalsMeasured,
+        inclusiveCycles: subsystem.inclusiveCycles,
+        exclusiveCycles: subsystem.exclusiveCycles,
+        ...(subsystem.budget !== null && subsystem.budget !== undefined
+          ? { budget: subsystem.budget }
+          : {})
+      })),
+      budgets: analysis.budgets,
+      pass: analysis.pass,
+      ...(context.resolved.perFrame
+        ? {
+            perFrame: analysis.perFrame.map((row) => {
+              const vicDmaEstimate = dma.perFrameMap.get(row.frame)
+              return {
+                ...row,
+                ...(vicDmaEstimate !== undefined ? { vicDmaEstimate } : {})
+              }
+            })
+          }
+        : {}),
+      ...(dma.estimate !== undefined ? { vicDmaEstimate: dma.estimate } : {}),
+      markerPolicy: context.resolved.markerPolicy,
+      anomalies: analysis.anomalies,
+      excludedFrames: analysis.excludedFrames,
+      warnings: warningsForMetric,
+      position: endTiming
+    }
+    const metricRest = { ...(activeResult as unknown as Record<string, unknown>) }
+    delete metricRest.build
+    delete metricRest.serverVersion
+    delete metricRest.target
+    delete metricRest.warnings
+    return {
+      name: measure.name,
+      kind: 'budget',
+      available: true,
+      ...metricRest
+    }
+  }
+
   const executeStep = async (
-    step: GameplayScenarioStep,
-    stepIndex: number
+    entry: CompiledScenarioStep,
+    stepIndex: number,
+    stepNumber: number
   ): Promise<
     | { status: 'passed' }
     | { status: 'skipped'; reason: string }
     | {
         status: 'failed'
+        kind?: string
         message?: string
         expected?: unknown
         actual?: unknown
@@ -4199,89 +4722,97 @@ export async function runGameplayTest(
       }
   > => {
     if (backend === undefined) throw new Error('Gameplay backend is not ready.')
+    const step = entry.step as GameplayScenarioStep & Record<string, unknown>
     if (step.op === 'waitFrames') {
       await advanceBy(step.count, stepIndex, step.op)
       return { status: 'passed' }
     }
     if (step.op === 'waitUntil' || step.op === 'assertUntil') {
+      const waitStep = step as unknown as {
+        op: 'waitUntil' | 'assertUntil'
+        condition?: GameplayWaitCondition
+        conditions?: GameplayWaitCondition[]
+        mode?: 'all' | 'any'
+        timeoutFrames: number
+        minFrames?: number
+        message?: string
+      }
+      const multi = Array.isArray(waitStep.conditions)
+      const conditions = multi
+        ? (waitStep.conditions as GameplayWaitCondition[])
+        : [waitStep.condition as GameplayWaitCondition]
+      const mode = waitStep.mode ?? 'all'
       let met: boolean
       try {
-        met = await waitForConditionFrames(step.condition, step.timeoutFrames, stepIndex, step.op)
+        const outcome = await executeScenarioWait(
+          conditions,
+          mode,
+          waitStep.timeoutFrames,
+          waitStep.minFrames ?? 0,
+          stepIndex,
+          step.op,
+          multi
+            ? `${conditions.length} conditions`
+            : describeCondition(conditions[0] as GameplayWaitCondition),
+          multi,
+          entry.conditionMeta
+        )
+        met = outcome.met
       } catch (error) {
         if (error instanceof GameplayAbortError) throw error
         if (/foreign checkpoint/i.test(errorMessage(error))) {
-          throw new GameplayAbortError(sentence(errorMessage(error)))
+          throw new GameplayAbortError(sentence(errorMessage(error)), 'backend')
         }
         throw error
       }
       if (met) return { status: 'passed' }
+      const label = multi
+        ? `${conditions.length} conditions`
+        : describeCondition(conditions[0] as GameplayWaitCondition)
       const defaultMessage =
         step.op === 'assertUntil'
-          ? `Assertion condition timed out after ${step.timeoutFrames} frames at step ${stepIndex + 1} (${describeCondition(step.condition)}).`
-          : `WaitUntil condition timed out after ${step.timeoutFrames} frames at step ${stepIndex + 1} (${describeCondition(step.condition)}).`
+          ? `Assertion condition timed out after ${waitStep.timeoutFrames} frames at step ${stepNumber} (${label}).`
+          : `WaitUntil condition timed out after ${waitStep.timeoutFrames} frames at step ${stepNumber} (${label}).`
       return {
         status: 'failed',
+        kind: step.op,
         message:
-          step.op === 'assertUntil' && step.message !== undefined ? step.message : defaultMessage,
-        details: { condition: step.condition, timeoutFrames: step.timeoutFrames }
+          step.op === 'assertUntil' && waitStep.message !== undefined
+            ? waitStep.message
+            : defaultMessage,
+        details: {
+          ...(multi ? { conditions, mode } : { condition: conditions[0] as GameplayWaitCondition }),
+          timeoutFrames: waitStep.timeoutFrames,
+          ...(waitStep.minFrames !== undefined ? { minFrames: waitStep.minFrames } : {})
+        }
       }
     }
     if (step.op === 'joystick') {
-      const port = step.port
-      if (step.action === 'press') {
-        const count = step.frames as number
-        if (framesAdvanced + count > request.maxFrames) {
-          throw new GameplayAbortError(
-            `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (joystick); ${framesAdvanced} frames already advanced and ${count} more were requested; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`
-          )
-        }
-        const flags = {
-          ...(step.up !== undefined ? { up: step.up } : {}),
-          ...(step.down !== undefined ? { down: step.down } : {}),
-          ...(step.left !== undefined ? { left: step.left } : {}),
-          ...(step.right !== undefined ? { right: step.right } : {}),
-          ...(step.fire !== undefined ? { fire: step.fire } : {})
-        }
-        await runBounded(
-          () => backend!.joystick({ port, action: 'set', ...flags }),
-          `pressing joystick port ${port} at step ${stepIndex + 1}`
+      const frames = step.action === 'press' ? (step.frames as number) : 0
+      if (step.action === 'press' && framesAdvanced + frames > request.maxFrames) {
+        throw new GameplayAbortError(
+          `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepNumber} (joystick); ${framesAdvanced} frames already advanced and ${frames} more were requested; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+          'maxFrames'
         )
-        heldJoystick.add(port)
+      }
+      if (step.action === 'press') {
+        await applyInputPlan(entry, stepNumber, 'start')
         let advanceError: unknown
         try {
-          await advanceBy(count, stepIndex, step.op)
+          await advanceBy(frames, stepIndex, step.op)
         } catch (error) {
           advanceError = error
         }
         let releaseError: unknown
         try {
-          await runBounded(
-            () => backend!.joystick({ port, action: 'release' }),
-            `releasing joystick port ${port} at step ${stepIndex + 1}`
-          )
-          heldJoystick.delete(port)
+          await applyInputPlan(entry, stepNumber, 'end')
         } catch (error) {
           releaseError = error
         }
         if (advanceError !== undefined) throw advanceError
         if (releaseError !== undefined) throw releaseError
-        return { status: 'passed' }
-      }
-      await runBounded(
-        () => backend!.joystick(step),
-        `${step.action} joystick port ${port} at step ${stepIndex + 1}`
-      )
-      if (step.action === 'release') {
-        heldJoystick.delete(port)
       } else {
-        const mask =
-          (step.up === true ? 1 : 0) +
-          (step.down === true ? 2 : 0) +
-          (step.left === true ? 4 : 0) +
-          (step.right === true ? 8 : 0) +
-          (step.fire === true ? 16 : 0)
-        if (mask !== 0) heldJoystick.add(port)
-        else heldJoystick.delete(port)
+        await applyInputPlan(entry, stepNumber, 'all')
       }
       return { status: 'passed' }
     }
@@ -4289,101 +4820,85 @@ export async function runGameplayTest(
       const capability =
         deps.keyboardCapability?.(backend.machine) ?? keyboardMatrixCapability(backend.machine)
       if (!capability.supported) {
-        const reason =
-          capability.reason ??
-          `Keyboard matrix input is unavailable on ${backend.machine} for this VICE backend.`
-        warnings.push(`Keyboard step ${stepIndex + 1} skipped: ${sentence(reason)}`)
+        consumeInputPlan(entry)
+        const reason = capability.reason ?? keyboardMatrixUnsupportedReason(backend.machine)
+        warnings.push(`Keyboard step ${stepNumber} skipped: ${sentence(reason)}`)
         return { status: 'skipped', reason }
       }
       if (typeof backend.keyboardAction !== 'function') {
+        consumeInputPlan(entry)
         return {
           status: 'failed',
-          message: `Keyboard step ${stepIndex + 1} failed: the selected backend reports keyboard support but exposes no keyboard action method.`
+          kind: 'step',
+          message: `Keyboard step ${stepNumber} failed: the selected backend reports keyboard support but exposes no keyboard action method.`
         }
       }
-      const keys = step.keys
-      if (step.action === 'down') {
-        await runBounded(
-          () => backend!.keyboardAction!('down', keys),
-          `pressing keyboard keys at step ${stepIndex + 1}`
-        )
-        for (const key of keys) heldKeys.add(key)
-        return { status: 'passed' }
-      }
-      if (step.action === 'up' || step.action === 'release') {
-        await runBounded(
-          () => backend!.keyboardAction!(step.action === 'up' ? 'up' : 'release', keys),
-          `releasing keyboard keys at step ${stepIndex + 1}`
-        )
-        for (const key of keys) heldKeys.delete(key)
-        return { status: 'passed' }
-      }
-      const frames = step.frames ?? 1
-      if (framesAdvanced + frames > request.maxFrames) {
+      const action = step.action
+      const frames = action === 'tap' ? ((step as { frames?: number }).frames ?? 1) : 0
+      if (action === 'tap' && framesAdvanced + frames > request.maxFrames) {
         throw new GameplayAbortError(
-          `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (keyboard); ${framesAdvanced} frames already advanced and ${frames} more were requested; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`
+          `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepNumber} (keyboard); ${framesAdvanced} frames already advanced and ${frames} more were requested; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+          'maxFrames'
         )
       }
-      await runBounded(
-        () => backend!.keyboardAction!('down', keys),
-        `pressing keyboard keys at step ${stepIndex + 1}`
-      )
-      for (const key of keys) heldKeys.add(key)
-      let advanceError: unknown
-      try {
-        await advanceBy(frames, stepIndex, step.op)
-      } catch (error) {
-        advanceError = error
+      if (action === 'tap') {
+        await applyInputPlan(entry, stepNumber, 'start')
+        let advanceError: unknown
+        try {
+          await advanceBy(frames, stepIndex, step.op)
+        } catch (error) {
+          advanceError = error
+        }
+        let releaseError: unknown
+        try {
+          await applyInputPlan(entry, stepNumber, 'end')
+        } catch (error) {
+          releaseError = error
+        }
+        if (advanceError !== undefined) throw advanceError
+        if (releaseError !== undefined) throw releaseError
+      } else {
+        await applyInputPlan(entry, stepNumber, 'all')
       }
-      let releaseError: unknown
-      try {
-        await runBounded(
-          () => backend!.keyboardAction!('release', keys),
-          `releasing keyboard keys at step ${stepIndex + 1}`
-        )
-        for (const key of keys) heldKeys.delete(key)
-      } catch (error) {
-        releaseError = error
-      }
-      if (advanceError !== undefined) throw advanceError
-      if (releaseError !== undefined) throw releaseError
       return { status: 'passed' }
     }
     if (step.op === 'capture') {
       const shot = await runBounded(
         () => backend!.captureScreenshot(step.region),
-        `capturing "${step.name}" at step ${stepIndex + 1}`
+        `capturing "${step.name}" at step ${stepNumber}`
       )
       let fileName = `${step.name}.png`
       if (usedCaptureNames.has(fileName) || reservedScreenshotNames.has(fileName)) {
-        let suffix = stepIndex + 1
+        let suffix = stepNumber
         do {
           fileName = `${step.name}-${suffix}.png`
           suffix += 1
         } while (usedCaptureNames.has(fileName) || reservedScreenshotNames.has(fileName))
       }
       usedCaptureNames.add(fileName)
-      const stored = await writeRunFile(runDirectory!.runDir, `screenshots/${fileName}`, shot.png)
+      const stored = stageAsset(fileName, shot.png)
       const timing = await runBounded(() => backend!.timing(), 'reading frame for capture metadata')
-      const entry: GameplayScreenshotEvidence = {
-        step: stepIndex + 1,
+      const entryEvidence: GameplayScreenshotEvidence = {
+        step: stepNumber,
         kind: 'capture',
         name: step.name,
         path: stored.path,
-        ref: `${runDirectory!.refPrefix}/screenshots/${fileName}`,
+        ref: stored.ref,
         bytes: stored.bytes,
         sha256: stored.sha256,
         width: shot.width,
         height: shot.height,
-        frame: timing.frame
+        frame: timing.frame,
+        ...(shot.crop !== undefined ? { crop: shot.crop } : {}),
+        ...(shot.display !== undefined ? { display: shot.display } : {})
       }
-      evidence.screenshots.push(entry)
+      evidence.screenshots.push(entryEvidence)
       evidenceImages.push({
         path: stored.path,
-        ref: entry.ref,
+        ref: entryEvidence.ref,
         png: shot.png,
         kind: 'capture',
-        step: stepIndex + 1,
+        step: stepNumber,
         name: step.name,
         allowInline: step.includeImage !== false
       })
@@ -4394,6 +4909,7 @@ export async function runGameplayTest(
       if (outcome.status === 'passed') return outcome
       return {
         status: 'failed',
+        kind: 'assertion',
         ...(step.message !== undefined
           ? { message: step.message }
           : outcome.message !== undefined
@@ -4408,42 +4924,39 @@ export async function runGameplayTest(
       declaredCheckpointNames.add(step.name)
       const prefixed = normaliseCheckpointBaseName(`${checkpointPrefix}${step.name}`)
       createdCheckpoints.add(prefixed)
-      let entry: PendingCheckpointSave | undefined
+      let pendingEntry: PendingCheckpointSave | undefined
       try {
-        await runBounded(
-          () => {
-            const promise = backend!.saveCheckpoint(prefixed)
-            const pending: PendingCheckpointSave = {
-              displayName: step.name,
-              prefixed,
-              promise,
-              settled: false,
-              succeeded: false,
-              lateCleanupScheduled: false
+        await runBounded(() => {
+          const promise = backend!.saveCheckpoint(prefixed)
+          const pending: PendingCheckpointSave = {
+            displayName: step.name,
+            prefixed,
+            promise,
+            settled: false,
+            succeeded: false,
+            lateCleanupScheduled: false
+          }
+          pendingEntry = pending
+          trackedCheckpointSaves.add(pending)
+          promise.then(
+            (info) => {
+              pending.settled = true
+              pending.succeeded = true
+              pending.info = info
+            },
+            (error) => {
+              pending.settled = true
+              pending.succeeded = false
+              pending.error = error
             }
-            entry = pending
-            trackedCheckpointSaves.add(pending)
-            promise.then(
-              (info) => {
-                pending.settled = true
-                pending.succeeded = true
-                pending.info = info
-              },
-              (error) => {
-                pending.settled = true
-                pending.succeeded = false
-                pending.error = error
-              }
-            )
-            return promise
-          },
-          `saving checkpoint "${step.name}" at step ${stepIndex + 1}`
-        )
+          )
+          return promise
+        }, `saving checkpoint "${step.name}" at step ${stepNumber}`)
       } catch (error) {
-        if (entry !== undefined) scheduleLateCheckpointCleanup(entry)
+        if (pendingEntry !== undefined) scheduleLateCheckpointCleanup(pendingEntry)
         throw error
       }
-      const completed = entry
+      const completed = pendingEntry
       if (completed !== undefined) trackedCheckpointSaves.delete(completed)
       checkpointMap.set(step.name, prefixed)
       return { status: 'passed' }
@@ -4453,7 +4966,8 @@ export async function runGameplayTest(
       if (internal === undefined && declaredCheckpointNames.has(step.name)) {
         return {
           status: 'failed',
-          message: `Restore "${step.name}" at step ${stepIndex + 1} cannot fall back to an external snapshot because the earlier checkpoint step with that name did not complete successfully; fix the checkpoint step or use a distinct external snapshot name.`
+          kind: 'step',
+          message: `Restore "${step.name}" at step ${stepNumber} cannot fall back to an external snapshot because the earlier checkpoint step with that name did not complete successfully; fix the checkpoint step or use a distinct external snapshot name.`
         }
       }
       const loaded = await runBounded(
@@ -4461,27 +4975,71 @@ export async function runGameplayTest(
           internal !== undefined
             ? backend!.loadSnapshot({ name: internal })
             : backend!.loadSnapshot({ name: step.name }),
-        `restoring snapshot "${step.name}" at step ${stepIndex + 1}`
+        `restoring snapshot "${step.name}" at step ${stepNumber}`
       )
       if (loaded.warnings.length > 0) warnings.push(...loaded.warnings)
+      localStateGeneration += 1
       needsAlign = true
       return { status: 'passed' }
     }
     if (step.op === 'measure') {
       if (step.kind === 'budget') {
-        const options = step.options ?? {}
-        const frames = options.frames ?? DEFAULT_FRAME_BUDGET_FRAMES
-        const warmupFrames = options.warmupFrames ?? DEFAULT_FRAME_BUDGET_WARMUP
+        const options = (step.options ?? {}) as Record<string, unknown>
+        const resolvedBudget = runtimeResolvedBudgets.get(entry) ?? entry.resolvedBudget
+        if (resolvedBudget?.mode === 'active') {
+          const active = resolvedBudget.active
+          if (active === null) {
+            throw new GameplayScenarioFailureError(
+              'step',
+              `Active budget measure "${step.name}" at step ${stepNumber} has no resolved active configuration.`
+            )
+          }
+          const startTiming = await runBounded(
+            () => backend!.timing(),
+            `reading timing before active budget measure "${step.name}"`
+          )
+          if (backend.startActiveBudgetWindow !== undefined) {
+            await runBounded(
+              () =>
+                backend!.startActiveBudgetWindow!({
+                  subsystems: active.subsystems,
+                  budgets: active.budgets,
+                  markerPolicy: resolvedBudget.markerPolicy,
+                  perFrame: resolvedBudget.perFrame,
+                  includeVicDmaEstimate: active.includeVicDmaEstimate
+                }),
+              `starting active budget measure "${step.name}" at step ${stepNumber}`
+            )
+          }
+          activeMeasure = {
+            name: step.name,
+            kind: 'budget',
+            available: true,
+            startFrames: framesAdvanced,
+            startCycles: startTiming.cycles,
+            startTiming,
+            activeBudget: {
+              resolved: resolvedBudget,
+              windowStarted: true,
+              markerSource: options.subsystems !== undefined ? 'request' : 'project-config'
+            }
+          }
+          return { status: 'passed' }
+        }
+        const periodOptions = options as GameplayBudgetMeasureOptions
+        const frames = periodOptions.frames ?? DEFAULT_FRAME_BUDGET_FRAMES
+        const warmupFrames = periodOptions.warmupFrames ?? DEFAULT_FRAME_BUDGET_WARMUP
         const totalWindows = warmupFrames + 1 + frames
         if (framesAdvanced + totalWindows > request.maxFrames) {
           throw new GameplayAbortError(
-            `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepIndex + 1} (measure budget); ${framesAdvanced} frames already advanced and the measurement needs ${totalWindows} more; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`
+            `Gameplay test maxFrames ${request.maxFrames} exceeded at step ${stepNumber} (measure budget); ${framesAdvanced} frames already advanced and the measurement needs ${totalWindows} more; increase maxFrames (up to ${MAX_FRAMES}) or shorten the scenario.`,
+            'maxFrames'
           )
         }
-        const marker = options.marker ?? deps.configMarker
+        const marker = periodOptions.marker ?? deps.configMarker
         if (marker === undefined) {
           throw new Error(
-            `Gameplay test budget measure at step ${stepIndex + 1} requires a marker; pass options.marker or configure testing.frameBudget.marker in commodore-studio.json.`
+            `Gameplay test budget measure at step ${stepNumber} requires a marker; pass periodOptions.marker or configure testing.frameBudget.marker in commodore-studio.json.`
           )
         }
         const requestBudget: FrameBudgetRequest = {
@@ -4494,13 +5052,17 @@ export async function runGameplayTest(
           frames,
           warmupFrames,
           marker,
-          markerSource: options.marker !== undefined ? 'request' : 'project-config',
-          markerPolicy: options.markerPolicy ?? 'strict',
-          ...(options.budgetCycles !== undefined ? { budgetCycles: options.budgetCycles } : {}),
-          reservedCycles: options.reservedCycles ?? 0,
-          ...(options.boundaryLine !== undefined ? { boundaryLine: options.boundaryLine } : {}),
-          perFrame: options.perFrame ?? true,
-          includeWorstTrace: options.includeWorstTrace ?? false,
+          markerSource: periodOptions.marker !== undefined ? 'request' : 'project-config',
+          markerPolicy: periodOptions.markerPolicy ?? 'strict',
+          ...(periodOptions.budgetCycles !== undefined
+            ? { budgetCycles: periodOptions.budgetCycles }
+            : {}),
+          reservedCycles: periodOptions.reservedCycles ?? 0,
+          ...(periodOptions.boundaryLine !== undefined
+            ? { boundaryLine: periodOptions.boundaryLine }
+            : {}),
+          perFrame: periodOptions.perFrame ?? true,
+          includeWorstTrace: periodOptions.includeWorstTrace ?? false,
           resume: false,
           serverVersion: deps.serverVersion,
           timeoutMs: Math.max(
@@ -4516,7 +5078,7 @@ export async function runGameplayTest(
         try {
           budgetResult = await runBounded(
             () => backend!.measureBudget(requestBudget),
-            `measuring frame budget "${step.name}" at step ${stepIndex + 1}`
+            `measuring frame budget "${step.name}" at step ${stepNumber}`
           )
           framesAdvanced += totalWindows
         } catch (error) {
@@ -4563,20 +5125,18 @@ export async function runGameplayTest(
         )
         let start: PendingProfileStart | undefined
         try {
-          await runBounded(
-            () => {
-              profilerActive = true
-              start = beginProfileStart()
-              return start.promise
-            },
-            `starting profile measure "${step.name}" at step ${stepIndex + 1}`
-          )
+          await runBounded(() => {
+            profilerActive = true
+            start = beginProfileStart()
+            return start.promise
+          }, `starting profile measure "${step.name}" at step ${stepNumber}`)
           activeMeasure = {
             name: step.name,
             kind: 'profile',
             available: true,
             startFrames: framesAdvanced,
             startCycles: startTiming.cycles,
+            startTiming,
             top
           }
         } catch (error) {
@@ -4610,6 +5170,7 @@ export async function runGameplayTest(
             reason,
             startFrames: framesAdvanced,
             startCycles: startTiming.cycles,
+            startTiming,
             top
           }
         }
@@ -4625,6 +5186,7 @@ export async function runGameplayTest(
         available: true,
         startFrames: framesAdvanced,
         startCycles: startTiming.cycles,
+        startTiming,
         samples: 0,
         changedSamples: 0,
         maxActiveVoices: 0
@@ -4636,12 +5198,26 @@ export async function runGameplayTest(
       if (activeMeasure === undefined || activeMeasure.name !== step.name) {
         return {
           status: 'failed',
-          message: `EndMeasure "${step.name}" at step ${stepIndex + 1} does not match an open measure.`
+          kind: 'measure',
+          message: `EndMeasure "${step.name}" at step ${stepNumber} does not match an open measure.`
         }
       }
       const measure = activeMeasure
       activeMeasure = undefined
       if (measure.kind === 'budget') {
+        if (measure.activeBudget !== undefined) {
+          try {
+            const metric = await finishActiveBudgetMeasure(measure, stepNumber)
+            metrics.push(metric)
+            return { status: 'passed' }
+          } catch (error) {
+            if (backend.cancelActiveBudgetWindow !== undefined) {
+              await backend.cancelActiveBudgetWindow().catch(() => undefined)
+            }
+            measure.activeBudget.windowStarted = false
+            throw error
+          }
+        }
         if (measure.pendingMetric !== undefined) metrics.push(measure.pendingMetric)
         return { status: 'passed' }
       }
@@ -4651,7 +5227,9 @@ export async function runGameplayTest(
             name: measure.name,
             kind: 'profile',
             available: false,
-            reason: measure.reason ?? 'profile measurement is unavailable'
+            reason: measure.reason ?? 'profile measurement is unavailable',
+            method: 'vice-profile-flat',
+            attribution: 'vice-function-context'
           })
           return { status: 'passed' }
         }
@@ -4660,7 +5238,7 @@ export async function runGameplayTest(
         try {
           flatOutput = await runBounded(
             () => backend!.profileFlat(measure.top ?? 50),
-            `reading profile measure "${measure.name}" at step ${stepIndex + 1}`
+            `reading profile measure "${measure.name}" at step ${stepNumber}`
           )
         } catch (error) {
           if (error instanceof GameplayAbortError) throw error
@@ -4677,23 +5255,25 @@ export async function runGameplayTest(
         if (flatOutput === undefined) {
           const reason = failureReason ?? 'profile measurement failed'
           warnings.push(`Profile measure "${measure.name}" is unavailable: ${reason}`)
-          metrics.push({ name: measure.name, kind: 'profile', available: false, reason })
+          metrics.push({
+            name: measure.name,
+            kind: 'profile',
+            available: false,
+            reason,
+            method: 'vice-profile-flat',
+            attribution: 'vice-function-context'
+          })
           return { status: 'passed' }
         }
         try {
-          const rows = parseProfileFlat(flatOutput)
-          const symbolIndex = new SymbolIndex(backend.labels)
-          const programStart = resolved.build.loadAddress
-          const programEnd = programStart + Math.max(0, resolved.build.payloadLength - 1)
-          for (const row of rows) {
-            if (row.address < programStart || row.address > programEnd) continue
-            const symbol = symbolIndex.nearest(row.address)
-            if (symbol !== undefined) {
-              row.symbol = symbol.name
-              row.offset = symbol.offset ?? 0
+          const parsedProfile = parseProfileWithAttribution(flatOutput, {
+            symbols: new SymbolIndex(backend.labels),
+            payload: {
+              loadAddress: resolved.build.loadAddress,
+              payloadLength: resolved.build.payloadLength
             }
-          }
-          const parsed = parseProfileRoutines(rows, measure.top ?? 50)
+          })
+          const parsed = parseProfileRoutines(parsedProfile.rows, measure.top ?? 50)
           const endTiming = await runBounded(
             () => backend!.timing(),
             'reading end timing for profile measure'
@@ -4705,21 +5285,36 @@ export async function runGameplayTest(
               `Profile measure "${measure.name}" covers 0 advanced frames; advance frames between measure and endMeasure for meaningful samples.`
             )
           }
+          for (const warning of parsedProfile.warnings) {
+            if (!warnings.includes(warning)) warnings.push(warning)
+          }
           metrics.push({
             name: measure.name,
             kind: 'profile',
             available: true,
+            method: 'vice-profile-flat',
             frames,
             totalCycles,
             profiledCycles: parsed.profiledCycles,
             routineCount: parsed.routineCount,
-            routines: parsed.routines
+            routines: parsed.routines,
+            attribution: parsedProfile.attribution,
+            contextRows: parsedProfile.contextRows,
+            warnings: parsedProfile.warnings,
+            ...durationMetadata(frames, totalCycles)
           })
         } catch (error) {
           if (error instanceof GameplayAbortError) throw error
           const reason = sentence(errorMessage(error))
           warnings.push(`Profile measure "${measure.name}" is unavailable: ${reason}`)
-          metrics.push({ name: measure.name, kind: 'profile', available: false, reason })
+          metrics.push({
+            name: measure.name,
+            kind: 'profile',
+            available: false,
+            reason,
+            method: 'vice-profile-flat',
+            attribution: 'vice-function-context'
+          })
         }
         return { status: 'passed' }
       }
@@ -4728,32 +5323,531 @@ export async function runGameplayTest(
           name: measure.name,
           kind: 'sid',
           available: false,
-          reason: measure.reason ?? 'SID measurement is unavailable'
+          reason: measure.reason ?? 'SID measurement is unavailable',
+          method: 'frame-boundary-register-sampling',
+          attribution: 'sid-register-sampling'
         })
         return { status: 'passed' }
       }
+      const frames = framesAdvanced - measure.startFrames
+      const endTiming = await runBounded(
+        () => backend!.timing(),
+        'reading end timing for SID measure'
+      )
+      const totalCycles = Math.max(0, endTiming.cycles - measure.startCycles)
       metrics.push({
         name: measure.name,
         kind: 'sid',
         available: true,
         method: 'frame-boundary-register-sampling',
+        attribution: 'sid-register-sampling',
         resolution: 'frame-boundary',
         samples: measure.samples ?? 0,
         changedSamples: measure.changedSamples ?? 0,
         maxActiveVoices: measure.maxActiveVoices ?? 0,
-        frames: framesAdvanced - measure.startFrames
+        frames,
+        ...durationMetadata(frames, totalCycles)
       })
       return { status: 'passed' }
     }
     if (step.op === 'label') return { status: 'passed' }
     return {
       status: 'failed',
-      message: `Unsupported gameplay scenario op at step ${stepIndex + 1}.`
+      kind: 'step',
+      message: `Unsupported gameplay scenario op at step ${stepNumber}.`
+    }
+  }
+
+  const executeUntil = async (
+    entry: CompiledScenarioStep
+  ): Promise<{ status: 'passed' } | GameplayFailure> => {
+    const container = entry.step as {
+      condition?: GameplayWaitCondition
+      conditions?: GameplayWaitCondition[]
+      mode?: 'all' | 'any'
+      atLeastOnce: boolean
+      timeoutFrames: number
+      maxIterations: number
+      minFrames: number
+      body: CompiledScenarioStep[]
+    }
+    const multi = Array.isArray(container.conditions)
+    const conditions = multi
+      ? container.conditions!
+      : [container.condition as GameplayWaitCondition]
+    const mode = container.mode ?? 'all'
+    const startFrames = framesAdvanced
+    const baselines = new Map<number, string | number>()
+    const seenFalse = new Map<number, boolean>()
+    let untilGeneration = currentGeneration()
+    const resetUntilState = (reason: string): void => {
+      baselines.clear()
+      seenFalse.clear()
+      untilGeneration = currentGeneration()
+      retryCount += 1
+      warnings.push(`Until condition at step ${entry.planIndex + 1} retried: ${reason}.`)
+    }
+    const isTransientUntilError = (error: unknown): boolean => {
+      const message = errorMessage(error)
+      if (
+        /does not expose|not supported|unsupported|unavailable|capability|outside|invalid|out of range|must be/i.test(
+          message
+        )
+      ) {
+        return false
+      }
+      return /busy|disconnect|text monitor.*timed out|text monitor.*reset|text monitor.*closed|text command|protocol error|socket|connection|EPIPE|ECONNRESET|ECONNREFUSED|not connected|stopwatch|position/i.test(
+        message
+      )
+    }
+    const readUntilValue = async (condition: GameplayWaitCondition): Promise<number | string> => {
+      if (condition.type === 'memory') {
+        return readWaitMemory(condition.address, condition.size, condition)
+      }
+      if (condition.type === 'register') {
+        const registers = normaliseRegisters(
+          await runBounded(
+            () => backend!.registers(),
+            `reading registers for until condition at step ${entry.planIndex + 1}`
+          )
+        )
+        return condition.register === 'A'
+          ? registers.a
+          : condition.register === 'X'
+            ? registers.x
+            : condition.register === 'Y'
+              ? registers.y
+              : condition.register === 'SP'
+                ? registers.sp
+                : condition.register === 'PC'
+                  ? registers.pc
+                  : registers.flags
+      }
+      if (condition.type === 'frame') {
+        const timing = await runBounded(
+          () => backend!.timing(),
+          `reading timing for until condition at step ${entry.planIndex + 1}`
+        )
+        return timing.frame
+      }
+      if (condition.type === 'memoryHash') {
+        return readWaitMemoryHash(condition)
+      }
+      throw new Error(
+        `Until condition ${describeCondition(condition)} is not host-evaluable; use waitUntil inside the body.`
+      )
+    }
+    const evaluateConditionSet = async (): Promise<boolean> => {
+      if (currentGeneration() !== untilGeneration) {
+        resetUntilState('session-generation-changed')
+      }
+      const predicates = conditions.map(() => false)
+      const retry = request.retry ?? { maxAttempts: 3, falseStopRetries: 2 }
+      for (let index = 0; index < conditions.length; index += 1) {
+        const condition = conditions[index] as GameplayWaitCondition
+        if (condition.type === 'raster' || condition.type === 'expression') {
+          throw new Error(
+            `Until condition ${describeCondition(condition)} is not host-evaluable; use waitUntil inside the body.`
+          )
+        }
+        let attempts = 0
+        let value: number | string
+        for (;;) {
+          attempts += 1
+          const attemptGeneration = currentGeneration()
+          if (attemptGeneration !== untilGeneration) {
+            resetUntilState('session-generation-changed')
+          }
+          try {
+            value = await readUntilValue(condition)
+          } catch (error) {
+            if (error instanceof GameplayAbortError) throw error
+            if (!isTransientUntilError(error) || attempts >= retry.maxAttempts) throw error
+            retryCount += 1
+            warnings.push(
+              `Until condition at step ${entry.planIndex + 1} retried attempt ${attempts}: transport-transient.`
+            )
+            continue
+          }
+          if (currentGeneration() !== attemptGeneration) {
+            resetUntilState('session-generation-changed')
+            if (attempts < retry.maxAttempts) {
+              continue
+            }
+            throw new GameplayScenarioFailureError(
+              'step',
+              `Until condition at step ${entry.planIndex + 1} stayed stale after ${attempts} attempts because the session generation changed.`
+            )
+          }
+          break
+        }
+        if (condition.type === 'frame') {
+          predicates[index] = (value as number) >= condition.frame
+          continue
+        }
+        if (
+          condition.type !== 'memory' &&
+          condition.type !== 'register' &&
+          condition.type !== 'memoryHash'
+        ) {
+          predicates[index] = false
+          continue
+        }
+        if (condition.compare === 'changed') {
+          if (!baselines.has(index)) baselines.set(index, value)
+          predicates[index] = value !== baselines.get(index)
+          continue
+        }
+        let rawPredicate: boolean
+        if (condition.type === 'memoryHash') {
+          rawPredicate =
+            condition.compare === 'eq' ? value === condition.expected : value !== condition.expected
+        } else {
+          rawPredicate = compareWaitValues(
+            value as number,
+            condition.compare,
+            condition.value as number
+          )
+        }
+        const edge = condition.edge ?? 'rising'
+        if (edge === 'level') {
+          predicates[index] = rawPredicate
+        } else if (!rawPredicate) {
+          seenFalse.set(index, true)
+          predicates[index] = false
+        } else {
+          predicates[index] = seenFalse.get(index) === true
+        }
+      }
+      const gatesSatisfied = framesAdvanced - startFrames >= container.minFrames
+      const combined = mode === 'all' ? predicates.every(Boolean) : predicates.some(Boolean)
+      return combined && gatesSatisfied
+    }
+    const failUntil = (kind: string, message: string): GameplayFailure => {
+      const failure = buildFailure(
+        executionOrdinal + 1,
+        entry.planIndex,
+        'until',
+        message,
+        undefined,
+        undefined,
+        { timeoutFrames: container.timeoutFrames, maxIterations: container.maxIterations },
+        false,
+        {
+          kind,
+          sourcePointer: entry.sourcePointer,
+          ...(entry.callPointers !== undefined ? { callPointers: entry.callPointers } : {})
+        }
+      )
+      return failure
+    }
+    let iterations = 0
+    if (!container.atLeastOnce) {
+      if (await evaluateConditionSet()) return { status: 'passed' }
+    }
+    for (;;) {
+      if (iterations >= container.maxIterations) {
+        return failUntil(
+          'untilMaxIterations',
+          `Until loop at step ${entry.planIndex + 1} exceeded maxIterations ${container.maxIterations} before its condition was met.`
+        )
+      }
+      if (framesAdvanced - startFrames >= container.timeoutFrames) {
+        return failUntil(
+          'untilTimeout',
+          `Until loop at step ${entry.planIndex + 1} exceeded timeoutFrames ${container.timeoutFrames} before its condition was met.`
+        )
+      }
+      iterations += 1
+      const previousInputContext = currentInputContext
+      const iterationInputContext = nextInputContext
+      nextInputContext += 1
+      currentInputContext = iterationInputContext
+      try {
+        await executePlanEntries(container.body)
+      } finally {
+        currentInputContext = previousInputContext
+        appliedInputEventsByContext.delete(iterationInputContext)
+      }
+      if (stoppedLoop) {
+        return { status: 'passed' }
+      }
+      const elapsed = framesAdvanced - startFrames
+      if (elapsed > container.timeoutFrames) {
+        return failUntil(
+          'untilTimeout',
+          `Until loop at step ${entry.planIndex + 1} overshot timeoutFrames ${container.timeoutFrames} after advancing ${elapsed} frames before its condition was met.`
+        )
+      }
+      if (await evaluateConditionSet()) return { status: 'passed' }
+      if (framesAdvanced - startFrames >= container.timeoutFrames) {
+        return failUntil(
+          'untilTimeout',
+          `Until loop at step ${entry.planIndex + 1} exceeded timeoutFrames ${container.timeoutFrames} before its condition was met.`
+        )
+      }
+    }
+  }
+
+  async function executePlanEntries(entries: readonly CompiledScenarioStep[]): Promise<void> {
+    for (const entry of entries) {
+      if (stoppedLoop) {
+        const step = entry.step as Record<string, unknown>
+        const op = String(step.op ?? entry.op)
+        if (entry.op === 'until') {
+          const body = (entry.step as { body?: CompiledScenarioStep[] }).body ?? []
+          await executePlanEntries(body)
+          continue
+        }
+        skipped.push({
+          step: executionOrdinal + 1,
+          stepIndex: entry.planIndex,
+          op,
+          reason: fatalAbort
+            ? `scenario aborted after a fatal error: ${failures[failures.length - 1]?.message ?? 'aborted'}`
+            : 'not run after earlier failure because stopOnFailure is true',
+          sourcePointer: entry.sourcePointer,
+          ...(entry.callPointers !== undefined ? { callPointers: entry.callPointers } : {})
+        })
+        executionOrdinal += 1
+        continue
+      }
+      if (entry.op === 'until') {
+        let untilResult: { status: 'passed' } | GameplayFailure
+        try {
+          untilResult = await executeUntil(entry)
+        } catch (error) {
+          const kind =
+            error instanceof GameplayScenarioFailureError
+              ? error.scenarioKind
+              : error instanceof GameplayAbortError
+                ? error.kind === 'timeout' || error.kind === 'cancelled'
+                  ? error.kind
+                  : error.kind === 'maxFrames'
+                    ? 'maxFrames'
+                    : 'backend'
+                : /foreign checkpoint|wall-clock safety budget|frame stepping timed out|did not stop within|unexpected stop/i.test(
+                      errorMessage(error)
+                    )
+                  ? 'backend'
+                  : 'step'
+          const failure = buildFailure(
+            executionOrdinal + 1,
+            entry.planIndex,
+            'until',
+            sentence(errorMessage(error)),
+            undefined,
+            undefined,
+            undefined,
+            false,
+            {
+              kind,
+              sourcePointer: entry.sourcePointer,
+              ...(entry.callPointers !== undefined ? { callPointers: entry.callPointers } : {})
+            }
+          )
+          failures.push(failure)
+          stepsFailed += 1
+          fatalAbort = true
+          stoppedLoop = true
+          if (kind === 'timeout') lifecycleStatus = 'timeout'
+          else if (kind === 'cancelled') lifecycleStatus = 'cancelled'
+          else lifecycleStatus = 'failed'
+          if (kind === 'timeout' || kind === 'cancelled') outputFailureForLifecycle = failure
+          await captureFailureEvidence(failure, entry.planIndex)
+          continue
+        }
+        if ('status' in untilResult && untilResult.status === 'passed') continue
+        const failure = untilResult as GameplayFailure
+        failures.push(failure)
+        stepsFailed += 1
+        fatalAbort = true
+        stoppedLoop = true
+        lifecycleStatus = 'failed'
+        await captureFailureEvidence(failure, entry.planIndex)
+        continue
+      }
+      const step = entry.step as Record<string, unknown>
+      const op = String(step.op ?? entry.op)
+      executionOrdinal += 1
+      const stepNumber = executionOrdinal
+      const stepIndex = entry.planIndex
+      executedLeafSteps += 1
+      try {
+        assertScenarioRuntimeStepLimit(stepNumber)
+      } catch (error) {
+        const failure = buildFailure(
+          stepNumber,
+          stepIndex,
+          op,
+          sentence(errorMessage(error)),
+          undefined,
+          undefined,
+          undefined,
+          false,
+          {
+            kind: 'validation',
+            sourcePointer: entry.sourcePointer,
+            ...(entry.callPointers !== undefined ? { callPointers: entry.callPointers } : {})
+          }
+        )
+        failures.push(failure)
+        stepsFailed += 1
+        fatalAbort = true
+        stoppedLoop = true
+        lifecycleStatus = 'failed'
+        await captureFailureEvidence(failure, stepIndex)
+        continue
+      }
+      const preAbort = signal.aborted ? 'cancelled' : Date.now() >= deadline ? 'timeout' : null
+      if (preAbort !== null) {
+        const failure = buildFailure(
+          stepNumber,
+          stepIndex,
+          op,
+          preAbort === 'cancelled'
+            ? abortMessage(`executing step ${stepNumber} (${op})`)
+            : wallMessage(`executing step ${stepNumber} (${op})`),
+          undefined,
+          undefined,
+          undefined,
+          false,
+          {
+            kind: preAbort,
+            sourcePointer: entry.sourcePointer,
+            ...(entry.callPointers !== undefined ? { callPointers: entry.callPointers } : {})
+          }
+        )
+        failures.push(failure)
+        stepsFailed += 1
+        fatalAbort = true
+        stoppedLoop = true
+        lifecycleStatus = preAbort
+        outputFailureForLifecycle = failure
+        await captureFailureEvidence(failure, stepIndex)
+        continue
+      }
+      let outcome:
+        | { status: 'passed' }
+        | { status: 'skipped'; reason: string }
+        | {
+            status: 'failed'
+            kind?: string
+            message?: string
+            expected?: unknown
+            actual?: unknown
+            details?: Record<string, unknown>
+          }
+      try {
+        outcome = await executeStep(entry, stepIndex, stepNumber)
+      } catch (error) {
+        const kind =
+          error instanceof GameplayScenarioFailureError
+            ? error.scenarioKind
+            : error instanceof GameplayAbortError
+              ? error.kind === 'timeout' || error.kind === 'cancelled'
+                ? error.kind
+                : error.kind === 'maxFrames'
+                  ? 'maxFrames'
+                  : 'backend'
+              : /foreign checkpoint|wall-clock safety budget|frame stepping timed out|did not stop within|unexpected stop/i.test(
+                    errorMessage(error)
+                  )
+                ? 'backend'
+                : 'step'
+        const failure = buildFailure(
+          stepNumber,
+          stepIndex,
+          op,
+          sentence(errorMessage(error)),
+          undefined,
+          undefined,
+          undefined,
+          false,
+          {
+            kind,
+            sourcePointer: entry.sourcePointer,
+            ...(entry.callPointers !== undefined ? { callPointers: entry.callPointers } : {})
+          }
+        )
+        failures.push(failure)
+        stepsFailed += 1
+        const fatal = isFatalScenarioFailure(kind)
+        if (fatal) {
+          fatalAbort = true
+          if (kind === 'timeout') lifecycleStatus = 'timeout'
+          else if (kind === 'cancelled') lifecycleStatus = 'cancelled'
+          else lifecycleStatus = 'failed'
+        }
+        if (fatal || request.stopOnFailure) stoppedLoop = true
+        if (kind === 'timeout' || kind === 'cancelled') {
+          outputFailureForLifecycle = failure
+        }
+        await captureFailureEvidence(failure, stepIndex)
+        continue
+      }
+      if (outcome.status === 'passed') {
+        stepsPassed += 1
+        continue
+      }
+      if (outcome.status === 'skipped') {
+        skipped.push({
+          step: stepNumber,
+          stepIndex,
+          op,
+          reason: outcome.reason,
+          sourcePointer: entry.sourcePointer,
+          ...(entry.callPointers !== undefined ? { callPointers: entry.callPointers } : {})
+        })
+        continue
+      }
+      const customMessage =
+        (op === 'assert' || op === 'assertUntil') &&
+        typeof step.message === 'string' &&
+        outcome.message === step.message
+      const kind =
+        outcome.kind ??
+        (op === 'assert' ? 'assertion' : op === 'waitUntil' || op === 'assertUntil' ? op : 'step')
+      const failure = buildFailure(
+        stepNumber,
+        stepIndex,
+        op,
+        outcome.message ?? `Gameplay scenario step ${stepNumber} (${op}) failed.`,
+        outcome.expected,
+        outcome.actual,
+        outcome.details,
+        customMessage,
+        {
+          kind,
+          sourcePointer: entry.sourcePointer,
+          ...(entry.callPointers !== undefined ? { callPointers: entry.callPointers } : {})
+        }
+      )
+      failures.push(failure)
+      stepsFailed += 1
+      const fatal = isFatalScenarioFailure(kind)
+      if (fatal) {
+        fatalAbort = true
+        lifecycleStatus = 'failed'
+      }
+      if (fatal || request.stopOnFailure) stoppedLoop = true
+      await captureFailureEvidence(failure, stepIndex)
     }
   }
 
   let operationFailure: unknown
+  let metadata: { warmupFrames: number; barrierFrameAdvanced: boolean } = {
+    warmupFrames: 0,
+    barrierFrameAdvanced: false
+  }
+
   try {
+    if (signal.aborted) {
+      throw new GameplayAbortError(abortMessage('starting the emulator'), 'cancelled')
+    }
+    if (Date.now() >= deadline) {
+      throw new GameplayAbortError(wallMessage('starting the emulator'), 'timeout')
+    }
     const backendContext: GameplayBackendContext = {
       target: request.target,
       build: resolved.build,
@@ -4773,123 +5867,212 @@ export async function runGameplayTest(
       : await createRealGameplayBackend(backendContext, deps)
     if (handle.initialWarnings !== undefined) warnings.push(...handle.initialWarnings)
     backend = handle.backend
+    if (request.target === 'isolated' && backend.resetTimeline !== undefined) {
+      await runBounded(
+        () => backend!.resetTimeline!(),
+        'resetting the isolated scenario timeline epoch'
+      )
+    }
     await runBounded(
       () => backend!.align(Math.max(1, deadline - Date.now())),
       'aligning the emulator to a frame boundary'
     )
-    runDirectory = await createRunDirectory(
-      deps.store,
-      request.reportName ?? request.name ?? scenario.name,
-      startedAt,
-      deps.newId
-    )
-    try {
-      const initialShot = await runBounded(
-        () => backend!.captureScreenshot(),
-        'capturing the initial reference screenshot'
+    if (request.target === 'isolated') {
+      const barrier = await runBounded(
+        () => backend!.advanceFrames(1, Math.max(1, deadline - Date.now())),
+        'advancing the isolated startup barrier warmup frame'
       )
-      initialScreenshot = initialShot.png
-    } catch (error) {
-      if (error instanceof GameplayAbortError) throw error
-      initialScreenshot = undefined
+      if (barrier.framesAdvanced !== 1) {
+        throw new Error(
+          `Isolated gameplay startup barrier advanced ${barrier.framesAdvanced} of 1 warmup frame.`
+        )
+      }
+      metadata = { warmupFrames: 1, barrierFrameAdvanced: true }
+      warnings.push(
+        'Isolated gameplay startup barrier advanced 1 warmup frame to initialize RAM and registers before the scenario timeline; the barrier frame is not counted in framesAdvanced or maxFrames.'
+      )
     }
     setupCompleted = true
 
-    for (let index = 0; index < scenario.steps.length; index += 1) {
-      const step = scenario.steps[index] as GameplayScenarioStep
-      const stepNumber = index + 1
-      if (stoppedLoop) {
-        skipped.push({
-          step: stepNumber,
-          stepIndex: index,
-          op: step.op,
-          reason: fatalAbort
-            ? `scenario aborted after a fatal error: ${failures[failures.length - 1]?.message ?? 'aborted'}`
-            : 'not run after earlier failure because stopOnFailure is true'
-        })
-        continue
-      }
-      if (Date.now() >= deadline) {
+    let readyFailed = false
+    if (compiled.ready !== null && compiled.ready !== undefined) {
+      const ready: ScenarioReadySpec = compiled.ready
+      try {
+        if ((ready.frames ?? 0) > 0) {
+          await advanceBy(ready.frames as number, 0, 'ready')
+        }
+        const conditions =
+          ready.conditions ?? (ready.condition !== undefined ? [ready.condition] : [])
+        if (conditions.length > 0) {
+          const multi = Array.isArray(ready.conditions)
+          const mode = ready.mode ?? 'all'
+          const timeoutFrames = ready.timeoutFrames ?? DEFAULT_WAIT_FRAMES
+          const outcome = await executeScenarioWait(
+            conditions,
+            mode,
+            timeoutFrames,
+            ready.minFrames ?? 0,
+            0,
+            'ready',
+            multi ? `${conditions.length} conditions` : describeCondition(conditions[0]!),
+            multi,
+            ready.conditionMeta
+          )
+          if (!outcome.met) {
+            const failure = buildFailure(
+              0,
+              0,
+              'ready',
+              `Gameplay ready barrier condition timed out after ${timeoutFrames} frames.`,
+              undefined,
+              undefined,
+              {
+                phase: 'ready',
+                timeoutFrames,
+                minFrames: ready.minFrames ?? 0,
+                ...(multi ? { conditions, mode } : { condition: conditions[0] })
+              },
+              false,
+              { kind: 'ready', phase: 'ready' }
+            )
+            failures.push(failure)
+            readyFailed = true
+            fatalAbort = true
+            stoppedLoop = true
+            lifecycleStatus = 'failed'
+            await captureFailureEvidence(failure, 0)
+          }
+        }
+      } catch (error) {
+        const abortKind =
+          error instanceof GameplayAbortError &&
+          (error.kind === 'timeout' || error.kind === 'cancelled')
+            ? error.kind
+            : undefined
+        const kind =
+          abortKind ??
+          (error instanceof GameplayAbortError
+            ? error.kind === 'maxFrames'
+              ? 'maxFrames'
+              : 'backend'
+            : error instanceof GameplayScenarioFailureError
+              ? error.scenarioKind
+              : 'ready')
         const failure = buildFailure(
-          stepNumber,
-          index,
-          step.op,
-          wallMessage(`executing step ${stepNumber} (${step.op})`)
+          0,
+          0,
+          'ready',
+          sentence(errorMessage(error)),
+          undefined,
+          undefined,
+          { phase: 'ready' },
+          false,
+          { kind, phase: 'ready' }
         )
         failures.push(failure)
-        stepsFailed += 1
+        readyFailed = true
         fatalAbort = true
         stoppedLoop = true
-        await captureFailureEvidence(failure, index)
-        continue
+        lifecycleStatus = abortKind ?? 'failed'
+        if (abortKind !== undefined) outputFailureForLifecycle = failure
+        await captureFailureEvidence(failure, 0)
       }
-      let outcome:
-        | { status: 'passed' }
-        | { status: 'skipped'; reason: string }
-        | {
-            status: 'failed'
-            message?: string
-            expected?: unknown
-            actual?: unknown
-            details?: Record<string, unknown>
-          }
+    }
+
+    if (!readyFailed) {
       try {
-        outcome = await executeStep(step, index)
+        const initialShot = await runBounded(
+          () => backend!.captureScreenshot(),
+          'capturing the initial reference screenshot'
+        )
+        initialScreenshot = initialShot.png
       } catch (error) {
-        const message = sentence(errorMessage(error))
-        const fatal =
-          error instanceof GameplayAbortError ||
-          /foreign checkpoint|wall-clock safety budget|frame stepping timed out|did not stop within|unexpected stop/i.test(
-            errorMessage(error)
-          ) ||
-          (error instanceof Error &&
-            /maxFrames/i.test(errorMessage(error)) &&
-            /exceeded/i.test(errorMessage(error)))
-        const failure = buildFailure(stepNumber, index, step.op, message)
-        failures.push(failure)
-        stepsFailed += 1
-        if (fatal) fatalAbort = true
-        if (fatal || request.stopOnFailure) stoppedLoop = true
-        await captureFailureEvidence(failure, index)
-        continue
+        if (error instanceof GameplayAbortError) throw error
+        initialScreenshot = undefined
       }
-      if (outcome.status === 'passed') {
-        stepsPassed += 1
-        continue
-      }
-      if (outcome.status === 'skipped') {
-        skipped.push({
-          step: stepNumber,
-          stepIndex: index,
-          op: step.op,
-          reason: outcome.reason
-        })
-        continue
-      }
-      const customMessage =
-        (step.op === 'assert' || step.op === 'assertUntil') &&
-        step.message !== undefined &&
-        outcome.message === step.message
+    }
+
+    await executePlanEntries(compiled.steps)
+  } catch (error) {
+    if (
+      error instanceof GameplayAbortError &&
+      (error.kind === 'timeout' || error.kind === 'cancelled')
+    ) {
+      lifecycleStatus = error.kind
+      fatalAbort = true
+      stoppedLoop = true
       const failure = buildFailure(
-        stepNumber,
-        index,
-        step.op,
-        outcome.message ?? `Gameplay scenario step ${stepNumber} (${step.op}) failed.`,
-        outcome.expected,
-        outcome.actual,
-        outcome.details,
-        customMessage
+        executionOrdinal + 1,
+        0,
+        'scenario',
+        errorMessage(error),
+        undefined,
+        undefined,
+        undefined,
+        false,
+        { kind: error.kind }
       )
       failures.push(failure)
       stepsFailed += 1
-      if (request.stopOnFailure) stoppedLoop = true
-      await captureFailureEvidence(failure, index)
+      outputFailureForLifecycle = failure
+      if (backend !== undefined && runDirectory !== undefined) {
+        await captureFailureEvidence(failure, 0)
+      }
+    } else if (error instanceof GameplayScenarioFailureError) {
+      lifecycleStatus = 'failed'
+      fatalAbort = true
+      stoppedLoop = true
+      const failure = buildFailure(
+        executionOrdinal + 1,
+        0,
+        'scenario',
+        errorMessage(error),
+        undefined,
+        undefined,
+        undefined,
+        false,
+        { kind: error.scenarioKind }
+      )
+      failures.push(failure)
+      stepsFailed += 1
+      await captureFailureEvidence(failure, 0)
+    } else {
+      operationFailure = error
     }
-  } catch (error) {
-    operationFailure = error
   } finally {
     cleanupStarted = true
-    cleanupDeadline = Date.now() + cleanupGraceMs
+    cleanupDeadline =
+      lifecycleGraceDeadline !== undefined
+        ? Math.min(Date.now() + cleanupGraceMs, lifecycleGraceDeadline)
+        : Date.now() + cleanupGraceMs
+    if (
+      backend !== undefined &&
+      activeMeasure?.activeBudget?.windowStarted === true &&
+      backend.cancelActiveBudgetWindow !== undefined
+    ) {
+      const left = Math.min(1000, cleanupDeadline - Date.now())
+      if (left > 0) {
+        try {
+          await withTimeout(left, () => backend!.cancelActiveBudgetWindow!())
+        } catch (error) {
+          recordCleanupFailure(
+            new Error(
+              sentence(
+                `Gameplay test could not cancel the active budget window during cleanup: ${errorMessage(error)}`
+              ),
+              { cause: error }
+            )
+          )
+        }
+      } else {
+        recordCleanupFailure(
+          new Error(
+            'Gameplay test timed out while cancelling the active budget window during cleanup.'
+          )
+        )
+      }
+      activeMeasure.activeBudget.windowStarted = false
+    }
     // Wait for any in-flight profileStart (including a late completion after
     // a wall timeout) so its profiler state is observed and cleaned up.
     if (pendingProfileStarts.size > 0) {
@@ -5038,6 +6221,8 @@ export async function runGameplayTest(
         request.resume &&
         setupCompleted &&
         !fatalAbort &&
+        lifecycleStatus !== 'timeout' &&
+        lifecycleStatus !== 'cancelled' &&
         operationFailure === undefined &&
         cleanupFailure === undefined &&
         pendingProfileStarts.size === 0 &&
@@ -5065,11 +6250,24 @@ export async function runGameplayTest(
   if (operationFailure !== undefined) {
     throw wrappedError(operationFailure)
   }
-  if (!setupCompleted || backend === undefined || runDirectory === undefined) {
+  if (runDirectory === undefined) {
+    throw new Error('Gameplay test did not create a report run directory; retry the run.')
+  }
+  if (!setupCompleted && outputFailureForLifecycle === undefined) {
     throw new Error('Gameplay test did not complete setup; retry the run.')
   }
   if (cleanupFailure !== undefined) {
     warnings.push(sentence(`Gameplay test cleanup failed: ${errorMessage(cleanupFailure)}`))
+    if (lifecycleStatus !== 'timeout' && lifecycleStatus !== 'cancelled') {
+      lifecycleStatus = 'failed'
+    }
+    failures.push({
+      step: 0,
+      stepIndex: -1,
+      op: 'cleanup',
+      kind: 'cleanup',
+      message: sentence(`Gameplay test cleanup failed: ${errorMessage(cleanupFailure)}`)
+    })
   }
 
   // Inline image selection, capped at four PNGs.
@@ -5107,38 +6305,42 @@ export async function runGameplayTest(
   }
   const imagesOmitted = inlineImages.length < totalStoredImages
 
-  const scenarioName = scenario.name ?? request.name ?? 'scenario'
-  const failure = failures[0]
-  let ok = failures.length === 0 && skipped.length === 0 && !fatalAbort
-  if (cleanupFailure !== undefined) {
-    ok = false
-    if (failures.length === 0) {
-      failures.push({
-        step: 0,
-        stepIndex: -1,
-        op: 'cleanup',
-        message: sentence(`Gameplay test cleanup failed: ${errorMessage(cleanupFailure)}`)
-      })
-    }
-  }
+  const scenarioName =
+    compiled.name.length > 0 ? compiled.name : (request.name ?? request.reportName ?? 'scenario')
+  const failure = outputFailureForLifecycle ?? failures[0]
+  const partial = lifecycleStatus === 'timeout' || lifecycleStatus === 'cancelled'
+  const ok =
+    failures.length === 0 &&
+    skipped.length === 0 &&
+    !fatalAbort &&
+    cleanupFailure === undefined &&
+    lifecycleStatus === 'completed'
   const hostDurationMs = Math.max(0, Date.now() - startMs)
+  const stepsTotal = compiled.schemaVersion === 1 ? compiled.steps.length : executedLeafSteps
   const resultBase: GameplayTestResult = {
     build: resolved.build,
     serverVersion: deps.serverVersion,
     target: request.target,
-    machine: backend.machine,
-    videoStandard: backend.videoStandard,
+    machine: backend?.machine ?? resolved.machine,
+    videoStandard: backend?.videoStandard ?? videoStandard,
     ok,
+    status: lifecycleStatus,
+    partial,
     scenario: {
       name: scenarioName,
-      stepsTotal: scenario.steps.length,
+      schemaVersion: compiled.schemaVersion,
+      compiledSteps: compiled.compiledSteps,
+      stepsTotal,
       stepsPassed,
       stepsFailed,
       stepsSkipped: skipped.length,
+      retries: retryCount,
       ...(skipped.length > 0 ? { skipped } : {})
     },
     framesAdvanced,
     hostDurationMs,
+    retries: retryCount,
+    metadata,
     evidence,
     ...(metrics.length > 0 ? { metrics } : {}),
     ...(failure !== undefined ? { failure } : {}),
@@ -5149,17 +6351,72 @@ export async function runGameplayTest(
   const reportDir = runDirectory
   const reportCachePath = join(reportDir.runDir, 'report.json')
   const createdAt = nowFn().toISOString()
-  const reportFor = (result: GameplayTestResult): string =>
-    `${JSON.stringify({ schemaVersion: 1, tool: 'gameplay_test', runId: reportDir.runId, createdAt, ...result }, null, 2)}\n`
-  const cacheReport = reportFor({ ...resultBase, reportCachePath, reportPath: reportCachePath })
+  const rawTitle =
+    request.name ??
+    (compiled.name.length > 0 ? compiled.name : undefined) ??
+    request.reportName ??
+    'gameplay scenario'
+  const reportTitle = rawTitle.slice(0, 200)
+  const reportManifestBase: ReportManifestCore = {
+    schemaVersion: 1,
+    kind: 'gameplay_test',
+    tool: 'gameplay_test',
+    runId: reportDir.runId,
+    title: reportTitle,
+    createdAt,
+    serverVersion: deps.serverVersion,
+    build: resultBase.build,
+    machine: resultBase.machine,
+    videoStandard: resultBase.videoStandard,
+    status: resultBase.status as ReportStatus,
+    ok: resultBase.ok,
+    summary: {
+      decision: resultBase.ok ? 'PASS' : 'FAIL',
+      stepsPassed: resultBase.scenario.stepsPassed,
+      stepsTotal: resultBase.scenario.stepsTotal,
+      stepsFailed: resultBase.scenario.stepsFailed,
+      stepsSkipped: resultBase.scenario.stepsSkipped,
+      status: resultBase.status,
+      partial: resultBase.partial
+    },
+    warnings: [...resultBase.warnings]
+  }
+  const reportPayloadBase: Record<string, unknown> = {
+    target: resultBase.target,
+    scenario: resultBase.scenario,
+    framesAdvanced: resultBase.framesAdvanced,
+    hostDurationMs: resultBase.hostDurationMs,
+    evidence: resultBase.evidence,
+    ...(resultBase.metrics !== undefined ? { metrics: resultBase.metrics } : {}),
+    ...(resultBase.failure !== undefined ? { failure: resultBase.failure } : {}),
+    ...(resultBase.failures !== undefined ? { failures: resultBase.failures } : {}),
+    imagesOmitted: resultBase.imagesOmitted,
+    partial: resultBase.partial,
+    retries: resultBase.retries,
+    metadata: resultBase.metadata
+  }
+  const deterministicHash = gameplayReportDeterministicHash({
+    ...reportManifestBase,
+    ...reportPayloadBase
+  })
+  const cachePayload: Record<string, unknown> = {
+    ...reportPayloadBase,
+    reportCachePath,
+    reportPath: reportCachePath,
+    deterministicHash
+  }
+  const assetsList = [...pendingAssets.entries()].map(([name, bytes]) => ({ name, bytes }))
   try {
-    await writeRunFile(reportDir.runDir, 'report.json', Buffer.from(cacheReport, 'utf8'))
+    await writeFlatReportBundle(deps.store, {
+      runId: reportDir.runId,
+      manifest: reportManifestBase,
+      payload: cachePayload,
+      ...(assetsList.length > 0 ? { assets: assetsList } : {})
+    })
   } catch (error) {
     throw new Error(
       `Could not write gameplay report under reports/: ${sentence(errorMessage(error))}`,
-      {
-        cause: error
-      }
+      { cause: error }
     )
   }
   let finalResult: GameplayTestResult = {
@@ -5174,11 +6431,19 @@ export async function runGameplayTest(
       reportPath: exportTarget,
       exportPath: exportTarget
     }
+    const exportPayload: Record<string, unknown> = {
+      ...reportPayloadBase,
+      reportCachePath,
+      reportPath: exportTarget,
+      exportPath: exportTarget,
+      deterministicHash
+    }
+    const exportReport = { ...reportManifestBase, ...exportPayload }
     try {
       await writeProjectReport(
         deps.projectDir,
         exportTarget,
-        Buffer.from(reportFor(exportResult), 'utf8'),
+        Buffer.from(`${JSON.stringify(exportReport, null, 2)}\n`, 'utf8'),
         request.exportPath as string
       )
     } catch (error) {

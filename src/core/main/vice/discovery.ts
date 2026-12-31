@@ -3,8 +3,17 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import type { MachineId, ToolSource } from '../../shared/types'
+import type { SidModel } from './cpuFlags'
 
 const EXE = process.platform === 'win32' ? '.exe' : ''
+
+/** VICE's numeric `-sidmodel` argument values for the three SID models. */
+export function sidModelToViceArg(model: SidModel): '0' | '1' | '2' {
+  if (model === '6581') return '0'
+  if (model === '8580') return '1'
+  if (model === '8580-digiboost') return '2'
+  throw new Error(`Unsupported SID model "${String(model)}".`)
+}
 
 /** VICE executable name for each supported machine. */
 export const VICE_BINARIES: Record<MachineId, string> = {
@@ -104,8 +113,14 @@ export interface ViceArgsOptions {
   soundDevice?: string
   soundArg?: string
   videoStandard?: 'pal' | 'ntsc'
+  /** C128 borderless VIC-IIe 40-column alignment (`-VICIIborders 3`). */
+  viciiBorders?: 3
   /** Explicit VICE machine model passed as `-model`. */
   model?: string
+  /** Explicit SID chip model passed as `-sidmodel` (after `-model`). */
+  sidModel?: SidModel | '0' | '1' | '2'
+  /** Enable VICE warp mode at startup (`-warp`) when true. */
+  warp?: boolean
 }
 
 /**
@@ -144,8 +159,20 @@ export function buildViceArgs(options: ViceArgsOptions): string[] {
   if (options.videoStandard === 'pal') args.push('-pal')
   else if (options.videoStandard === 'ntsc') args.push('-ntsc')
 
+  if (options.viciiBorders !== undefined) {
+    args.push('-VICIIborders', String(options.viciiBorders))
+  }
+
   if (options.model !== undefined) {
     args.push('-model', options.model)
+  }
+
+  if (options.sidModel !== undefined) {
+    args.push('-sidmodel', options.sidModel)
+  }
+
+  if (options.warp === true) {
+    args.push('-warp')
   }
 
   if (options.headless || options.soundDevice !== undefined || options.soundArg !== undefined) {

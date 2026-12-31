@@ -255,7 +255,14 @@ describe('analyzeProject file and include analysis', () => {
       prg: 'build/main.prg',
       loadAddress: 0x0801,
       size: 3,
-      labels: 2
+      endAddress: 0x0803,
+      prgRange: { start: 0x0801, end: 0x0803, startHex: '$0801', endHex: '$0803' },
+      labels: 2,
+      labelList: [
+        { name: 'main', address: 0x0801, addressHex: '$0801' },
+        { name: 'loop', address: 0x0802, addressHex: '$0802' }
+      ],
+      labelsTruncated: false
     })
     expect(result.problems).toEqual([])
     expect(result.warnings).toEqual(['Missing include "missing.inc" referenced from "main.asm".'])
@@ -394,7 +401,14 @@ describe('analyzeProject build handling', () => {
       prg: 'build/main.prg',
       loadAddress: 0x0801,
       size: 2,
-      labels: 2
+      endAddress: 0x0802,
+      prgRange: { start: 0x0801, end: 0x0802, startHex: '$0801', endHex: '$0802' },
+      labels: 2,
+      labelList: [
+        { name: 'main', address: 0x0801, addressHex: '$0801' },
+        { name: 'loop', address: 0x0802, addressHex: '$0802' }
+      ],
+      labelsTruncated: false
     })
     expect(result.problems).toEqual([])
   })
@@ -461,7 +475,14 @@ describe('analyzeProject build handling', () => {
       prg: 'build/main.prg',
       loadAddress: 0x0801,
       size: 1,
-      labels: 2
+      endAddress: 0x0801,
+      prgRange: { start: 0x0801, end: 0x0801, startHex: '$0801', endHex: '$0801' },
+      labels: 2,
+      labelList: [
+        { name: 'main', address: 0x0801, addressHex: '$0801' },
+        { name: 'other', address: 0x0802, addressHex: '$0802' }
+      ],
+      labelsTruncated: false
     })
   })
 })
@@ -632,9 +653,235 @@ describe('analyzeProject build identity summary', () => {
       prg: 'build/main.prg',
       loadAddress: 0x0801,
       size: 1,
+      endAddress: 0x0801,
+      prgRange: { start: 0x0801, end: 0x0801, startHex: '$0801', endHex: '$0801' },
       labels: 0
     })
     expect(result.lastBuild?.buildId).toBeUndefined()
     expect(result.lastBuild?.prgSha256).toBeUndefined()
+  })
+})
+
+describe('project_analyze metadata (§8.1)', () => {
+  test('reports the project machine at the top level', async () => {
+    const result = await analyzeProject(input({ config: { ...CONFIG, machine: 'vic20' } }), {
+      build: vi.fn()
+    })
+
+    expect(result.machine).toBe('vic20')
+  })
+
+  test('reports inclusive endAddress and prgRange at the $ffff one-byte boundary', async () => {
+    writeBinary('build/main.prg', prg(0xffff, 1))
+    const result = await analyzeProject(input(), {
+      build: vi.fn(),
+      lastBuild: buildResult({ artifacts: { prg: join(projectDir, 'build/main.prg') } })
+    })
+
+    expect(result.machine).toBe('c64')
+    expect(result.lastBuild).toMatchObject({
+      loadAddress: 0xffff,
+      size: 1,
+      endAddress: 0xffff,
+      prgRange: { start: 0xffff, end: 0xffff, startHex: '$ffff', endHex: '$ffff' }
+    })
+  })
+
+  test('pads 16-bit hex to four lowercase digits and does not pad longer values', async () => {
+    writeBinary('build/main.prg', prg(0xfffe, 4))
+    const result = await analyzeProject(input(), {
+      build: vi.fn(),
+      lastBuild: buildResult({
+        artifacts: {
+          prg: join(projectDir, 'build/main.prg'),
+          labels: { far: 0x10000, low: 0x0001 }
+        }
+      })
+    })
+
+    expect(result.lastBuild?.endAddress).toBe(0x10001)
+    expect(result.lastBuild?.prgRange).toEqual({
+      start: 0xfffe,
+      end: 0x10001,
+      startHex: '$fffe',
+      endHex: '$10001'
+    })
+    expect(result.lastBuild?.labelList).toEqual([
+      { name: 'low', address: 0x0001, addressHex: '$0001' },
+      { name: 'far', address: 0x10000, addressHex: '$10000' }
+    ])
+  })
+
+  test('sorts labelList by address ascending then name ascending', async () => {
+    writeBinary('build/main.prg', prg(0x0801, 4))
+    const result = await analyzeProject(input(), {
+      build: vi.fn(),
+      lastBuild: buildResult({
+        artifacts: {
+          prg: join(projectDir, 'build/main.prg'),
+          labels: { zeta: 0x0802, alpha: 0x0802, main: 0x0801, beta: 0x0801 }
+        }
+      })
+    })
+
+    expect(result.lastBuild?.labels).toBe(4)
+    expect(result.lastBuild?.labelList).toEqual([
+      { name: 'beta', address: 0x0801, addressHex: '$0801' },
+      { name: 'main', address: 0x0801, addressHex: '$0801' },
+      { name: 'alpha', address: 0x0802, addressHex: '$0802' },
+      { name: 'zeta', address: 0x0802, addressHex: '$0802' }
+    ])
+    expect(result.lastBuild?.labelsTruncated).toBe(false)
+  })
+
+  test('caps labelList at 1000 entries and preserves the total labels count', async () => {
+    writeBinary('build/main.prg', prg(0x0800, 0x400))
+    const labels: Record<string, number> = {}
+    for (let index = 0; index < 1001; index += 1) {
+      labels[`L${String(1000 - index).padStart(4, '0')}`] = 0x0800 + index
+    }
+    const result = await analyzeProject(input(), {
+      build: vi.fn(),
+      lastBuild: buildResult({
+        artifacts: { prg: join(projectDir, 'build/main.prg'), labels }
+      })
+    })
+
+    expect(result.lastBuild?.labels).toBe(1001)
+    expect(result.lastBuild?.labelsTruncated).toBe(true)
+    expect(result.lastBuild?.labelList).toHaveLength(1000)
+    expect(result.lastBuild?.labelList?.[0]).toEqual({
+      name: 'L1000',
+      address: 0x0800,
+      addressHex: '$0800'
+    })
+    expect(result.lastBuild?.labelList?.[999]).toEqual({
+      name: 'L0001',
+      address: 0x0800 + 999,
+      addressHex: '$0be7'
+    })
+    expect(result.lastBuild?.labelList?.some((label) => label.address === 0x0800 + 1000)).toBe(
+      false
+    )
+  })
+
+  test('marks labelsTruncated false at exactly 1000 labels', async () => {
+    writeBinary('build/main.prg', prg(0x0800, 0x400))
+    const labels: Record<string, number> = {}
+    for (let index = 0; index < 1000; index += 1) {
+      labels[`L${String(index).padStart(4, '0')}`] = 0x0800 + index
+    }
+    const result = await analyzeProject(input(), {
+      build: vi.fn(),
+      lastBuild: buildResult({
+        artifacts: { prg: join(projectDir, 'build/main.prg'), labels }
+      })
+    })
+
+    expect(result.lastBuild?.labels).toBe(1000)
+    expect(result.lastBuild?.labelsTruncated).toBe(false)
+    expect(result.lastBuild?.labelList).toHaveLength(1000)
+  })
+
+  test('omits payload metadata when there is no last build', async () => {
+    const result = await analyzeProject(input(), { build: vi.fn() })
+
+    expect(result.lastBuild).toBeUndefined()
+    expect(result.machine).toBe('c64')
+  })
+
+  test('omits payload metadata for a failed build and preserves its old shape', async () => {
+    writeBinary('build/main.prg', prg(0x0801, 2))
+    const result = await analyzeProject(input(), {
+      build: vi.fn(),
+      lastBuild: buildResult({
+        ok: false,
+        artifacts: { prg: join(projectDir, 'build/main.prg'), labels: { main: 0x0801 } }
+      })
+    })
+
+    expect(result.lastBuild).toMatchObject({ ok: false, labels: 1 })
+    expect(result.lastBuild).not.toHaveProperty('endAddress')
+    expect(result.lastBuild).not.toHaveProperty('prgRange')
+    expect(result.lastBuild).not.toHaveProperty('labelList')
+    expect(result.lastBuild).not.toHaveProperty('labelsTruncated')
+  })
+
+  test('omits payload metadata when the PRG is missing, unreadable or has zero payload', async () => {
+    const missing = await analyzeProject(input(), {
+      build: vi.fn(),
+      lastBuild: buildResult({
+        artifacts: { prg: join(projectDir, 'build/missing.prg'), labels: { main: 0x0801 } }
+      })
+    })
+    expect(missing.lastBuild).toMatchObject({ ok: true, prg: 'build/missing.prg', labels: 1 })
+    expect(missing.lastBuild).not.toHaveProperty('endAddress')
+    expect(missing.lastBuild).not.toHaveProperty('prgRange')
+    expect(missing.lastBuild?.labelList).toEqual([
+      { name: 'main', address: 0x0801, addressHex: '$0801' }
+    ])
+
+    writeBinary('build/empty.prg', prg(0x0801, 0))
+    const empty = await analyzeProject(input(), {
+      build: vi.fn(),
+      lastBuild: buildResult({
+        artifacts: { prg: join(projectDir, 'build/empty.prg') }
+      })
+    })
+    expect(empty.lastBuild).toEqual({
+      ok: true,
+      prg: 'build/empty.prg',
+      loadAddress: 0x0801,
+      size: 0,
+      labels: 0
+    })
+    expect(empty.lastBuild).not.toHaveProperty('endAddress')
+    expect(empty.lastBuild).not.toHaveProperty('prgRange')
+    expect(empty.lastBuild).not.toHaveProperty('labelList')
+    expect(empty.lastBuild).not.toHaveProperty('labelsTruncated')
+  })
+
+  test('omits label metadata when a valid build has no labels', async () => {
+    writeBinary('build/main.prg', prg(0x0801, 2))
+    const result = await analyzeProject(input(), {
+      build: vi.fn(),
+      lastBuild: buildResult({ artifacts: { prg: join(projectDir, 'build/main.prg') } })
+    })
+
+    expect(result.lastBuild?.labels).toBe(0)
+    expect(result.lastBuild?.endAddress).toBe(0x0802)
+    expect(result.lastBuild?.prgRange).toBeDefined()
+    expect(result.lastBuild).not.toHaveProperty('labelList')
+    expect(result.lastBuild).not.toHaveProperty('labelsTruncated')
+  })
+
+  test('the tool reports machine metadata without resuming the emulator', async () => {
+    const withResume = vi.fn()
+    const session = fakeSession({ withResume })
+    const tool = projectAnalyzeTool()
+
+    const result = (await tool.execute(tool.parse({}), context(session))) as ProjectAnalysis
+
+    expect(result.machine).toBe('c64')
+    expect(withResume).not.toHaveBeenCalled()
+  })
+
+  test('documents the additive project_analyze metadata in the manual', () => {
+    const manualPath = join(process.cwd(), 'docs', 'mcp-manual.md')
+    if (!existsSync(manualPath)) return
+    const manual = readFileSync(manualPath, 'utf8')
+    for (const token of [
+      'endAddress',
+      'prgRange',
+      'startHex',
+      'endHex',
+      'labelList',
+      'addressHex',
+      'labelsTruncated',
+      'machine',
+      '1000'
+    ]) {
+      expect(manual).toContain(token)
+    }
   })
 })

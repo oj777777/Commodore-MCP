@@ -124,7 +124,10 @@ class FakeSession implements PalNtscSession {
     pending.resolve({
       registers: await this.registers(),
       pc: RUN_ADDRESS,
-      checkpoint: stopCheckpoint
+      checkpoint: stopCheckpoint,
+      seq: 0,
+      cause: 'checkpoint',
+      source: 'target-checkpoint'
     })
   }
 
@@ -132,7 +135,8 @@ class FakeSession implements PalNtscSession {
     // Unused by the frame stepper.
   }
 
-  async refreshScreenshot(): Promise<string> {
+  async refreshScreenshot(options?: { crop?: 'legacy' | 'standard' }): Promise<string> {
+    void options
     const png = makePng(this.startOptions[0]?.videoStandard === 'ntsc' ? [0, 0, 255] : [255, 0, 0])
     return `data:image/png;base64,${png.toString('base64')}`
   }
@@ -264,7 +268,10 @@ class SimpleTickSession implements PalNtscSession {
       pending.resolve({
         registers: await this.registers(),
         pc,
-        checkpoint: this.entryCheckpoint
+        checkpoint: this.entryCheckpoint,
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'entry'
       })
       return
     }
@@ -286,7 +293,10 @@ class SimpleTickSession implements PalNtscSession {
     pending.resolve({
       registers: await this.registers(),
       pc,
-      checkpoint: id
+      checkpoint: id,
+      seq: 0,
+      cause: 'checkpoint',
+      source: 'target-checkpoint'
     })
   }
 
@@ -294,7 +304,8 @@ class SimpleTickSession implements PalNtscSession {
     await Promise.resolve()
   }
 
-  async refreshScreenshot(): Promise<string> {
+  async refreshScreenshot(options?: { crop?: 'legacy' | 'standard' }): Promise<string> {
+    void options
     return `data:image/png;base64,${makePng([0x11, 0x22, 0x33]).toString('base64')}`
   }
 

@@ -13,6 +13,11 @@ import {
   type DecodedResponse
 } from './binaryMonitor'
 import { asciiToPetscii } from './asciiPetscii'
+import { decodeSidModelResource, type SidModel } from './cpuFlags'
+
+/** VICE resource names used to identify the active SID chip model. */
+export const SID_MODEL_RESOURCE = 'SidModel'
+export const SID_ENGINE_RESOURCE = 'SidEngine'
 
 export interface ViceClientOptions {
   host: string
@@ -29,10 +34,23 @@ export interface ViceInfo {
 export type ViceRegisterMap = Record<string, number>
 
 export interface ViceDisplay {
+  /** Inner cropped width retained for legacy callers. */
   width: number
   height: number
+  /** Inner cropped indexed pixels retained for legacy callers. */
   pixels: Buffer
   palette: [number, number, number][]
+  /** Raw consumed DISPLAY_GET header dimensions and full debug buffer. */
+  debugWidth: number
+  debugHeight: number
+  offsetX: number
+  offsetY: number
+  innerWidth: number
+  innerHeight: number
+  infoLength: number
+  bitsPerPixel: number
+  bufferLength: number
+  debugPixels: Buffer
 }
 
 /** A memory bank VICE reports for the running machine (0x82). */
@@ -199,7 +217,7 @@ export class ViceClient extends EventEmitter {
   private disconnectedReason: string | undefined
   private eventRegisters: ViceRegisterMap | undefined
   private lastRegisters: ViceRegisterMap | undefined
-  private pendingCheckpoint: number | undefined
+  private pendingCheckpoints: CheckpointInfo[] = []
   private banks: ViceBank[] | undefined
   private checkpointCollector: CheckpointListState | undefined
   private checkpointListRequest: number | undefined
@@ -575,6 +593,30 @@ export class ViceClient extends EventEmitter {
     return response.body.readUInt16LE(0)
   }
 
+  /**
+   * Read the live SID model and engine resource values. The caller can pass
+   * them to `decodeSidModelResource` to distinguish 6581/8580/8580-digiboost.
+   */
+  async getSidModelResources(): Promise<{ modelRaw: number; engineRaw: number }> {
+    const parse = (resource: ViceResource, label: string): number => {
+      const raw = typeof resource.value === 'string' ? resource.value.trim() : resource.value
+      const value = typeof raw === 'string' && raw !== '' ? Number(raw) : raw
+      if (raw === '' || typeof value !== 'number' || !Number.isInteger(value)) {
+        throw new Error(`VICE ${label} resource was not a numeric value.`)
+      }
+      return value
+    }
+    const modelRaw = parse(await this.getResource(SID_MODEL_RESOURCE), SID_MODEL_RESOURCE)
+    const engineRaw = parse(await this.getResource(SID_ENGINE_RESOURCE), SID_ENGINE_RESOURCE)
+    return { modelRaw, engineRaw }
+  }
+
+  /** Decode the live VICE SID model resource, checking the SID engine. */
+  async getSidModel(): Promise<SidModel> {
+    const { modelRaw, engineRaw } = await this.getSidModelResources()
+    return decodeSidModelResource(modelRaw, engineRaw)
+  }
+
   /** Read a named VICE resource. The request body is `NL | RN` (no type byte). */
   async getResource(name: string): Promise<ViceResource> {
     const resourceName = Buffer.from(name, 'utf8')
@@ -894,6 +936,10 @@ export class ViceClient extends EventEmitter {
       )
     }
 
+    // Any new monitor command starts a fresh command boundary; checkpoint
+    // metadata queued for an earlier stop must not attach to this command.
+    this.pendingCheckpoints = []
+
     const requestId = this.nextRequestId
     this.nextRequestId = requestId >= 0xfffffffe ? 1 : requestId + 1
     onRequestId?.(requestId)
@@ -992,7 +1038,7 @@ export class ViceClient extends EventEmitter {
       }
 
       case EVT.RESUMED: {
-        this.pendingCheckpoint = undefined
+        this.pendingCheckpoints = []
         const pc = event.body.length >= 2 ? event.body.readUInt16LE(0) : 0
         this.emit('resumed', { pc })
         break
@@ -1001,21 +1047,23 @@ export class ViceClient extends EventEmitter {
       case CMD.CHECKPOINT_GET:
         // A hit event carries 23-byte checkpoint info; only a stopping
         // checkpoint (ST at offset 9) should turn the next stop into a
-        // breakpointHit. Non-stopping hits are just observations. While a list
-        // is in flight these frames are metadata, never hits: a stray hit
-        // frame must not become the checkpoint attributed to the next stop.
+        // breakpointHit. Non-stopping hits are just observations. Multiple
+        // stopping checkpoint-info frames can precede one stop, so they are
+        // queued FIFO. While a list is in flight these frames are metadata,
+        // never hits: a stray hit frame must not become the checkpoint
+        // attributed to the next stop.
         if (event.body.length >= 23) {
           const info = decodeCheckpointInfo(event.body)
           if (this.checkpointCollector !== undefined) {
             this.checkpointCollector.eventFrames.push(info)
           } else if (info.hit && info.stop) {
-            this.pendingCheckpoint = info.number
+            this.pendingCheckpoints.push(info)
           }
         }
         break
 
       case CMD.EXIT:
-        this.pendingCheckpoint = undefined
+        this.pendingCheckpoints = []
         break
     }
   }
@@ -1025,12 +1073,14 @@ export class ViceClient extends EventEmitter {
       const registers = this.eventRegisters ?? this.lastRegisters ?? {}
       this.eventRegisters = undefined
       this.lastRegisters = registers
+      const pending = this.pendingCheckpoints
+      this.pendingCheckpoints = []
       this.emit('stopped', { registers } satisfies StoppedEvent)
-
-      if (this.pendingCheckpoint !== undefined) {
-        const checkpoint = this.pendingCheckpoint
-        this.pendingCheckpoint = undefined
-        this.emit('breakpointHit', { checkpoint, pc } satisfies BreakpointHitEvent)
+      for (const info of pending) {
+        this.emit('breakpointHit', {
+          checkpoint: info.number,
+          pc
+        } satisfies BreakpointHitEvent)
       }
     }
 
@@ -1148,7 +1198,24 @@ export class ViceClient extends EventEmitter {
       }
     }
 
-    return { width, height, pixels }
+    const debugPixels = Buffer.alloc(frameBytes)
+    indexed.copy(debugPixels, 0, 0, Math.min(indexed.length, frameBytes))
+
+    return {
+      width,
+      height,
+      pixels,
+      debugWidth,
+      debugHeight,
+      offsetX,
+      offsetY,
+      innerWidth,
+      innerHeight,
+      infoLength,
+      bitsPerPixel,
+      bufferLength,
+      debugPixels
+    }
   }
 
   private decodePalette(body: Buffer): [number, number, number][] {

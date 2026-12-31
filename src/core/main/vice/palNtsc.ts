@@ -7,6 +7,12 @@ import type { ArtifactStore } from './artifacts'
 import { readBuildManifest, verifyBuildArtifact } from './buildStore'
 import type { CheckpointOptions, ViceRegisterMap } from './client'
 import { rasterCondition } from './conditions'
+import {
+  createOwnedCheckpoint,
+  deleteOwnedCheckpoint,
+  supportsRunToEntry,
+  type InternalCheckpointOwner
+} from './checkpoints'
 import type { TimingSnapshot } from './control'
 import { diffPng, type DiffResult } from './diff'
 import { FrameStepper, type FrameHost, type FrameStop } from './frames'
@@ -117,12 +123,19 @@ export interface PalNtscSession {
   stop(): Promise<void>
   registers(): Promise<ViceRegisterMap>
   setCheckpoint(options: CheckpointOptions): Promise<number>
-  setCondition(checkpoint: number, expression: string): Promise<void>
+  createInternalCheckpoint?(
+    owner: InternalCheckpointOwner,
+    options: CheckpointOptions,
+    options2?: { rearmable?: boolean; meta?: Record<string, unknown> }
+  ): Promise<number>
+  deleteInternalCheckpoint?(checkpoint: number, owner: InternalCheckpointOwner): Promise<void>
   removeBreakpoint(checkpoint: number): Promise<void>
+  setCondition(checkpoint: number, expression: string): Promise<void>
   waitForStop(timeoutMs?: number): Promise<StopInfo>
+  runToEntry?(timeoutMs?: number): Promise<{ pc: number; registers: ViceRegisterMap }>
   run(): Promise<void>
   step(): Promise<void>
-  refreshScreenshot(): Promise<string>
+  refreshScreenshot(options?: { crop?: 'legacy' | 'standard' }): Promise<string>
   readMemory(start: number, end: number, io?: boolean): Promise<number[]>
 }
 
@@ -645,14 +658,19 @@ function createFrameHost(
       return timingSnapshot(profile, frameCounter(), boundaryLine, registers)
     },
     createBoundaryCheckpoint: () =>
-      session.setCheckpoint({
-        start: 0x0000,
-        end: 0xffff,
-        operation: 0x04,
-        stop: true,
-        enabled: true,
-        temporary: false
-      }),
+      createOwnedCheckpoint(
+        session,
+        'pal',
+        {
+          start: 0x0000,
+          end: 0xffff,
+          operation: 0x04,
+          stop: true,
+          enabled: true,
+          temporary: false
+        },
+        { rearmable: true }
+      ),
     setBoundary: async (checkpoint, line) => {
       await session.setCondition(checkpoint, rasterCondition(line))
     },
@@ -664,7 +682,7 @@ function createFrameHost(
         registers: stop.registers
       }
     },
-    deleteCheckpoint: (checkpoint) => session.removeBreakpoint(checkpoint),
+    deleteCheckpoint: (checkpoint) => deleteOwnedCheckpoint(session, 'pal', checkpoint),
     stepInstruction: () => session.step(),
     halt: async () => {
       await session.registers()
@@ -701,6 +719,7 @@ async function runStandard(
       headless: true,
       textMonitor: false,
       videoStandard: standard === 'PAL' ? 'pal' : 'ntsc',
+      crop: 'standard',
       ...(request.build !== undefined ? { build: request.build } : {}),
       ...(request.buildStore !== undefined ? { buildStore: request.buildStore } : {}),
       ...(request.runAddress !== undefined ? { runAddress: request.runAddress } : {}),
@@ -714,7 +733,11 @@ async function runStandard(
     // would stop at the entry and look like a foreign checkpoint won the race.
     const entryCheckpoint = session.checkpoint
     if (entryCheckpoint !== undefined) {
-      await session.removeBreakpoint(entryCheckpoint)
+      if (supportsRunToEntry(session)) {
+        await session.runToEntry(10_000)
+      } else {
+        await deleteOwnedCheckpoint(session, 'entry', entryCheckpoint)
+      }
     }
 
     const stepperRef: { current?: FrameStepper } = {}
@@ -744,7 +767,7 @@ async function runStandard(
     const registers = await session.registers()
     const position = timingSnapshot(profile, stepper.frame, boundaryLine, registers)
     const timing = standardTiming(standard, frames, request.machine)
-    const screenshot = decodeScreenshotPng(await session.refreshScreenshot())
+    const screenshot = decodeScreenshotPng(await session.refreshScreenshot({ crop: 'standard' }))
 
     const memory: Record<string, string> = {}
     for (const range of ranges) {
@@ -1062,7 +1085,7 @@ export async function countGameTicks(
   }
 
   let session: PalNtscSession | undefined
-  const toDelete = new Set<number>()
+  const toDelete = new Map<number, InternalCheckpointOwner>()
   let success: StandardRunResult | undefined
   let failure: { error: GameTickFailureError; failure: StandardFailure } | undefined
   let cleanupFailure: GameTickFailureError | undefined
@@ -1095,6 +1118,7 @@ export async function countGameTicks(
           headless: true,
           textMonitor: false,
           videoStandard: standard === 'PAL' ? 'pal' : 'ntsc',
+          crop: 'standard',
           ...(request.build !== undefined ? { build: request.build } : {}),
           ...(request.buildStore !== undefined ? { buildStore: request.buildStore } : {}),
           ...(runAddress !== undefined ? { runAddress } : {}),
@@ -1108,20 +1132,34 @@ export async function countGameTicks(
     )
 
     const entryCheckpoint = session.checkpoint
-    if (entryCheckpoint !== undefined) toDelete.add(entryCheckpoint)
-
-    if (entryCheckpoint !== undefined && !syntheticEntry && breakpointAddr !== undefined) {
-      await waitForEntryStop(session, entryCheckpoint, deadline, standard, budgetMs)
-    }
+    if (entryCheckpoint !== undefined) toDelete.set(entryCheckpoint, 'entry')
     if (entryCheckpoint !== undefined) {
-      await awaitWithinDeadline(
-        () => session!.removeBreakpoint(entryCheckpoint),
-        deadline,
-        standard,
-        budgetMs,
-        'removing the entry checkpoint'
-      )
-      toDelete.delete(entryCheckpoint)
+      if (!syntheticEntry && breakpointAddr !== undefined && supportsRunToEntry(session!)) {
+        try {
+          await awaitWithinDeadline(
+            () => session!.runToEntry!(Math.max(1, deadline - Date.now())),
+            deadline,
+            standard,
+            budgetMs,
+            'waiting for the program entry'
+          )
+        } finally {
+          // runToEntry owns entry cleanup on both success and failure.
+          toDelete.delete(entryCheckpoint)
+        }
+      } else {
+        if (!syntheticEntry && breakpointAddr !== undefined) {
+          await waitForEntryStop(session, entryCheckpoint, deadline, standard, budgetMs)
+        }
+        await awaitWithinDeadline(
+          () => deleteOwnedCheckpoint(session!, 'entry', entryCheckpoint),
+          deadline,
+          standard,
+          budgetMs,
+          'removing the entry checkpoint'
+        )
+        toDelete.delete(entryCheckpoint)
+      }
     }
 
     const createCheckpoint = async (
@@ -1132,7 +1170,7 @@ export async function countGameTicks(
       try {
         const id = await awaitWithinDeadline(
           () => {
-            pending = session!.setCheckpoint(options)
+            pending = createOwnedCheckpoint(session!, 'pal', options, { rearmable: true })
             return pending
           },
           deadline,
@@ -1140,7 +1178,7 @@ export async function countGameTicks(
           budgetMs,
           detail
         )
-        toDelete.add(id)
+        toDelete.set(id, 'pal')
         return id
       } catch (error) {
         if (
@@ -1153,7 +1191,7 @@ export async function countGameTicks(
           void pending.then(
             async (lateId) => {
               try {
-                await session?.removeBreakpoint(lateId)
+                await deleteOwnedCheckpoint(session!, 'pal', lateId)
               } catch {
                 // The stopped temporary session already drops the checkpoint.
               }
@@ -1304,7 +1342,7 @@ export async function countGameTicks(
     const position = timingSnapshot(profile, frames, boundaryLine, registers)
     const screenshot = decodeScreenshotPng(
       await awaitWithinDeadline(
-        () => session!.refreshScreenshot(),
+        () => session!.refreshScreenshot({ crop: 'standard' }),
         deadline,
         standard,
         budgetMs,
@@ -1351,7 +1389,7 @@ export async function countGameTicks(
     // A timed-out start/operation can still leave the session's entry
     // checkpoint armed after the deadline; capture it before cleanup.
     const lateEntryCheckpoint = session.checkpoint
-    if (lateEntryCheckpoint !== undefined) toDelete.add(lateEntryCheckpoint)
+    if (lateEntryCheckpoint !== undefined) toDelete.set(lateEntryCheckpoint, 'entry')
     // Deleting newest checkpoints first avoids VICE's quadratic renumbering
     // walk when thousands of range watchpoints were armed. Checkpoint deletion
     // and stop share one 10 s cleanup grace; part of it is reserved so stop is
@@ -1363,14 +1401,14 @@ export async function countGameTicks(
         `The ${standard} equal_game_ticks run timed out during cleanup after ${budgetMs} ms; stop the emulator and retry.`,
         'game-tick-timeout'
       )
-    for (const id of [...toDelete].reverse()) {
+    for (const [id, owner] of [...toDelete].reverse()) {
       const left = checkpointDeadline - Date.now()
       if (left <= 0) {
         if (cleanupFailure === undefined) cleanupFailure = cleanupTimeoutError()
         break
       }
       try {
-        await awaitWithinTimeout(left, () => session!.removeBreakpoint(id))
+        await awaitWithinTimeout(left, () => deleteOwnedCheckpoint(session!, owner, id))
       } catch (error) {
         if (error instanceof CleanupTimeoutError) {
           if (cleanupFailure === undefined) cleanupFailure = cleanupTimeoutError()

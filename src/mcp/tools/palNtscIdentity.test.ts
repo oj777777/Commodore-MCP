@@ -104,7 +104,10 @@ class FakeSession implements PalNtscSession {
       pending.resolve({
         registers: await this.registers(),
         pc: this.entryPc,
-        checkpoint: this.entryCheckpoint
+        checkpoint: this.entryCheckpoint,
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'entry'
       })
       return
     }
@@ -116,7 +119,10 @@ class FakeSession implements PalNtscSession {
       pending.resolve({
         registers: await this.registers(),
         pc: this.tickPc,
-        checkpoint: this.tickCheckpoint ?? this.boundaryCheckpoint
+        checkpoint: this.tickCheckpoint ?? this.boundaryCheckpoint,
+        seq: 0,
+        cause: 'checkpoint',
+        source: 'target-checkpoint'
       })
       return
     }
@@ -125,7 +131,10 @@ class FakeSession implements PalNtscSession {
     pending.resolve({
       registers: await this.registers(),
       pc: 0x0801,
-      checkpoint: this.frameCheckpoint ?? this.boundaryCheckpoint
+      checkpoint: this.frameCheckpoint ?? this.boundaryCheckpoint,
+      seq: 0,
+      cause: 'checkpoint',
+      source: 'target-checkpoint'
     })
   }
 
@@ -133,7 +142,8 @@ class FakeSession implements PalNtscSession {
     await Promise.resolve()
   }
 
-  async refreshScreenshot(): Promise<string> {
+  async refreshScreenshot(options?: { crop?: 'legacy' | 'standard' }): Promise<string> {
+    void options
     return 'data:image/png;base64,AAAA'
   }
 
