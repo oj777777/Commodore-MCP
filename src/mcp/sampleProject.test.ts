@@ -514,6 +514,20 @@ describe('sample project manifests and artifacts', () => {
     expect((outputs[1] as Buffer).equals(large)).toBe(true)
   })
 
+  test('sample runner and v4 client contract fixture use commodore-mcp identity', () => {
+    const runner = readFileSync(join(SAMPLE, 'scripts', 'run-sample.mjs'), 'utf8')
+    expect(runner).toContain('COMMODORE_MCP_SAMPLE_REPORT_RUN_ID: SAMPLE_REPORT_RUN_ID')
+    expect(runner).not.toContain(['COMMODORE', 'STUDIO', 'SAMPLE_REPORT_RUN_ID'].join('_'))
+    const contract = readJson<{
+      observed: { mcpInitialize: { serverInfo: { name: string }; instructions: string } }
+    }>(join(ROOT, 'tests', 'fixtures', 'v4', 'cli-client-contract.json'))
+    expect(contract.observed.mcpInitialize.serverInfo.name).toBe('commodore-mcp')
+    expect(contract.observed.mcpInitialize.instructions).toContain('Commodore MCP')
+    expect(contract.observed.mcpInitialize.instructions).not.toContain(
+      ['Commodore', 'Studio'].join(' ')
+    )
+  })
+
   test('sample README documents originality, license, commands, artifacts and unconfigured checks', () => {
     const readmePath = join(SAMPLE, 'README.md')
     expect(existsSync(readmePath)).toBe(true)

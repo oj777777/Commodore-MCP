@@ -78,7 +78,7 @@ describe('parseTomlDocument', () => {
   })
 
   test.each([
-    ['unclosed table header', '[mcp_servers.commodore-studio\ncommand = "old"\n'],
+    ['unclosed table header', '[mcp_servers.commodore-mcp\ncommand = "old"\n'],
     ['unterminated string', 'model = "unterminated\n'],
     ['invalid value', 'model = bareword\n'],
     ['duplicate key', 'a = 1\na = 2\n'],

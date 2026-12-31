@@ -47,10 +47,10 @@
         "resources": { "subscribe": false, "listChanged": false }
       },
       "serverInfo": {
-        "name": "commodore-studio",
+        "name": "commodore-mcp",
         "version": "3.0.0"
       },
-      "instructions": "Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore Studio."
+      "instructions": "Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore MCP."
     },
     "toolsList": {
       "shape": {
@@ -167,7 +167,7 @@
       "affects": [
         "CLI --version stdout and standalone VERSION/package.json/package-lock.json",
         "MCP initialize result serverInfo.version",
-        "README/manual/extractor version sync and version-dependent fixtures",
+        "README/manual version sync and version-dependent fixtures",
         "report manifest serverVersion examples after migration"
       ]
     },

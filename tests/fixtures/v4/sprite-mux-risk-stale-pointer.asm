@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
-; Original tiny fixture for Commodore Studio V4B sprite_mux_check risk tests.
+; Original tiny fixture for Commodore MCP V4B sprite_mux_check risk tests.
 ; Enables one sprite, then writes the VIC screen-base registers $d018/$dd00 at
 ; raster line 100 each frame after the write trace watchpoints are armed.
 ; No third-party code or assets.

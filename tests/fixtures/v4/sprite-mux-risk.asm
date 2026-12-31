@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
-; Original tiny fixture for Commodore Studio V4B sprite_mux_check risk tests.
+; Original tiny fixture for Commodore MCP V4B sprite_mux_check risk tests.
 ; Two hardware sprites; sprite 0 multiplexes Y/pointer between $80 and $81 after
 ; raster lines 120 and 220 each frame. No third-party code or assets.
 

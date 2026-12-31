@@ -254,7 +254,7 @@ async function main() {
     toolchain,
     env: {
       ...process.env,
-      COMMODORE_STUDIO_SAMPLE_REPORT_RUN_ID: SAMPLE_REPORT_RUN_ID
+      COMMODORE_MCP_SAMPLE_REPORT_RUN_ID: SAMPLE_REPORT_RUN_ID
     }
   })
   const checks = {}

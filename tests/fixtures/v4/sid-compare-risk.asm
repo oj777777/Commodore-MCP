@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
-; Original tiny fixture for Commodore Studio V4B sid_compare risk tests.
+; Original tiny fixture for Commodore MCP V4B sid_compare risk tests.
 ; Voice 1 triangle tone starts immediately at ~$1234 frequency, then advances
 ; frequency/control/volume after frame syncs so the write trace and WAV are
 ; small and deterministic on 6581, 8580 and 8580-digiboost. No filter writes and

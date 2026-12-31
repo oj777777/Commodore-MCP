@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           npm pack --dry-run --json --ignore-scripts > pack-dry-run.json
-          node -e "const fs=require('fs'); const [p]=JSON.parse(fs.readFileSync('pack-dry-run.json','utf8')); const version=fs.readFileSync('VERSION','utf8').trim(); const files=new Set(p.files.map((f)=>f.path)); const required=['dist/main.js','bin/commodore-studio-mcp.cjs','MANUAL.md','THIRD_PARTY_NOTICES.md','VERSION','docs/migration-v4.md','docs/development-workflow.md','docs/verification.md','docs/spikes/v4-text-monitor.md','docs/spikes/v4-snapshot-fork-risk.md','docs/spikes/v4-sprite-sid-risk.md','dist/mcp/tools/runFrames.js','dist/mcp/tools/snapshotFork.js','dist/mcp/tools/memory.js','dist/mcp/tools/artifact.js','dist/mcp/tools/spriteMux.js','dist/mcp/tools/sidCompare.js','dist/core/main/vice/checksum.js','dist/core/main/vice/artifactTool.js','dist/core/main/vice/memoryTools.js','examples/sample-game/main.asm','examples/sample-game/reports/orbit-scoop-v4-sample/report.html','docs/assets/hero/orbit-scoop-demo.gif']; const missing=required.filter((f)=>!files.has(f)); if (missing.length) { console.error('pack is missing: '+missing.join(', ')); process.exit(1); } if (p.version !== version || p.filename !== 'commodore-studio-mcp-'+version+'.tgz') { console.error('unexpected pack version/filename'); process.exit(1); }"
+          node -e "const fs=require('fs'); const [p]=JSON.parse(fs.readFileSync('pack-dry-run.json','utf8')); const version=fs.readFileSync('VERSION','utf8').trim(); const files=new Set(p.files.map((f)=>f.path)); const required=['dist/main.js','bin/commodore-mcp.cjs','MANUAL.md','THIRD_PARTY_NOTICES.md','VERSION','docs/migration-v4.md','docs/development-workflow.md','docs/verification.md','docs/spikes/v4-text-monitor.md','docs/spikes/v4-snapshot-fork-risk.md','docs/spikes/v4-sprite-sid-risk.md','dist/mcp/tools/runFrames.js','dist/mcp/tools/snapshotFork.js','dist/mcp/tools/memory.js','dist/mcp/tools/artifact.js','dist/mcp/tools/spriteMux.js','dist/mcp/tools/sidCompare.js','dist/core/main/vice/checksum.js','dist/core/main/vice/artifactTool.js','dist/core/main/vice/memoryTools.js','examples/sample-game/main.asm','examples/sample-game/reports/orbit-scoop-v4-sample/report.html','docs/assets/hero/orbit-scoop-demo.gif']; const missing=required.filter((f)=>!files.has(f)); if (missing.length) { console.error('pack is missing: '+missing.join(', ')); process.exit(1); } if (p.version !== version || p.filename !== 'commodore-mcp-'+version+'.tgz') { console.error('unexpected pack version/filename'); process.exit(1); }"
           rm -f pack-dry-run.json
 
       - name: Verify clean working tree
@@ -133,9 +133,9 @@ jobs:
       - name: Verify with REQUIRE_VICE=1, JUnit and JSON reporter output
         env:
           REQUIRE_VICE: '1'
-          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
-          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
-          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+          COMMODORE_MCP_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_MCP_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_MCP_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
           MCP_JUNIT_OUTPUT: test-results/junit.xml
           MCP_JSON_OUTPUT: test-results/results.json
         run: |
@@ -149,9 +149,9 @@ jobs:
 
       - name: Run sample game scenario and report on real VICE
         env:
-          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
-          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
-          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+          COMMODORE_MCP_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_MCP_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_MCP_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
         run: node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out test-results/sample
 
       - name: Upload release real-VICE artifacts
@@ -193,11 +193,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::error::NPM_TOKEN is required to publish commodore-studio-mcp; refusing to publish without credentials."
+            echo "::error::NPM_TOKEN is required to publish commodore-mcp; refusing to publish without credentials."
             exit 1
           fi
           version="$(tr -d '\r\n' < VERSION)"
-          tarball="dist/npm/commodore-studio-mcp-${version}.tgz"
+          tarball="dist/npm/commodore-mcp-${version}.tgz"
           test -f "$tarball"
           npm publish "$tarball" --provenance --access public
 
@@ -224,7 +224,7 @@ jobs:
           set -euo pipefail
           version="$(tr -d '\r\n' < VERSION)"
           test "$TAG" = "v$version"
-          gh release create "$TAG" "dist/npm/commodore-studio-mcp-${version}.tgz" --title "commodore-studio-mcp $TAG" --generate-notes
+          gh release create "$TAG" "dist/npm/commodore-mcp-${version}.tgz" --title "commodore-mcp $TAG" --generate-notes
 
   clean-container-smoke:
     name: clean-container smoke
@@ -245,16 +245,16 @@ jobs:
         run: |
           set -euo pipefail
           version="$(tr -d '\r\n' < VERSION)"
-          tgz="$(pwd)/dist/npm/commodore-studio-mcp-${version}.tgz"
+          tgz="$(pwd)/dist/npm/commodore-mcp-${version}.tgz"
           test -f "$tgz"
           docker run --rm -v "$tgz:/tmp/pkg.tgz:ro" -v "$PWD:/work:ro" node:22-bookworm bash -lc '
             set -euo pipefail
             npm install -g /tmp/pkg.tgz
-            commodore-studio-mcp --version
+            commodore-mcp --version
             mkdir -p /tmp/demo
             cd /tmp/demo
-            commodore-studio-mcp init . --yes --toolchain download
-            commodore-studio-mcp doctor --project /tmp/demo --smoke
+            commodore-mcp init . --yes --toolchain download
+            commodore-mcp doctor --project /tmp/demo --smoke
             cd /work
-            node examples/sample-game/scripts/run-sample.mjs --server "$(command -v commodore-studio-mcp)" --out /tmp/sample-out
+            node examples/sample-game/scripts/run-sample.mjs --server "$(command -v commodore-mcp)" --out /tmp/sample-out
           '

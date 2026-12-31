@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # Branch pushes cost one Ubuntu job while the repository is private.
+      # Branch pushes and pull requests use one Ubuntu job to keep CI costs low.
       # Manual runs and v* tags exercise the full three-OS unit matrix.
       matrix:
         os: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && fromJSON('["ubuntu-latest","windows-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
@@ -93,9 +93,9 @@ jobs:
       - name: Verify with REQUIRE_VICE=1, JUnit and JSON reporter output
         env:
           REQUIRE_VICE: '1'
-          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
-          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
-          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+          COMMODORE_MCP_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_MCP_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_MCP_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
           MCP_JUNIT_OUTPUT: test-results/junit.xml
           MCP_JSON_OUTPUT: test-results/results.json
         run: |
@@ -109,9 +109,9 @@ jobs:
 
       - name: Run sample game scenario and report on real VICE
         env:
-          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
-          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
-          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+          COMMODORE_MCP_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_MCP_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_MCP_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
         run: node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out test-results/sample
 
       - name: Upload test and sample artifacts
@@ -180,9 +180,9 @@ jobs:
         env:
           REQUIRE_VICE: '1'
           RUN_LONG_VICE_TESTS: '1'
-          COMMODORE_STUDIO_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
-          COMMODORE_STUDIO_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
-          COMMODORE_STUDIO_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
+          COMMODORE_MCP_TOOLCHAIN: ${{ github.workspace }}/.ci-toolchain
+          COMMODORE_MCP_VICE_PATH: ${{ github.workspace }}/.ci-toolchain/vice/bin
+          COMMODORE_MCP_64TASS_PATH: ${{ github.workspace }}/.ci-toolchain/64tass
           MCP_JUNIT_OUTPUT: test-results/junit-heavy.xml
           MCP_JSON_OUTPUT: test-results/results-heavy.json
         run: |

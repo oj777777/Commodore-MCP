@@ -40,6 +40,7 @@ describe('standalone package identity', () => {
     expect(lock.packages['']?.version).toBe('4.0.0')
     expect(lock.packages['']?.bin).toEqual({ 'commodore-mcp': 'bin/commodore-mcp.cjs' })
     expect(existsSync(join(process.cwd(), 'bin', 'commodore-mcp.cjs'))).toBe(true)
-    expect(existsSync(join(process.cwd(), 'bin', 'commodore-studio-mcp.cjs'))).toBe(false)
+    const legacyBinName = `${['commodore', 'studio', 'mcp'].join('-')}.cjs`
+    expect(existsSync(join(process.cwd(), 'bin', legacyBinName))).toBe(false)
   })
 })

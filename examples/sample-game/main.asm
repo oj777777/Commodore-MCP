@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
-; ORBIT SCOOP - original sample game for Commodore Studio / commodore-mcp 3.0.0
+; ORBIT SCOOP - original sample game for Commodore MCP 4.0.0
 ; Written for this repository; no third-party code or art is included.
 ; Concept: move the collector with joystick port 2 to line up under each falling
 ; star; every aligned catch increments SCORE. Fire starts the round.

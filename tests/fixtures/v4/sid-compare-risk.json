@@ -3,7 +3,7 @@
   "fixture": "sid-compare-risk",
   "license": "GPL-3.0-or-later",
   "provenance": {
-    "description": "Original tiny voice-1 triangle/saw tone program authored for Commodore Studio V4B sid_compare risk tests; no third-party code, no PAC-MAN dependency.",
+    "description": "Original tiny voice-1 triangle/saw tone program authored for Commodore MCP V4B sid_compare risk tests; no third-party code, no PAC-MAN dependency.",
     "source": "tests/fixtures/v4/sid-compare-risk.asm",
     "assembler": "64tass V1.60.3243",
     "assemblerInvocation": "64tass --output <file.prg> tests/fixtures/v4/sid-compare-risk.asm",

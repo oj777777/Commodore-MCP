@@ -3,7 +3,7 @@
   "fixture": "sprite-mux-risk",
   "license": "GPL-3.0-or-later",
   "provenance": {
-    "description": "Original tiny two-sprite multiplexer and stale screen-base programs authored for Commodore Studio V4B risk tests; no third-party code, no PAC-MAN dependency.",
+    "description": "Original tiny two-sprite multiplexer and stale screen-base programs authored for Commodore MCP V4B risk tests; no third-party code, no PAC-MAN dependency.",
     "sources": [
       "tests/fixtures/v4/sprite-mux-risk.asm",
       "tests/fixtures/v4/sprite-mux-risk-stale-pointer.asm"
