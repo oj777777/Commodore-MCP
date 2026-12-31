@@ -381,7 +381,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels,
     ...(options.omitEntryAddress ? {} : { entryAddress: 0x0810 }),
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.0'
+    serverVersion: '4.0.1'
   })
   const store = new ArtifactStore({
     projectDir,
@@ -630,7 +630,7 @@ describe('frame_budget isolated target', () => {
       marker: { kind: 'pc', symbol: 'marker' }
     })
     expect(result.build).toMatchObject({ buildId: h.identity.buildId })
-    expect(result.serverVersion).toBe('4.0.0')
+    expect(result.serverVersion).toBe('4.0.1')
     expect(result.target).toBe('isolated')
     expect(result.framesRequested).toBe(2)
     expect(result.framesMeasured).toBe(2)
@@ -861,7 +861,7 @@ describe('frame_budget primary target', () => {
     })
     expect(result.target).toBe('primary')
     expect(result.build).toMatchObject({ buildId: h.identity.buildId })
-    expect(result.serverVersion).toBe('4.0.0')
+    expect(result.serverVersion).toBe('4.0.1')
     expect(result.framesMeasured).toBe(2)
     expect(h.vice.startOptions).toEqual([])
     expect(h.vice.stopCalls).toEqual([])

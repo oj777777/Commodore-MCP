@@ -168,7 +168,7 @@ describe('standalone commodore-mcp identity', () => {
     expect(scanTextIdentity('README.md', otherFile)).toHaveLength(3)
   })
 
-  test('package metadata, lockfile, VERSION and bin expose commodore-mcp 4.0.0', () => {
+  test('package metadata, lockfile, VERSION and bin expose commodore-mcp 4.0.1', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
       name: string
       version: string
@@ -182,14 +182,14 @@ describe('standalone commodore-mcp identity', () => {
     const version = readFileSync(join(ROOT, 'VERSION'), 'utf8').trim()
 
     expect(pkg.name).toBe('commodore-mcp')
-    expect(pkg.version).toBe('4.0.0')
+    expect(pkg.version).toBe('4.0.1')
     expect(pkg.bin).toEqual({ 'commodore-mcp': 'bin/commodore-mcp.cjs' })
     expect(lock.name).toBe('commodore-mcp')
-    expect(lock.version).toBe('4.0.0')
+    expect(lock.version).toBe('4.0.1')
     expect(lock.packages['']?.name).toBe('commodore-mcp')
-    expect(lock.packages['']?.version).toBe('4.0.0')
+    expect(lock.packages['']?.version).toBe('4.0.1')
     expect(lock.packages['']?.bin).toEqual({ 'commodore-mcp': 'bin/commodore-mcp.cjs' })
-    expect(version).toBe('4.0.0')
+    expect(version).toBe('4.0.1')
     expect(existsSync(join(ROOT, 'bin/commodore-mcp.cjs'))).toBe(true)
     expect(existsSync(join(ROOT, 'bin/commodore-studio-mcp.cjs'))).toBe(false)
   })
@@ -201,7 +201,7 @@ describe('standalone commodore-mcp identity', () => {
     expect(readme.startsWith('# Commodore MCP')).toBe(true)
     expect(readme).toContain('# Commodore MCP')
     expect(readme).toContain('Commodore MCP')
-    expect(readme).toContain('Version 4.0.0 exposes 62 tools')
+    expect(readme).toContain('Version 4.0.1 exposes 62 tools')
     expect(readme).toContain('commodore-mcp init')
     expect(readme).toContain('"commodore-mcp"')
     expect(readme).toContain('~/.cache/commodore-mcp')
@@ -209,13 +209,13 @@ describe('standalone commodore-mcp identity', () => {
     expect(readme).toContain(ALLOWED_CONFIG_FILENAME)
     expect(readme).toContain('https://github.com/oj777777/Commodore-MCP')
     expect(readme.toLowerCase()).toContain('published on npm')
-    expect(readme).toContain('npx -y commodore-mcp@4.0.0')
+    expect(readme).toContain('npx -y commodore-mcp@4.0.1')
 
     expect(manual).toContain('# Commodore MCP')
     expect(manual.toLowerCase()).toContain('published on npm')
-    expect(manual).toContain('npx -y commodore-mcp@4.0.0 --version')
+    expect(manual).toContain('npx -y commodore-mcp@4.0.1 --version')
     expect(manual).toContain('commodore-mcp --version')
-    expect(manual).toContain('Version 4.0.0 ships **62 tools**')
+    expect(manual).toContain('Version 4.0.1 ships **62 tools**')
     expect(manual).toContain('"commodore-mcp"')
     expect(manual).toContain('~/.cache/commodore-mcp')
     expect(manual).toContain('COMMODORE_MCP_TOOLCHAIN')

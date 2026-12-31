@@ -76,7 +76,7 @@ function makeDeps(
     adapters: new Map([['64tass', adapter]]),
     basic: tokenizer,
     ...(options.artifactStore !== undefined ? { artifactStore: options.artifactStore } : {}),
-    serverVersion: '4.0.0',
+    serverVersion: '4.0.1',
     now: () => new Date('2026-01-01T00:00:00.000Z')
   }
 }

@@ -155,7 +155,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels: LABELS,
     entryAddress: 0x0810,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.0'
+    serverVersion: '4.0.1'
   })
   let storedPrg: string | undefined
   if (options.storeBuild !== false) {
@@ -238,7 +238,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       labels: LABELS,
       entryAddress: 0x0810,
       createdAt: '2026-01-02T00:00:00.000Z',
-      serverVersion: '4.0.0'
+      serverVersion: '4.0.1'
     })
     await storeBuild(store, next, prg, LABELS)
     return next
@@ -581,7 +581,7 @@ describe('visual_regression approve and compare behaviour', () => {
       ok: true,
       name: 'title',
       build: h.identity,
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       machine: 'c64',
       videoStandard: 'PAL',
       overwritten: false,
@@ -631,7 +631,7 @@ describe('visual_regression approve and compare behaviour', () => {
       pass: true,
       name: 'title',
       build: h.identity,
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       baselineBuild: { buildId: h.identity.buildId, prgSha256: h.identity.prgSha256 },
       metrics: {
         changedPixels: 0,
@@ -964,7 +964,7 @@ describe('visual_regression approve and compare behaviour', () => {
       action: 'list',
       ok: true,
       build: h.identity,
-      serverVersion: '4.0.0'
+      serverVersion: '4.0.1'
     })
     const baselines = listed.baselines as Array<{ name: string; pngPath: string }>
     expect(baselines.map((entry) => entry.name)).toEqual(['alpha', 'zeta'])
@@ -977,7 +977,7 @@ describe('visual_regression approve and compare behaviour', () => {
       action: 'delete',
       ok: true,
       build: h.identity,
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       name: 'alpha'
     })
     expect(existsSync(join(dir, 'alpha.png'))).toBe(false)
@@ -994,7 +994,7 @@ describe('visual_regression approve and compare behaviour', () => {
       action: 'list',
       ok: true,
       build: null,
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       baselines: [],
       warnings: []
     })

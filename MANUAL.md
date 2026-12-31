@@ -34,7 +34,7 @@ AI assistant, an editor with MCP support, or your own script. The client can
 - record SID audio as WAV, and try the experimental `hot_reload` and
   `pal_ntsc_test` workflows.
 
-Version 4.0.0 ships **62 tools**: the original 19 version 1 tools, 26 version 2
+Version 4.0.1 ships **62 tools**: the original 19 version 1 tools, 26 version 2
 tools, 10 version 3 testing and analysis tools and the 7 registered version 4
 tools (`run_frames`, `snapshot_fork`, `memory_checksum`, `memory_compare`,
 `artifact`, `sprite_mux_check` and `sid_compare`). One server process serves one
@@ -62,7 +62,7 @@ capability errors instead of guessing.
 | Project file | Every project needs `commodore-studio.json` at its root                                                |
 | Client       | Any MCP client that launches stdio servers                                                             |
 
-The server is published on npm as `commodore-mcp@4.0.0`. Run it with `npx`,
+The server is published on npm as `commodore-mcp@4.0.1`. Run it with `npx`,
 install it globally, or install from a source checkout.
 
 ---
@@ -72,18 +72,18 @@ install it globally, or install from a source checkout.
 Run directly from npm without installing:
 
 ```bash
-npx -y commodore-mcp@4.0.0 --version
-# 4.0.0
+npx -y commodore-mcp@4.0.1 --version
+# 4.0.1
 
-npx -y commodore-mcp@4.0.0 --help
+npx -y commodore-mcp@4.0.1 --help
 ```
 
 Or install it globally:
 
 ```bash
-npm install -g commodore-mcp@4.0.0
+npm install -g commodore-mcp@4.0.1
 commodore-mcp --version
-# 4.0.0
+# 4.0.1
 
 commodore-mcp --help
 ```
@@ -171,7 +171,7 @@ Current release assets and limits:
   installer.
 
 If you already have a working VICE 3.6+ and 64tass on `PATH`, you can skip the
-installer entirely. Version 4.0.0 tools are tested against VICE 3.9.
+installer entirely. Version 4.0.1 tools are tested against VICE 3.9.
 
 ---
 
@@ -5703,7 +5703,7 @@ every request, expected value and skipped/unconfigured note.
 | `Version consistency check failed` from `doctor`                                                                      | Run `node scripts/sync-version.mjs --write` (or `npm run version:write`) and rebuild/reinstall so the MCP package's `VERSION`, `version.ts` and package metadata agree. A user project's own `VERSION` file is not MCP metadata.                                                                                                                                                                                                 |
 | `Artifact root … is inside the project directory` / `not writable`                                                    | Pass a writable `--artifact-dir` outside the project (or omit it for the default cache) and fix directory permissions. Doctor uses a temporary probe file that it removes before returning and removes newly created empty directories only.                                                                                                                                                                                     |
 | `Toolchain download connectivity check failed` from `doctor --check-download`                                         | Check network/proxy access to the pinned toolchain release and retry; the check only fetches `.sha256` metadata for reachability/format and does not download or hash-verify the archive. Default `doctor` runs never use the network.                                                                                                                                                                                           |
-| `Toolchain install is only supported on Linux and macOS.`                                                             | Windows is out of scope in 4.0.0. Use `--toolchain` or `PATH`.                                                                                                                                                                                                                                                                                                                                                                   |
+| `Toolchain install is only supported on Linux and macOS.`                                                             | Windows is out of scope in 4.0.1. Use `--toolchain` or `PATH`.                                                                                                                                                                                                                                                                                                                                                                   |
 | `Toolchain archive checksum does not match the published sha256.`                                                     | Download was corrupted or the release asset changed. Delete the archive and retry.                                                                                                                                                                                                                                                                                                                                               |
 | `Toolchain release has no … asset`                                                                                    | The release lacks an archive for your platform/arch. Check `gh release view toolchain-v3.9 -R oj777777/Commodore-MCP`.                                                                                                                                                                                                                                                                                                           |
 | `The serve command requires --project <dir>.`                                                                         | `--project` is mandatory for `serve`; add it to the client configuration.                                                                                                                                                                                                                                                                                                                                                        |

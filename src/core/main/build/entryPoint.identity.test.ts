@@ -77,7 +77,7 @@ function identityFor(
     labels: overrides.labels ?? LABELS,
     ...(entryAddress !== undefined ? { entryAddress } : {}),
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.0'
+    serverVersion: '4.0.1'
   })
 }
 

@@ -715,7 +715,7 @@ describe('host, version and toolchain checks', () => {
 
     const standalone = writeVersionFixture(join(root, 'standalone-case'), {
       layout: 'standalone',
-      packageVersion: '4.0.1'
+      packageVersion: '9.9.9'
     })
     const standaloneDrift = await runDoctor(
       optionsFor(projectDir),

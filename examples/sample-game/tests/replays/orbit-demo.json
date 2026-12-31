@@ -12,7 +12,7 @@
     "prgBytes": 1188,
     "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
     "schemaVersion": 1,
-    "serverVersion": "4.0.0",
+    "serverVersion": "4.0.1",
     "toolchain": "64tass"
   },
   "checkpoints": [
@@ -87,7 +87,7 @@
   "machine": "c64",
   "name": "Orbit Scoop demo",
   "schemaVersion": 1,
-  "serverVersion": "4.0.0",
+  "serverVersion": "4.0.1",
   "start": {
     "kind": "fresh"
   },

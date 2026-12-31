@@ -307,7 +307,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels,
     entryAddress: 0x0810,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.0'
+    serverVersion: '4.0.1'
   })
   const permissions = new Set<ToolPermission>(
     options.permissions ?? ['read', 'write', 'emulator-control', 'emulator-write']
@@ -330,7 +330,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       labels,
       entryAddress: 0x0810,
       createdAt: '2026-01-02T00:00:00.000Z',
-      serverVersion: '4.0.0'
+      serverVersion: '4.0.1'
     })
     await storeBuild(store, secondIdentity, secondPrg, labels)
   }
@@ -606,7 +606,7 @@ describe('sid_analyzer tool execution', () => {
     const result = await h.invoke({ target: 'isolated', frames: 1 })
     expect(result).toMatchObject({
       build: h.identity,
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       machine: 'c64',
       videoStandard: 'PAL',
       model: '8580',

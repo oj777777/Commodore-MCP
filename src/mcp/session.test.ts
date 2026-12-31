@@ -847,7 +847,7 @@ describe('McpSession artifacts and build state', () => {
       machine: 'c64',
       toolchain: '64tass',
       createdAt: '2026-01-01T00:00:00.000Z',
-      serverVersion: '4.0.0'
+      serverVersion: '4.0.1'
     })
     let events = 0
     vice.on(VICE_BUILD_CHANGE_EVENT, () => {

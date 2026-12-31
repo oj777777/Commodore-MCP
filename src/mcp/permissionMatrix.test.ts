@@ -254,7 +254,7 @@ function createEnv(permissions: ReadonlySet<ToolPermission>): CaseEnv {
       labels,
       entryAddress: 0x0810,
       createdAt: '2026-01-01T00:00:00.000Z',
-      serverVersion: '4.0.0'
+      serverVersion: '4.0.1'
     })
     await storeBuild(store, identity, prg, labels)
     vice.runningBuild = identity

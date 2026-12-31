@@ -388,7 +388,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels: LABELS,
     entryAddress: MAIN,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.0'
+    serverVersion: '4.0.1'
   })
   const stored = await storeBuild(store, identity, PRG, LABELS)
   if (options.snapshot) {
@@ -813,7 +813,7 @@ describe('sprite_mux_check tool execution results, reports and cleanup', () => {
       ok: true,
       supported: true,
       build: h.identity,
-      serverVersion: '4.0.0',
+      serverVersion: '4.0.1',
       machine: 'c64',
       videoStandard: 'PAL',
       target: 'isolated',

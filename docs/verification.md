@@ -1,23 +1,69 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-# Verification and CI notes (Commodore MCP 4.0.0)
+# Verification and CI notes (Commodore MCP 4.0.1)
 
 This document records the verification actually performed for Commodore MCP
-4.0.0, the pinned real-VICE toolchain, measured versus projected performance
+4.0.1, the pinned real-VICE toolchain, measured versus projected performance
 figures, coverage denominators, and the GitHub Actions gates defined for it.
 The normative upgrade guide is [`migration-v4.md`](migration-v4.md); the
 verification/review workflow is in
-[`development-workflow.md`](development-workflow.md). It separates local
-pre-release results, the tagged 4.0.0 release proof and current standalone CI
-observations, the tags/releases and npm state observed on 2026-12-31, and the
-historical 3.0.0 verification record. Historical or untagged current-main
-results are not presented as a 4.0.0 tag run.
+[`development-workflow.md`](development-workflow.md). It separates the 4.0.1
+entry-resolution release-candidate results, the previous tagged 4.0.0 release
+proof, current standalone CI observations, the tags/releases and npm state
+observed on 2026-12-31, and the historical 3.0.0 verification record.
+Historical or untagged current-main results are not presented as a tagged
+release run.
 
-## Current 4.0.0 verification state
+## Current 4.0.1 verification state
 
-- The MCP product version is `4.0.0` (root `VERSION` and generated
-  `src/mcp/version.ts`) with exactly **62 tools** and a **28-tool**
+- The MCP product version is `4.0.1` (root `VERSION`, `package.json` and
+  generated `src/mcp/version.ts`) with exactly **62 tools** and a **28-tool**
   `batch_execute` allowlist.
+- **Entry-point resolution fix:** the shared resolver applies this order:
+  explicit numeric entry address, explicit entry label, conventional `main`
+  label, valid C64 BASIC `SYS` startup stub from compiled PRG bytes,
+  first-label fallback with a warning, then existing autostart. Project config
+  can persist `entryFile` and `runEntry` (label or address); explicit missing
+  labels and out-of-payload addresses fail instead of silently falling back.
+  `BuildIdentity.entryAddress` remains the existing hashed field and is the
+  address actually used by execution; `resolvedEntry` is non-hashed build
+  result metadata and is not persisted in manifests.
+- **On the Run external trial (P0.6):** in a temporary checkout at commit
+  `577f3610c4a1e11a9e821ad751fe6f1da1fccbee` (source unchanged, no
+  `main = gameEntry` workaround), the built PRG is 2,048 bytes with SHA-256
+  `02f4dbbee365f49863d359cc4bd52aa94e4fd096f28ef538ee1232a0df8409ea`.
+  Both automatic `basic-sys` detection and persisted explicit-label
+  configuration resolve entry `2061` and produce the same build identity.
+  Reopening without repeating `--entry` passes the title check (`ON    THE`,
+  `(C)1991 BY GREEZ`, `PRESS FIRE,PL.1!`; 320x200 screenshot 2,221 bytes,
+  SHA-256
+  `4afbed60a25582536047320e6d84ea87b6477accd448155158c6465574cb7cb9`), the
+  port-1 fire start, HUD, and 21/21 gameplay steps over 105 frames.
+- **Local mandatory pre-release gates (P0.1–P0.7):** on Ubuntu Linux x64 with
+  pinned VICE 3.9 and 64tass 1.60.3243, static checks passed; targeted P0.2
+  ran 4 files / 136 tests, P0.3 5 files / 48 tests, P0.4 7 files / 149 tests,
+  and P0.5 synthetic real-VICE integration passed with the marker verified
+  through the VICE binary monitor. Full `REQUIRE_VICE=1 npm run verify` passed
+  **63 test files / 1,353 tests, 0 failed, 0 skipped**; the zero-skip checker
+  confirmed **10 required real-VICE files / 36 required tests, 0 skipped**
+  against the baseline 54 files / 1,255 tests at `104d438` with no tests
+  removed or weakened. Independent Agent B QA/security review returned PASS
+  with no blocking findings. Warning honesty remains: Orbit Scoop's report
+  summary is `{ total: 4, pass: 2, fail: 0, warn: 2 }`; `0 failures` does not
+  mean all checks passed without warnings.
+- **Release status at this pre-tag verification update:** the fix and version
+  bump are on the release branch prepared from `origin/main` at
+  `104d438`; `v4.0.1` has not yet been tagged, published to npm, or released,
+  and the final 4.0.1 GitHub Actions workflow run has not yet occurred. The
+  last tagged standalone release remains `v4.0.0` (below). Update this section
+  with the actual workflow run, GitHub Release URL, and npm result before
+  final release sign-off.
+
+## Previous 4.0.0 release record
+
+- For the 4.0.0 release, the MCP product version was `4.0.0` (root `VERSION`
+  and generated `src/mcp/version.ts`) with exactly **62 tools** and a
+  **28-tool** `batch_execute` allowlist.
 - **Package/release availability (observed 2026-12-31):** annotated tag
   `v4.0.0` points to commit
   `7a8090e3c62493da9c3f9ae073b66df542dc3e1e` (`fix: set package repository
@@ -225,7 +271,7 @@ remain volatile per the report visibility policy (roadmap §2.2/§5.4.5) and are
 not scrubbed. Tests assert deterministic identity, results and asset hashes
 rather than byte-identical JSON across host runs. The current sample fixture
 build metadata carries the v4 sample build timestamp
-`2026-12-31T11:39:42.132Z` and serverVersion `4.0.0` (build
+`2026-12-31T11:39:42.132Z` and serverVersion `4.0.1` (build
 `967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c`, PRG SHA-256
 `fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4`): replay
 top-level `createdAt`/`serverVersion` and nested build metadata, benchmark
@@ -289,7 +335,7 @@ audit; it is **not** a 4.0.0 CI run.
   `visual_regression compare` 0/64000 changed pixels,
   `performance_regression compare` 0 regressions, `test_report finish` 4
   results (3 pass, 0 fail, 1 warn from documented performance warnings). The
-  current 4.0.0 sample adds `schemaVersion:2` ready/repeat/memoryHash
+  4.x sample adds `schemaVersion:2` ready/repeat/memoryHash
   coverage (95/95 leaf steps covering catch, miss, win, loss and restart) and
   records its gameplay warnings (startup barrier and inline image cap) in
   addition to the performance warnings.
@@ -328,8 +374,12 @@ The standalone `ci.yml` defines:
 - The historical green run `49843503736` above was produced by the 3.0.0
   workflow and is not a 4.0.0 run. The earlier standalone-main run
   `52947589528` (2026-12-31, commit `121c2ce`) is recorded above with its
-  counts, and `52973453526` (`ba66809`) is the latest completed run; no completed
-  4.0.0 tag run is claimed, and any in-progress run is not described as green.
+  counts, and `52973453526` (`ba66809`) was a later completed main run. The
+  tagged `v4.0.0` release workflow run `53011174215` completed successfully in
+  all five jobs, and the tag's push CI run `53011170821` was green. The `v4.0.1`
+  release candidate remains local to `fix/entry-point-resolution`; GitHub
+  Actions results for that branch are not available yet, and any incomplete
+  run is not described as green.
 
 ## Release workflow (`release.yml`)
 
@@ -359,10 +409,11 @@ The standalone `ci.yml` defines:
   `publish-npm` is restricted to release tag pushes, requires `NPM_TOKEN` and
   publishes with provenance; `github-release` requires successful publication
   and attaches the same packed tarball.
-- This updated workflow has been validated locally and by workflow checks only;
-  it has not yet run in GitHub Actions, and no npm publish or tag has been
-  performed in this task. Local validation included `PyYAML` parsing of all
-  five jobs and `bash -n` on the workflow shell scripts. A local Docker
+- The workflow was exercised in GitHub Actions by the 4.0.0 release run
+  [`53011174215`](https://github.com/oj777777/Commodore-MCP/actions/runs/53011174215),
+  which passed all five jobs (verify, real VICE, clean-container smoke, npm
+  publication and GitHub release). Local validation included `PyYAML` parsing
+  of all five jobs and `bash -n` on the workflow shell scripts. A local Docker
   reproduction of the `clean-container-smoke` job on a fresh
   `node:22-bookworm` container (no preinstalled `x64sc`/`64tass`, no warm
   cache, no toolchain override variables) installed the packed tarball,
@@ -371,16 +422,16 @@ The standalone `ci.yml` defines:
   buildId `967cb5…`, PRG SHA-256 `fa5457…`, gameplay 95/95, 0/64000 changed
   title pixels, 1 replay checkpoint, 0 performance regressions, report
   `total 4 / pass 2 / fail 0 / warn 2` (2 warning results remain). The output
-  files were readable from the host via the cleanup trap. This was a local
-  Docker run, not a GitHub Actions run, and the workflow's first real Actions
-  execution remains pending. The repository currently has only the
-  `toolchain-v3.9` tag and release (assets below), not a `v4.0.0` tag or
-  release.
+  files were readable from the host via the cleanup trap. This local Docker
+  run was a reproduction, not the GitHub Actions execution itself. The
+  repository contains the `toolchain-v3.9` release and the previous `v4.0.0`
+  application release; the `v4.0.1` release remains pending final workflow and
+  tag verification.
 
 ## `toolchain-v3.9` release assets
 
-Checked 2026-12-31 via the GitHub releases API: the only release is
-`toolchain-v3.9`, with eight assets: the current
+Checked 2026-12-31 via the GitHub releases API: the `toolchain-v3.9` release
+has eight assets: the current
 `commodore-mcp-toolchain-3.9-linux-x64.tar.gz` and
 `commodore-mcp-toolchain-3.9-darwin-arm64.tar.gz` archives (both the
 `commodore-mcp-toolchain-3.9-linux-x64` and
@@ -388,9 +439,9 @@ Checked 2026-12-31 via the GitHub releases API: the only release is
 and matching legacy-named alias archives plus `.sha256` files. The standalone
 `toolchain install` implementation requests the `commodore-mcp-*` names and
 verifies the adjacent `.sha256`; the Linux x64 and macOS arm64 archives are
-both published. The release title may still show only Linux x64, so the
-title/body should be updated manually when convenient. No 4.0.0 standalone
-release exists.
+both published. The `v4.0.0`
+standalone application release exists separately; `v4.0.1` is the current
+release candidate.
 
 ## Windows portability and reliability rulings
 
@@ -419,8 +470,9 @@ release exists.
 
 `commodore-mcp@4.0.0` is published on npm from annotated tag `v4.0.0` at
 commit `7a8090e` by release workflow run `53011174215` (GitHub Release
-`v4.0.0`), and the published CLI reports `4.0.0` through `npx`. Local and
-manual `workflow_dispatch` runs remain verification-only; future releases
-still require explicit release tags and npm credentials as guarded in
-`release.yml`. If a future release needs a different package name, update the
-README install command, badge and release workflow together.
+`v4.0.0`), and the published CLI reports `4.0.0` through `npx`. Version
+`4.0.1` is prepared on the release branch but has not yet been published;
+publication remains tag-driven and requires the full workflow and npm
+credentials as guarded in `release.yml`. Local and manual `workflow_dispatch`
+runs remain verification-only. If a future release needs a different package
+name, update the README install command, badge and release workflow together.
