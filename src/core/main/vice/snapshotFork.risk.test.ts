@@ -1142,9 +1142,9 @@ test.skipIf(!hasRealVice)(
             { ...progressBase, status: 'running', updatedAt: '2026-12-31T00:00:01.000Z' }
           )
           const controller = new AbortController()
-          const deadline =
-            mode === 'timeout' ? createWallDeadline(40, Date.now) : createWallDeadline(30_000)
-          let abortScheduled = false
+          let clockMs = 0
+          const deadline = createWallDeadline(30_000, () => clockMs)
+          let stopTriggered = false
           const warnings: string[] = []
           const trial = await runRiskTrial(
             worker,
@@ -1154,14 +1154,15 @@ test.skipIf(!hasRealVice)(
               signal: controller.signal,
               deadline,
               onFrameAdvance: (frameIndex) => {
-                if (mode === 'cancelled' && frameIndex === 1 && !abortScheduled) {
-                  abortScheduled = true
-                  setTimeout(() => controller.abort(), 15)
-                }
+                if (frameIndex !== 1 || stopTriggered) return
+                stopTriggered = true
+                if (mode === 'cancelled') controller.abort()
+                else clockMs = deadline.timeoutMs
               },
               onCleanupWarning: (message) => warnings.push(message)
             }
           )
+          expect(stopTriggered).toBe(true)
           expect(trial.status, warnings.join('; ')).toBe(mode)
           expect(trial.ok).toBe(false)
           expect(trial.error).toMatchObject({ kind: mode })
