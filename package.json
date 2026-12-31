@@ -1,11 +1,11 @@
 {
-  "name": "commodore-studio-mcp",
+  "name": "commodore-mcp",
   "version": "4.0.0",
   "license": "GPL-3.0-or-later",
   "type": "commonjs",
   "main": "dist/main.js",
   "bin": {
-    "commodore-studio-mcp": "bin/commodore-studio-mcp.cjs"
+    "commodore-mcp": "bin/commodore-mcp.cjs"
   },
   "files": [
     "dist",

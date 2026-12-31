@@ -225,18 +225,21 @@ describe('initialize lifecycle', () => {
 
     expect(response.id).toBe('init-1')
     expect(response.error).toBeUndefined()
+    expect(SERVER_NAME).toBe('commodore-mcp')
     expect(response.result).toMatchObject({
       protocolVersion: '2024-11-05',
       capabilities: {
         tools: { listChanged: false },
         resources: { subscribe: false, listChanged: false }
       },
-      serverInfo: { name: SERVER_NAME, version: SERVER_VERSION }
+      serverInfo: { name: 'commodore-mcp', version: SERVER_VERSION }
     })
     const result = response.result as { instructions?: unknown }
     expect(result.instructions).toBe(
-      'Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore Studio.'
+      'Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore MCP.'
     )
+    expect(result.instructions).toContain('Commodore MCP')
+    expect(result.instructions).not.toContain('Commodore Studio')
     expect(server.initialized).toBe(true)
   })
 
@@ -265,7 +268,7 @@ describe('initialize lifecycle', () => {
 
     expect(response.error).toBeUndefined()
     expect(response.result).toMatchObject({
-      serverInfo: { name: SERVER_NAME, version: '4.0.0' }
+      serverInfo: { name: 'commodore-mcp', version: '4.0.0' }
     })
   })
 

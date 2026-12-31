@@ -17,3 +17,29 @@ describe('SERVER_VERSION', () => {
     expect(SERVER_VERSION).toBe('4.0.0')
   })
 })
+
+describe('standalone package identity', () => {
+  test('package metadata, lockfile and bin expose commodore-mcp and remove the old bin', () => {
+    const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
+      name: string
+      version: string
+      bin: Record<string, string>
+    }
+    const lock = JSON.parse(readFileSync(join(process.cwd(), 'package-lock.json'), 'utf8')) as {
+      name: string
+      version: string
+      packages: Record<string, { name?: string; version?: string; bin?: Record<string, string> }>
+    }
+
+    expect(pkg.name).toBe('commodore-mcp')
+    expect(pkg.version).toBe('4.0.0')
+    expect(pkg.bin).toEqual({ 'commodore-mcp': 'bin/commodore-mcp.cjs' })
+    expect(lock.name).toBe('commodore-mcp')
+    expect(lock.version).toBe('4.0.0')
+    expect(lock.packages['']?.name).toBe('commodore-mcp')
+    expect(lock.packages['']?.version).toBe('4.0.0')
+    expect(lock.packages['']?.bin).toEqual({ 'commodore-mcp': 'bin/commodore-mcp.cjs' })
+    expect(existsSync(join(process.cwd(), 'bin', 'commodore-mcp.cjs'))).toBe(true)
+    expect(existsSync(join(process.cwd(), 'bin', 'commodore-studio-mcp.cjs'))).toBe(false)
+  })
+})

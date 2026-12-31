@@ -15,11 +15,11 @@ import { NO_PROJECT_MESSAGE } from './session'
 import type { McpSession } from './session'
 import type { McpImage, McpToolContext, McpToolDef } from './tools/types'
 
-export const SERVER_NAME = 'commodore-studio'
+export const SERVER_NAME = 'commodore-mcp'
 export const MAX_INLINE_IMAGES = 8
 
 const INSTRUCTIONS =
-  'Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore Studio.'
+  'Build, run and debug Commodore 64, C128, VIC-20, PET and Plus4 projects with Commodore MCP.'
 const UNKNOWN_RESOURCE_MESSAGE = 'Unknown resource URI.'
 const NUL_PATH_MESSAGE = 'The resource path contains a NUL byte.'
 const CANCELLED_MESSAGE = 'Run cancelled.'

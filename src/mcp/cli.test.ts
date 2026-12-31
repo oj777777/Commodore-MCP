@@ -152,6 +152,19 @@ describe('parseArgs', () => {
     expect(SERVER_VERSION).toBe('4.0.0')
   })
 
+  test('HELP_TEXT identifies commodore-mcp and has no old CLI identity', () => {
+    expect(HELP_TEXT).toContain('Commodore MCP server (headless)')
+    expect(HELP_TEXT).toContain('commodore-mcp --project <dir> [options]')
+    expect(HELP_TEXT).toContain('commodore-mcp serve --project <dir> [options]')
+    expect(HELP_TEXT).toContain('commodore-mcp init [dir] [options]')
+    expect(HELP_TEXT).toContain('commodore-mcp doctor [options]')
+    expect(HELP_TEXT).toContain('commodore-mcp toolchain install')
+    expect(HELP_TEXT).toContain('commodore-mcp toolchain status')
+    expect(HELP_TEXT).toContain('commodore-mcp --version | --help')
+    expect(HELP_TEXT).not.toContain('commodore-studio-mcp')
+    expect(HELP_TEXT).not.toContain('Commodore Studio')
+  })
+
   test('HELP_TEXT documents the public flags, agent scope and permission reset semantics', () => {
     expect(HELP_TEXT).toContain('--project')
     expect(HELP_TEXT).toContain('--read-only')
@@ -323,7 +336,7 @@ describe('parseArgs init', () => {
   })
 
   test('HELP_TEXT lists init and every init flag', () => {
-    expect(HELP_TEXT).toContain('commodore-studio-mcp init [dir]')
+    expect(HELP_TEXT).toContain('commodore-mcp init [dir]')
     expect(HELP_TEXT).toMatch(/--dir <dir>/)
     expect(HELP_TEXT).toMatch(/--yes, -y/)
     expect(HELP_TEXT).toMatch(/--machine <id>/)
@@ -438,7 +451,7 @@ describe('parseArgs doctor', () => {
   })
 
   test('HELP_TEXT lists doctor and all doctor flags', () => {
-    expect(HELP_TEXT).toContain('commodore-studio-mcp doctor [options]')
+    expect(HELP_TEXT).toContain('commodore-mcp doctor [options]')
     expect(HELP_TEXT).toMatch(/doctor\s+Diagnose/)
     expect(HELP_TEXT).toMatch(/--check-download/)
     expect(HELP_TEXT).toMatch(/--project <dir>.*default: current directory/i)

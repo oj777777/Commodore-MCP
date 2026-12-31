@@ -91,8 +91,8 @@ function extractorTemplateSpecs() {
     },
     {
       description: 'extractor README tarball filename placeholder',
-      pattern: new RegExp(`commodore-studio-mcp-(?:\\{\\{version\\}\\}|${VERSION_TOKEN})\\.tgz`),
-      expected: () => 'commodore-studio-mcp-{{version}}.tgz'
+      pattern: new RegExp(`commodore-mcp-(?:\\{\\{version\\}\\}|${VERSION_TOKEN})\\.tgz`),
+      expected: () => 'commodore-mcp-{{version}}.tgz'
     },
     {
       description: 'extractor README version placeholder (tools sentence)',

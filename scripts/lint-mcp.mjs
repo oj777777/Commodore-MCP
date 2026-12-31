@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * Dependency-free standalone lint for the generated commodore-studio-mcp package.
+ * Dependency-free standalone lint for the commodore-mcp package.
  *
  * Upstream monorepo lint uses ESLint; the standalone package intentionally keeps
  * only TypeScript/Vitest dev dependencies, so `npm run lint` runs these checks:
@@ -38,7 +38,7 @@ const REQUIRED_FILES = [
   'MANUAL.md',
   'tsconfig.json',
   'vitest.config.mts',
-  'bin/commodore-studio-mcp.cjs',
+  'bin/commodore-mcp.cjs',
   'scripts/sync-version.mjs',
   'scripts/lint-mcp.mjs',
   '.github/workflows/ci.yml',
@@ -171,9 +171,9 @@ export function lintPackage(root = defaultRoot()) {
   }
 
   if (pkg) {
-    if (pkg.name !== 'commodore-studio-mcp') {
+    if (pkg.name !== 'commodore-mcp') {
       addError(
-        `package.json: name must be "commodore-studio-mcp", found ${JSON.stringify(pkg.name)}`
+        `package.json: name must be "commodore-mcp", found ${JSON.stringify(pkg.name)}`
       )
     }
     if (pkg.license !== 'GPL-3.0-or-later') {
@@ -189,9 +189,9 @@ export function lintPackage(root = defaultRoot()) {
     if (pkg.main !== 'dist/main.js') {
       addError(`package.json: main must be "dist/main.js", found ${JSON.stringify(pkg.main)}`)
     }
-    if (pkg.bin?.['commodore-studio-mcp'] !== 'bin/commodore-studio-mcp.cjs') {
+    if (pkg.bin?.['commodore-mcp'] !== 'bin/commodore-mcp.cjs') {
       addError(
-        'package.json: bin must map "commodore-studio-mcp" to "bin/commodore-studio-mcp.cjs"'
+        'package.json: bin must map "commodore-mcp" to "bin/commodore-mcp.cjs"'
       )
     }
     if (pkg.engines?.node !== '>=22.22.2') {

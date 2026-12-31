@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * The `commodore-studio-mcp` stdio entry point. It dispatches the `init`,
+ * The `commodore-mcp` stdio entry point. It dispatches the `init`,
  * `doctor`, `toolchain` and `serve` commands through `runCli`; `serve` opens
  * the project eagerly, then pipes newline-delimited JSON-RPC through
  * `LineDecoder`/`McpServer`. Stdout carries protocol or command JSON output

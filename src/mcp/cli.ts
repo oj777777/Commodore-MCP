@@ -37,16 +37,16 @@ const ALL_PERMISSIONS: readonly ToolPermission[] = [
   'emulator-write'
 ]
 
-export const HELP_TEXT = `Commodore Studio MCP server (headless)
+export const HELP_TEXT = `Commodore MCP server (headless)
 
 Usage:
-  commodore-studio-mcp --project <dir> [options]
-  commodore-studio-mcp serve --project <dir> [options]
-  commodore-studio-mcp init [dir] [options]
-  commodore-studio-mcp doctor [options]
-  commodore-studio-mcp toolchain install
-  commodore-studio-mcp toolchain status
-  commodore-studio-mcp --version | --help
+  commodore-mcp --project <dir> [options]
+  commodore-mcp serve --project <dir> [options]
+  commodore-mcp init [dir] [options]
+  commodore-mcp doctor [options]
+  commodore-mcp toolchain install
+  commodore-mcp toolchain status
+  commodore-mcp --version | --help
 
 Commands:
   serve                 Run the stdio MCP server (default).
@@ -71,7 +71,7 @@ Options:
   --project-write       Allow file_write and project exports of snapshots and audio.
   --agent               Enable emulator control and emulator writes (not project writes).
   --artifact-dir <dir>  Use this directory as the artifact root (default: per-project
-                        cache under ~/.cache/commodore-studio-mcp).
+                        cache under ~/.cache/commodore-mcp).
   --emulator-control    Allow emulator control tools (run, input, capture, snapshots,
                         cpu_profile and frame control).
   --full                Allow read, write, emulator-control and emulator-write.
@@ -105,7 +105,7 @@ Doctor options:
   --entry <file>        Override the entry source checked and used by --smoke.
   --toolchain <dir>     Toolchain root containing vice/bin and 64tass (directory).
   --artifact-dir <dir>  Artifact root to inspect (default: per-project cache under
-                        ~/.cache/commodore-studio-mcp).
+                        ~/.cache/commodore-mcp).
   --smoke               Build a temporary copy of regular project files (root
                         .git/build/node_modules excluded; symlinks skipped at
                         every level, so symlinked includes may need manual
