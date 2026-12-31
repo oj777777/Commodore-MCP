@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createConnection } from 'node:net'
 import { dirname, extname, join } from 'node:path'
 import type { MachineId } from '../../shared/types'
 import type { ArtifactStore } from './artifacts'
@@ -66,6 +67,12 @@ export interface AudioDeps {
   snapshotPath: string
   spawnVice: (options: SpawnViceOptions) => Promise<SpawnViceResult>
   connect: (port: number) => Promise<ViceClient>
+  /**
+   * Optional test seam for connecting to VICE's remote text monitor. A live
+   * text-monitor TCP connection keeps the bundled VICE 3.9 build from
+   * segfaulting during graceful QUIT while the WAV driver is active.
+   */
+  connectText?: (port: number) => Promise<{ close(): void }>
   store: ArtifactStore
   /** Optional VICE -model from a snapshot manifest. */
   model?: string
@@ -168,6 +175,41 @@ async function terminateChild(child: ChildProcess): Promise<void> {
  * Wait up to `timeoutMs` for a child to exit naturally. Returns false on
  * timeout so the caller can fall back to terminateChild().
  */
+function connectTextMonitor(port: number): Promise<{ close(): void }> {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({ host: '127.0.0.1', port })
+    function cleanup(): void {
+      socket.off('connect', onConnect)
+      socket.off('error', onError)
+    }
+    function onConnect(): void {
+      cleanup()
+      // The monitor protocol is not needed here; keeping the socket open is
+      // enough to avoid the bundled VICE 3.9 shutdown crash with WAV output.
+      socket.on('error', () => undefined)
+      resolve({
+        close: () => {
+          socket.destroy()
+        }
+      })
+    }
+    function onError(error: Error): void {
+      cleanup()
+      socket.destroy()
+      reject(
+        new Error(
+          `Could not connect to the VICE text monitor for audio recording: ${error.message}`,
+          {
+            cause: error
+          }
+        )
+      )
+    }
+    socket.once('connect', onConnect)
+    socket.once('error', onError)
+  })
+}
+
 function waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
   if (hasExited(child)) return Promise.resolve(true)
 
@@ -604,6 +646,7 @@ export async function recordSidAudio(
 
   let child: ChildProcess | undefined
   let client: ViceClient | undefined
+  let textMonitor: { close(): void } | undefined
   let checkpoint: number | undefined
   const internalCheckpoints = new InternalCheckpointRegistry()
 
@@ -613,6 +656,7 @@ export async function recordSidAudio(
     const spawned = await deps.spawnVice({
       machine: deps.machine,
       headless: true,
+      textMonitor: true,
       soundDevice: 'wav',
       soundArg: temporaryPath,
       videoStandard: deps.videoStandard === 'PAL' ? 'pal' : 'ntsc',
@@ -620,6 +664,10 @@ export async function recordSidAudio(
       ...(deps.sidModel !== undefined ? { sidModel: deps.sidModel } : {})
     })
     child = spawned.child
+    if (spawned.textPort === undefined) {
+      throw new Error('VICE did not expose a text monitor port for audio recording.')
+    }
+    textMonitor = await (deps.connectText ?? connectTextMonitor)(spawned.textPort)
     client = await deps.connect(spawned.port)
 
     await client.undumpSnapshot(deps.snapshotPath)
@@ -687,12 +735,16 @@ export async function recordSidAudio(
     if (!exitedNaturally) {
       await terminateChild(child)
       child = undefined
+      textMonitor.close()
+      textMonitor = undefined
       throw new Error(
         `VICE did not exit within ${quitTimeoutMs} ms after the graceful quit command; ` +
           'the recording may be incomplete.'
       )
     }
     child = undefined
+    textMonitor.close()
+    textMonitor = undefined
 
     let size: number
     try {
@@ -744,6 +796,14 @@ export async function recordSidAudio(
     }
   } catch (error) {
     if (child !== undefined) await terminateChild(child).catch(() => undefined)
+    if (textMonitor !== undefined) {
+      try {
+        textMonitor.close()
+      } catch {
+        // The monitor socket is best-effort cleanup and must not mask the
+        // recording error.
+      }
+    }
     // Only the temporary output belongs to this call; a pre-existing final
     // path must survive every failure mode.
     await rm(temporaryPath, { force: true }).catch(() => undefined)
@@ -902,6 +962,7 @@ export async function recordSidAudioFromPrg(
 
   let child: ChildProcess | undefined
   let client: ViceClient | undefined
+  let textMonitor: { close(): void } | undefined
   let checkpoint: number | undefined
   const internalCheckpoints = new InternalCheckpointRegistry()
   const warnings: string[] = []
@@ -912,6 +973,7 @@ export async function recordSidAudioFromPrg(
     const spawned = await deps.spawnVice({
       machine: options.machine,
       headless: true,
+      textMonitor: true,
       soundDevice: 'wav',
       soundArg: temporaryPath,
       videoStandard: options.videoStandard === 'PAL' ? 'pal' : 'ntsc',
@@ -919,6 +981,10 @@ export async function recordSidAudioFromPrg(
       sidModel: options.sidModel
     })
     child = spawned.child
+    if (spawned.textPort === undefined) {
+      throw new Error('VICE did not expose a text monitor port for audio recording.')
+    }
+    textMonitor = await (deps.connectText ?? connectTextMonitor)(spawned.textPort)
     client = await deps.connect(spawned.port)
     if (typeof client.reset === 'function') await client.reset()
     if (typeof client.setResource === 'function') {
@@ -1002,12 +1068,16 @@ export async function recordSidAudioFromPrg(
     if (!exitedNaturally) {
       await terminateChild(child)
       child = undefined
+      textMonitor.close()
+      textMonitor = undefined
       throw new Error(
         `VICE did not exit within ${quitTimeoutMs} ms after the graceful quit command; ` +
           'the recording may be incomplete.'
       )
     }
     child = undefined
+    textMonitor.close()
+    textMonitor = undefined
 
     let size: number
     try {
@@ -1085,6 +1155,16 @@ export async function recordSidAudioFromPrg(
       } catch (cleanupError) {
         cleanupIssues.push(
           `terminate temporary VICE child: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+        )
+      }
+    }
+    if (textMonitor !== undefined) {
+      try {
+        textMonitor.close()
+        textMonitor = undefined
+      } catch (cleanupError) {
+        cleanupIssues.push(
+          `close VICE text monitor: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
         )
       }
     }
