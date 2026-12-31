@@ -28,7 +28,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
@@ -40,8 +40,10 @@ export const SAMPLE_REPORT_NAME = 'orbit-scoop-v4-sample'
 
 /** Exclude committed reports and local build output from the temporary project copy. */
 export function sampleProjectCopyFilter(projectDir, source) {
-  const excludedDirs = [join(projectDir, 'build'), join(projectDir, 'reports')]
-  return !excludedDirs.some((dir) => source === dir || source.startsWith(`${dir}/`))
+  const rel = relative(projectDir, source)
+  if (rel === '') return true
+  const first = rel.split(/[\\/]/)[0]
+  return first !== 'build' && first !== 'reports'
 }
 
 export function parseArgs(argv) {

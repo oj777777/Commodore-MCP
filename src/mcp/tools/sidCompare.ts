@@ -750,7 +750,11 @@ interface CompactReportResult {
 }
 
 function compactReportByteLength(report: Record<string, unknown>): number {
-  return Buffer.byteLength(`${JSON.stringify(report, null, 2)}\n`, 'utf8')
+  // The persisted flat report adds the top-level deterministicHash after
+  // compaction; reserve its exact 64-hex field bytes so the final file obeys
+  // the compact cap on every platform/path length.
+  const measured = { ...report, deterministicHash: '0'.repeat(64) }
+  return Buffer.byteLength(`${JSON.stringify(measured, null, 2)}\n`, 'utf8')
 }
 
 function buildCompactReport(

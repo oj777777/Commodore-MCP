@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ToolPermission } from '../../shared/ai'
 import type { BuildIdentity, BuildResult, MachineId } from '../../shared/types'
 import type { ArtifactStore } from './artifacts'
@@ -4651,9 +4651,11 @@ async function assertNoSymlinkComponents(
 ): Promise<void> {
   const rootResolved = resolve(root)
   const absolute = resolve(target)
-  const rel = absolute.startsWith(`${rootResolved}/`) ? absolute.slice(rootResolved.length + 1) : ''
-  if (rel === '') throw new Error(`${label} is outside the artifact root.`)
-  const parts = rel.split('/')
+  const rel = relative(rootResolved, absolute)
+  if (rel === '' || rel === '.' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error(`${label} is outside the artifact root.`)
+  }
+  const parts = rel.split(/[\\/]+/).filter((part) => part.length > 0)
   let current = rootResolved
   for (const part of parts) {
     current = join(current, part)

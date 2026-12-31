@@ -110,7 +110,7 @@ jobs:
         run: |
           set -euo pipefail
           toolchain="$GITHUB_WORKSPACE/.ci-toolchain"
-          mkdir -p "$toolchain" /tmp/vice-src /tmp/tass-src "$HOME/.local/share/vice" test-results
+          mkdir -p "$toolchain" /tmp/vice-src /tmp/tass-src "$HOME/.local/share/vice" "$GITHUB_WORKSPACE/test-results"
           curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 900 -o /tmp/vice-3.9.tar.gz "$VICE_URL"
           printf '%s  %s\n' "$VICE_SHA256" /tmp/vice-3.9.tar.gz | sha256sum -c -
           tar -xzf /tmp/vice-3.9.tar.gz -C /tmp/vice-src --strip-components=1
@@ -127,8 +127,8 @@ jobs:
           cp 64tass "$toolchain/64tass"
           chmod +x "$toolchain/64tass"
           cp -R /tmp/vice-src/data/. "$HOME/.local/share/vice/"
-          "$toolchain/vice/bin/x64sc" --version | tee test-results/vice-version.txt
-          "$toolchain/64tass" --version | tee -a test-results/vice-version.txt
+          "$toolchain/vice/bin/x64sc" --version | tee "$GITHUB_WORKSPACE/test-results/vice-version.txt"
+          "$toolchain/64tass" --version | tee -a "$GITHUB_WORKSPACE/test-results/vice-version.txt"
 
       - name: Verify with REQUIRE_VICE=1, JUnit and JSON reporter output
         env:

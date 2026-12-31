@@ -411,10 +411,8 @@ async function makeHarness(options: HarnessOptions = {}): Promise<{
     newId: () => 'toolid',
     viceVersion: () => options.viceVersion ?? '3.9',
     cleanupGraceMs: 1000,
-    ...(options.availableParallelism !== undefined
-      ? { availableParallelism: options.availableParallelism }
-      : {}),
-    ...(options.freeMemBytes !== undefined ? { freeMemBytes: options.freeMemBytes } : {}),
+    availableParallelism: options.availableParallelism ?? (() => 16),
+    freeMemBytes: options.freeMemBytes ?? (() => 2 * 1024 * 1024 * 1024),
     ...(options.hiddenStateReuseDeterministic !== undefined
       ? { hiddenStateReuseDeterministic: options.hiddenStateReuseDeterministic }
       : {})

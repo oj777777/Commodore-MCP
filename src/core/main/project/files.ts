@@ -105,10 +105,10 @@ function compareCodePoints(left: string, right: string): number {
 function normalizeRelativePathInput(value: unknown, label: string): string {
   if (typeof value !== 'string') throw new Error(`${label} must be a string.`)
   if (value.includes('\0')) throw new Error(`${label} must not contain NUL bytes.`)
-  if (value.includes('\\')) throw new Error(`${label} must use POSIX forward slashes.`)
   if (isAbsolute(value) || WINDOWS_ABSOLUTE.test(value)) {
     throw new Error(`${label} "${value}" must be relative to the project root.`)
   }
+  if (value.includes('\\')) throw new Error(`${label} must use POSIX forward slashes.`)
   const parts = value.split('/')
   if (parts.some((part) => part === '..')) {
     throw new Error(`${label} "${value}" is outside the project directory (traversal).`)
