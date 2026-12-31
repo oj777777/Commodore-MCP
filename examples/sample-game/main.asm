@@ -1,39 +1,41 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
-; ORBIT SCOOP - original sample game for Commodore MCP 4.0.0
+; ORBIT SCOOP - original sample game for commodore-mcp 4.0.0
 ; Written for this repository; no third-party code or art is included.
-; Concept: move the collector with joystick port 2 to line up under each falling
-; star; every aligned catch increments SCORE. Fire starts the round.
+; Concept: move the collector with joystick port 2 under falling stars. Catch
+; 8 stars to win; miss 3 stars and the run ends. Fire starts/restarts a round.
 
 * = $0801
         .byte $0c,$08,$0a,$00,$9e,$20,$32,$30,$36,$34,$00,$00,$00,$00,$00
 
 ; Fixed game-variable scratch map so scenarios can assert stable addresses.
-score = $c000
-game_state = $c001
-player_col = $c002
-star_index = $c003
-star_col = $c004
-star_row = $c005
-star_tick = $c006
-star_ptr = $c007
+catches = $c000
+misses = $c001
+game_state = $c002	; 0 = title, 1 = playing, 2 = win, 3 = loss
+player_col = $c003
+star_index = $c004
+star_col = $c005
+star_row = $c006
+star_tick = $c007
+star_ptr = $c008	; two bytes ($c008-$c009)
+fire_prev = $c00a
 
 * = $0810
 main:
         sei
         lda #0
-        sta score
+        sta catches
+        sta misses
         sta game_state
         sta star_index
         sta star_tick
+        sta fire_prev
         lda #19
         sta player_col
         lda #$00
         sta $d020
         sta $d021
-        lda #$06
-        sta $d021
         lda #$0e
-        sta $d020
+        sta $d020	; light blue border, black space background
         jsr clear_screen
         jsr draw_title
         lda #0
@@ -43,17 +45,34 @@ title_loop:
         jsr wait_raster
 frame_tick:
         lda game_state
-        bne playing_loop_entry
+        cmp #1
+        beq playing_loop_entry
+        ; Title or result screen: consume a fresh fire press only.
         lda $dc00
         and #$10
-        beq start_round
+        beq fire_pressed_wait
+        lda #0
+        sta fire_prev
         jmp title_loop
-
-start_round:
+fire_pressed_wait:
+        lda fire_prev
+        bne title_loop
+        lda #1
+        sta fire_prev
         jsr start_game
         jmp title_loop
 
 playing_loop_entry:
+        lda $dc00
+        and #$10
+        bne playing_fire_released
+        lda #1
+        sta fire_prev
+        jmp playing_input
+playing_fire_released:
+        lda #0
+        sta fire_prev
+playing_input:
         jsr handle_player
         jsr tick_star
         jmp title_loop
@@ -89,90 +108,200 @@ clr_loop:
         bne clr_loop
         rts
 
-; Draw the title screen strings.
-draw_title:
-        ldx #0
-title_loop_copy:
-        lda title_text,x
-        beq title_done
-        sta $04ae,x
-        inx
-        jmp title_loop_copy
-title_done:
-        ldx #0
-hint_loop:
-        lda hint_text,x
-        beq hint_done
-        sta $054d,x
-        inx
-        jmp hint_loop
-hint_done:
-        ldx #0
-fire_loop:
-        lda fire_text,x
-        beq fire_done
-        sta $05c5,x
-        inx
-        jmp fire_loop
-fire_done:
+; Copy a zero-terminated screen-code string: ($fd) -> ($fb).
+copy_text:
+        ldy #0
+copy_text_loop:
+        lda ($fd),y
+        beq copy_text_done
+        sta ($fb),y
+        iny
+        jmp copy_text_loop
+copy_text_done:
         rts
 
-; Start a new round: clear, draw HUD/player and spawn the first star.
+; Draw the title screen strings, with blank lines between the blocks.
+draw_title:
+        lda #$d6
+        sta $fb
+        lda #$04
+        sta $fc
+        lda #<title_text
+        sta $fd
+        lda #>title_text
+        sta $fe
+        jsr copy_text
+
+        lda #$25
+        sta $fb
+        lda #$05
+        sta $fc
+        lda #<catch_rule_text
+        sta $fd
+        lda #>catch_rule_text
+        sta $fe
+        jsr copy_text
+
+        lda #$4c
+        sta $fb
+        lda #$05
+        sta $fc
+        lda #<miss_rule_text
+        sta $fd
+        lda #>miss_rule_text
+        sta $fe
+        jsr copy_text
+
+        lda #$9c
+        sta $fb
+        lda #$05
+        sta $fc
+        lda #<joystick_text
+        sta $fd
+        lda #>joystick_text
+        sta $fe
+        jsr copy_text
+
+        lda #$c5
+        sta $fb
+        lda #$05
+        sta $fc
+        lda #<fire_text
+        sta $fd
+        lda #>fire_text
+        sta $fe
+        jsr copy_text
+        rts
+
+; Start a new round: clear, draw HUD/player/starfield and spawn the first star.
 start_game:
-        lda #0
+        lda #$00
         sta $d020
         sta $d021
+        lda #$0e
+        sta $d020
         jsr clear_screen
-        ldx #0
-score_loop:
-        lda score_text,x
-        beq score_done
-        sta $0401,x
-        inx
-        jmp score_loop
-score_done:
-        lda #$07
-        sta $d407
-        sta $d408
         lda #0
-        sta score
+        sta catches
+        sta misses
         sta star_index
         sta star_tick
+        lda #1
+        sta fire_prev
         lda #19
         sta player_col
         ldx #19
         lda #$1e
         sta $0770,x
-        jsr draw_score
+        lda #$03
+        sta $db70,x
+        jsr draw_hud
+        jsr draw_starfield
         jsr spawn_star
         lda #1
         sta game_state
         rts
 
-; Convert score (0..99) to two screen-code digits at $0407/$0408.
-draw_score:
-        lda score
+; Convert A (0..99) to two screen-code digits: X = tens, Y = ones.
+to_digits:
         ldx #0
-div10:
+to_digits_loop:
         cmp #10
-        bcc div_done
+        bcc to_digits_done
         sec
         sbc #10
         inx
-        jmp div10
-div_done:
+        jmp to_digits_loop
+to_digits_done:
         tay
         txa
         clc
         adc #$30
-        sta $0407
+        tax
         tya
         clc
         adc #$30
-        sta $0408
+        tay
         rts
 
-; Read joystick port 2 and move the collector left/right.
+; Draw CATCHES xx/08 and MISSES xx/03 on rows 0 and 1.
+draw_hud:
+        lda #$00
+        sta $fb
+        lda #$04
+        sta $fc
+        lda #<catch_hud_text
+        sta $fd
+        lda #>catch_hud_text
+        sta $fe
+        jsr copy_text
+
+        lda #$0a
+        sta $fb
+        lda #$04
+        sta $fc
+        lda #<catch_max_text
+        sta $fd
+        lda #>catch_max_text
+        sta $fe
+        jsr copy_text
+
+        lda #$28
+        sta $fb
+        lda #$04
+        sta $fc
+        lda #<miss_hud_text
+        sta $fd
+        lda #>miss_hud_text
+        sta $fe
+        jsr copy_text
+
+        lda #$31
+        sta $fb
+        lda #$04
+        sta $fc
+        lda #<miss_max_text
+        sta $fd
+        lda #>miss_max_text
+        sta $fe
+        jsr copy_text
+
+        lda catches
+        jsr to_digits
+        stx $0408
+        sty $0409
+        lda misses
+        jsr to_digits
+        stx $042f
+        sty $0430
+        rts
+
+; Draw sparse static background stars (+) in grey.
+draw_starfield:
+        ldx #0
+starfield_loop:
+        lda starfield_points,x
+        sta $fb
+        lda starfield_points+1,x
+        sta $fc
+        ldy #0
+        lda #$2b
+        sta ($fb),y
+        lda $fb
+        sta $fd
+        lda $fc
+        clc
+        adc #$d4
+        sta $fe
+        lda #$0c
+        sta ($fd),y
+        inx
+        inx
+        cpx #(starfield_points_end - starfield_points)
+        bcc starfield_loop
+        rts
+
+; Read joystick port 2 and move the collector left/right on row 22.
 handle_player:
         lda $dc00
         and #$04
@@ -181,10 +310,14 @@ handle_player:
         beq check_right
         lda #$20
         sta $0770,x
+        lda #$01
+        sta $db70,x
         dex
         stx player_col
         lda #$1e
         sta $0770,x
+        lda #$03
+        sta $db70,x
 check_right:
         lda $dc00
         and #$08
@@ -194,11 +327,34 @@ check_right:
         beq handle_done
         lda #$20
         sta $0770,x
+        lda #$01
+        sta $db70,x
         inx
         stx player_col
         lda #$1e
         sta $0770,x
+        lda #$03
+        sta $db70,x
 handle_done:
+        rts
+
+; Erase the star cell and reset its colour.
+erase_star:
+        lda star_ptr
+        sta $fb
+        lda star_ptr+1
+        sta $fc
+        ldy #0
+        lda #$20
+        sta ($fb),y
+        lda star_ptr
+        sta $fd
+        lda star_ptr+1
+        clc
+        adc #$d4
+        sta $fe
+        lda #$01
+        sta ($fd),y
         rts
 
 ; Advance the star one row every second frame; resolve at row 21.
@@ -214,16 +370,7 @@ tick_star:
         cmp #21
         beq resolve_star
 
-        ; erase old star cell
-        lda star_ptr
-        sta $fb
-        lda star_ptr+1
-        sta $fc
-        ldy #0
-        lda #$20
-        sta ($fb),y
-
-        ; move down one row (+40 bytes)
+        jsr erase_star
         lda star_ptr
         clc
         adc #40
@@ -235,20 +382,23 @@ no_carry:
         jmp draw_star
 
 resolve_star:
-        ; erase the star at its arrival cell
-        lda star_ptr
-        sta $fb
-        lda star_ptr+1
-        sta $fc
-        ldy #0
-        lda #$20
-        sta ($fb),y
+        jsr erase_star
         lda star_col
         cmp player_col
         bne resolve_miss
-        inc score
-        jsr draw_score
+        inc catches
+        jsr draw_hud
+        lda catches
+        cmp #8
+        beq win_round
+        jmp resolve_next
 resolve_miss:
+        inc misses
+        jsr draw_hud
+        lda misses
+        cmp #3
+        beq lose_round
+resolve_next:
         inc star_index
         lda star_index
         cmp #8
@@ -260,7 +410,111 @@ resolve_spawn:
 tick_done:
         rts
 
-; Spawn the next star at row 4 using the column table.
+win_round:
+        lda #2
+        sta game_state
+        jmp draw_result
+lose_round:
+        lda #3
+        sta game_state
+        jmp draw_result
+
+; Draw the win/loss result screen with final counters and restart hint.
+draw_result:
+        lda #$00
+        sta $d021
+        lda game_state
+        cmp #2
+        bne result_lose_border
+        lda #$0d
+        jmp result_border
+result_lose_border:
+        lda #$02
+result_border:
+        sta $d020
+        jsr clear_screen
+
+        lda #$50
+        sta $fb
+        lda #$05
+        sta $fc
+        lda game_state
+        cmp #2
+        bne result_lose_text
+        lda #<win_text
+        sta $fd
+        lda #>win_text
+        sta $fe
+        jmp result_message
+result_lose_text:
+        lda #<lose_text
+        sta $fd
+        lda #>lose_text
+        sta $fe
+result_message:
+        jsr copy_text
+
+        lda #$9d
+        sta $fb
+        lda #$05
+        sta $fc
+        lda #<catch_hud_text
+        sta $fd
+        lda #>catch_hud_text
+        sta $fe
+        jsr copy_text
+
+        lda #$a7
+        sta $fb
+        lda #$05
+        sta $fc
+        lda #<catch_max_text
+        sta $fd
+        lda #>catch_max_text
+        sta $fe
+        jsr copy_text
+
+        lda #$ee
+        sta $fb
+        lda #$05
+        sta $fc
+        lda #<miss_hud_text
+        sta $fd
+        lda #>miss_hud_text
+        sta $fe
+        jsr copy_text
+
+        lda #$f7
+        sta $fb
+        lda #$05
+        sta $fc
+        lda #<miss_max_text
+        sta $fd
+        lda #>miss_max_text
+        sta $fe
+        jsr copy_text
+
+        lda #$63
+        sta $fb
+        lda #$06
+        sta $fc
+        lda #<restart_text
+        sta $fd
+        lda #>restart_text
+        sta $fe
+        jsr copy_text
+
+        lda catches
+        jsr to_digits
+        stx $05a5
+        sty $05a6
+        lda misses
+        jsr to_digits
+        stx $05f5
+        sty $05f6
+        rts
+
+; Spawn the next star at row 4 using the fixed column table.
 spawn_star:
         ldx star_index
         lda star_cols,x
@@ -283,17 +537,48 @@ draw_star:
         ldy #0
         lda #$2a
         sta ($fb),y
+        lda star_ptr
+        sta $fd
+        lda star_ptr+1
+        clc
+        adc #$d4
+        sta $fe
+        lda #$07
+        sta ($fd),y
         rts
 
-; Screen-code title and hint text (A=1..Z=26, space=32).
+; Screen-code strings (A=1..Z=26, space=32, digits='0'..'9', '/'=47).
 title_text:
-        .byte $0f,$12,$02,$09,$14,$20,$13,$03,$0f,$0f,$10,$00
-hint_text:
-        .byte $0d,$0f,$16,$05,$20,$14,$0f,$20,$03,$01,$14,$03,$08,$00
+        .byte $0f,$12,$02,$09,$14,$20,$13,$03,$0f,$0f,$10,$00 ; ORBIT SCOOP
+catch_rule_text:
+        .byte $03,$01,$14,$03,$08,$20,$38,$20,$13,$14,$01,$12,$13,$00 ; CATCH 8 STARS
+miss_rule_text:
+        .byte $33,$20,$0d,$09,$13,$13,$05,$13,$20,$05,$0e,$04,$20,$12,$15,$0e,$00 ; 3 MISSES END RUN
+joystick_text:
+        .byte $0a,$0f,$19,$13,$14,$09,$03,$0b,$20,$10,$0f,$12,$14,$20,$32,$00 ; JOYSTICK PORT 2
 fire_text:
-        .byte $06,$09,$12,$05,$20,$14,$0f,$20,$13,$14,$01,$12,$14,$00
-score_text:
-        .byte $13,$03,$0f,$12,$05,$20,$00
+        .byte $06,$09,$12,$05,$20,$14,$0f,$20,$13,$14,$01,$12,$14,$00 ; FIRE TO START
+catch_hud_text:
+        .byte $03,$01,$14,$03,$08,$05,$13,$20,$00 ; CATCHES
+catch_max_text:
+        .byte $2f,$30,$38,$00 ; /08
+miss_hud_text:
+        .byte $0d,$09,$13,$13,$05,$13,$20,$00 ; MISSES
+miss_max_text:
+        .byte $2f,$30,$33,$00 ; /03
+win_text:
+        .byte $19,$0f,$15,$20,$17,$09,$0e,$00 ; YOU WIN
+lose_text:
+        .byte $19,$0f,$15,$20,$0c,$0f,$13,$05,$00 ; YOU LOSE
+restart_text:
+        .byte $06,$09,$12,$05,$20,$14,$0f,$20,$10,$0c,$01,$19,$20,$01,$07,$01,$09,$0e,$00 ; FIRE TO PLAY AGAIN
+
+; Sparse static starfield points (absolute screen addresses, rows 2..20).
+starfield_points:
+        .word $0454,$049d,$04a2,$04d4,$0513,$051e,$0556,$0586,$0593
+        .word $05d1,$0606,$0615,$064f,$065d,$0695,$06ca,$06d2,$0714
+        .word $072e
+starfield_points_end:
 
 ; Star spawn column table: first star lands on the starting column 19.
 star_cols:

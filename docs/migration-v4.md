@@ -6,7 +6,45 @@ This guide is the normative migration reference for upgrading from Commodore MCP
 3.0.0 to 4.0.0. It mirrors every row of the v4 roadmap compatibility matrix
 (`docs/ROADMAP_V4.md` §10.2) and names each new default, compatibility opt-in
 or migration action, and item with **no opt-out**. The same matrix is repeated in
-`MANUAL.md` §10.2 and release notes.
+`MANUAL.md` §10.2 and release notes. For complete tool, permission and
+troubleshooting reference see [`MANUAL.md`](../MANUAL.md).
+
+## Upgrade actions (do these first)
+
+1. **Waits and gameplay:** `wait_for_condition` memory, register and `memoryHash`
+   eq/ne waits now default to a **rising edge** (`changed` is transition-based;
+   raster/frame/expression waits stay level). A 3.0.0 script that expected an
+   already-true value to pass immediately must pass `edge: 'level'`. The
+   generation fence and isolated one-frame gameplay startup barrier have **no
+   opt-out**; adjust retry policy with `wait_for_condition.retry` or
+   `gameplay_test.retry` (`{maxAttempts:1,falseStopRetries:0}` to disable
+   retries only). Update saved `schemaVersion:1` scenarios only with the additive
+   fields they actually need; v2-only fields (`ready`, `vars`, `macros`,
+   `repeat`, `for`, `until`, `conditions`/`mode`) require explicit
+   `schemaVersion:2`.
+2. **Screenshots, visual baselines and replays:** screenshots now default to
+   `crop: 'standard'` on C64/C128 (`'native'` on other machines). Existing visual
+   baselines and old `screenshot_sequence`/v1 replay manifests with no
+   `cropMode` load as legacy. Compare uses the baseline crop and rejects a `crop`
+   field; re-approve visual baselines or re-record replays to move them to
+   `'standard'`. C128 standard uses `-VICIIborders 3` or returns a capability
+   error. `input_replay` v2 adds `repeat`/`everyFrames`; keyboard events remain
+   capability-gated.
+3. **Audio duration:** `sid_audio_record` and `sid_analyzer` `seconds` now report
+   the **actual WAV data duration**, not the requested nominal length. Read the
+   additive `nominalSeconds`, `sampleFrames`, `nominalSampleFrames`,
+   `preambleSamples` and `warnings` fields, and handle the
+   `actual-duration-differs-from-nominal` warning when the difference exceeds
+   one frame. There is no old nominal alias.
+4. **Then check the rest:** validate `assert_memory`/gameplay scalars above 255
+   as 16-bit little-endian words, update tool allowlists to 62 tools and 28
+   `batch_execute` steps, and review CI for the pinned VICE 3.9 + 64tass
+   zero-skip gate. `raster_heatmap` `cycleAccurate:false` is deprecated,
+   `cpu_profile` defaults to `auto` (preferring `chis` with fallback warnings),
+   and `run_until` stops immediately on any stop and halts the CPU on timeout.
+   Treat a report with **0 failures** as having no failed checks only when its
+   warnings are also reviewed: "0 failures" does not mean "all checks passed
+   without warnings."
 
 ## Who should read this
 

@@ -13,6 +13,34 @@
       }
     },
     {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "CATCH 8 STARS"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "3 MISSES END RUN"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "JOYSTICK PORT 2"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "FIRE TO START"
+      }
+    },
+    {
       "op": "capture",
       "name": "title",
       "includeImage": true
@@ -26,7 +54,22 @@
     },
     {
       "op": "waitFrames",
-      "count": 40
+      "count": 1
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49152,
+        "size": 1,
+        "compare": "eq",
+        "value": 1
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
     },
     {
       "op": "assert",
@@ -37,6 +80,36 @@
       }
     },
     {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49153,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49154,
+        "expected": 1
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "CATCHES 01/08"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "MISSES 00/03"
+      }
+    },
+    {
       "op": "joystick",
       "port": 2,
       "action": "press",
@@ -44,8 +117,19 @@
       "frames": 9
     },
     {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49152,
+        "size": 1,
+        "compare": "eq",
+        "value": 2
+      },
+      "timeoutFrames": 80
+    },
+    {
       "op": "waitFrames",
-      "count": 40
+      "count": 2
     },
     {
       "op": "assert",
@@ -58,13 +142,527 @@
     {
       "op": "assert",
       "assertion": {
+        "kind": "memory",
+        "address": 49153,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49154,
+        "expected": 1
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
         "kind": "screenText",
-        "contains": "SCORE 02"
+        "contains": "CATCHES 02/08"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "MISSES 00/03"
       }
     },
     {
       "op": "capture",
-      "name": "playfield",
+      "name": "catch_02",
+      "includeImage": true
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "right": true,
+      "frames": 19
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49152,
+        "size": 1,
+        "compare": "eq",
+        "value": 3
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "left": true,
+      "frames": 14
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49152,
+        "size": 1,
+        "compare": "eq",
+        "value": 4
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "right": true,
+      "frames": 9
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49152,
+        "size": 1,
+        "compare": "eq",
+        "value": 5
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "left": true,
+      "frames": 16
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49152,
+        "size": 1,
+        "compare": "eq",
+        "value": 6
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "right": true,
+      "frames": 24
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49152,
+        "size": 1,
+        "compare": "eq",
+        "value": 7
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "left": true,
+      "frames": 15
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49154,
+        "size": 1,
+        "compare": "eq",
+        "value": 2
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49152,
+        "expected": 8
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49153,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49154,
+        "expected": 2
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "YOU WIN"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "CATCHES 08/08"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "MISSES 00/03"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "FIRE TO PLAY AGAIN"
+      }
+    },
+    {
+      "op": "capture",
+      "name": "result_win",
+      "includeImage": true
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "fire": true,
+      "frames": 3
+    },
+    {
+      "op": "waitFrames",
+      "count": 1
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49152,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49153,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49154,
+        "expected": 1
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49155,
+        "expected": 19
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "CATCHES 00/08"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "MISSES 00/03"
+      }
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "left": true,
+      "frames": 19
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49153,
+        "size": 1,
+        "compare": "eq",
+        "value": 1
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49152,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49153,
+        "expected": 1
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49154,
+        "expected": 1
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "MISSES 01/03"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "CATCHES 00/08"
+      }
+    },
+    {
+      "op": "capture",
+      "name": "miss_01",
+      "includeImage": true
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49153,
+        "size": 1,
+        "compare": "eq",
+        "value": 2
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49152,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49153,
+        "expected": 2
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49154,
+        "expected": 1
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "MISSES 02/03"
+      }
+    },
+    {
+      "op": "waitUntil",
+      "condition": {
+        "type": "memory",
+        "address": 49154,
+        "size": 1,
+        "compare": "eq",
+        "value": 3
+      },
+      "timeoutFrames": 80
+    },
+    {
+      "op": "waitFrames",
+      "count": 2
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49152,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49153,
+        "expected": 3
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49154,
+        "expected": 3
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "YOU LOSE"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "CATCHES 00/08"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "MISSES 03/03"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "FIRE TO PLAY AGAIN"
+      }
+    },
+    {
+      "op": "capture",
+      "name": "result_loss",
+      "includeImage": true
+    },
+    {
+      "op": "joystick",
+      "port": 2,
+      "action": "press",
+      "fire": true,
+      "frames": 3
+    },
+    {
+      "op": "waitFrames",
+      "count": 1
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49152,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49153,
+        "expected": 0
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49154,
+        "expected": 1
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "memory",
+        "address": 49155,
+        "expected": 19
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "CATCHES 00/08"
+      }
+    },
+    {
+      "op": "assert",
+      "assertion": {
+        "kind": "screenText",
+        "contains": "MISSES 00/03"
+      }
+    },
+    {
+      "op": "capture",
+      "name": "restart",
       "includeImage": true
     },
     {
@@ -76,9 +674,9 @@
           "assertion": {
             "kind": "memoryHash",
             "address": 49152,
-            "length": 7,
+            "length": 11,
             "algorithm": "sha256",
-            "expected": "114dabc2519e749603f1227261017b641ac475ca9d4a1ffaa12ee8176118aea7",
+            "expected": "871ddb3e01eab5d83da50127571cf1a7e91c307dfa227c0167b21482f7e38a1b",
             "compare": "eq"
           }
         }
@@ -86,7 +684,7 @@
     },
     {
       "op": "label",
-      "text": "movement, catch and score verified"
+      "text": "catch, miss, win, loss and restart verified"
     }
   ]
 }

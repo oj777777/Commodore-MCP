@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-16T13:11:16.787Z",
+  "generatedAt": "2026-12-31T12:13:45.257Z",
   "generator": "examples/sample-game/scripts/capture-showcase.mjs",
   "sourceProject": "examples/sample-game",
   "build": {
-    "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-    "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+    "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+    "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
     "serverVersion": "4.0.0",
     "machine": "c64",
     "toolchain": "64tass"
@@ -13,13 +13,13 @@
   "assets": [
     {
       "path": "hero/orbit-scoop-demo.gif",
-      "bytes": 67939,
-      "sha256": "fa3bd4739ae40e1a083337b741a069b5be725a8ad4e0af733f2e404de2ae8acf",
+      "bytes": 127833,
+      "sha256": "c0fd67d210e00d24091eeee24f53b5f51e73b5873583dfb70b706399250786be",
       "kind": "hero",
       "width": 640,
       "height": 400,
-      "frames": 54,
-      "caption": "Real VICE frames of Orbit Scoop: title screen, fire starts the round, the star falls, the collector moves left and catches it.",
+      "frames": 60,
+      "caption": "Real VICE frames of Orbit Scoop: title screen, fire starts the round, the collector catches one star, steers left, misses three stars and reaches the YOU LOSE result screen with CATCHES 01/08 and MISSES 03/03.",
       "generatingTools": [
         "build",
         "run",
@@ -29,15 +29,16 @@
         "joystick_input set left",
         "joystick_input release",
         "screenshot_sequence {\"count\":20,\"everyFrames\":2} (first star falls and is caught)",
-        "screenshot_sequence {\"count\":10,\"everyFrames\":1} (player moves left one column per frame)",
-        "screenshot_sequence {\"count\":18,\"everyFrames\":2} (second star falls and score updates)"
+        "screenshot_sequence {\"count\":6,\"everyFrames\":1} (player moves left one column per frame)",
+        "screenshot_sequence {\"count\":8,\"everyFrames\":4} (second star is missed and the HUD shows one catch and one miss)",
+        "screenshot_sequence {\"count\":20,\"everyFrames\":4} (three misses end the round and show the YOU LOSE result screen)"
       ],
       "frameDelayCentiseconds": 8
     },
     {
       "path": "gallery/title-2x.png",
-      "bytes": 3078,
-      "sha256": "17e3826ac9ae2018ed8f8e0977224ca1fc7808d6eb70fe77035667e42cc51e56",
+      "bytes": 3895,
+      "sha256": "034e15e9f11d2e16e5f2f25f67cdda5f299c672a62957e0895b604a49c169481",
       "kind": "gallery",
       "width": 640,
       "height": 400,
@@ -51,12 +52,12 @@
     },
     {
       "path": "gallery/gameplay-2x.png",
-      "bytes": 2120,
-      "sha256": "8108af276793cfa85484321cad0f138fcc20b4446406e1d6d56805f8a518d22f",
+      "bytes": 3504,
+      "sha256": "e96037c88fbbcf5df1a1c311e313b52523b20544291b1d78d29366fa52f63e8f",
       "kind": "gallery",
       "width": 640,
       "height": 400,
-      "caption": "Gameplay after the catch sequence, 320x200 live capture scaled 2x nearest-neighbour by capture_region.",
+      "caption": "Gameplay after the catch and first miss, with CATCHES 01/08 and MISSES 01/03, 320x200 live capture scaled 2x nearest-neighbour by capture_region.",
       "generatingTools": [
         "build",
         "run",

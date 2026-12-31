@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "title",
   "png": "title.png",
-  "sha256": "6fb2e4ef157ba16b69eb61b0fd183c415e5e6ddf5c382d321f6dc74be15a90a3",
+  "sha256": "7186c827007d37d73c7eed5dcbe2614880c3d0112ef8a1b9f986f4d0bad95797",
   "width": 320,
   "height": 200,
   "region": {
@@ -13,9 +13,10 @@
   },
   "machine": "c64",
   "videoStandard": "PAL",
+  "cropMode": "standard",
   "createdWithBuild": {
-    "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-    "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153"
+    "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+    "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4"
   },
   "tolerance": {
     "channelDelta": 0,
@@ -23,6 +24,6 @@
     "maxPercent": 0
   },
   "masks": [],
-  "approvedAt": "2026-12-16T12:56:07.051Z",
+  "approvedAt": "2026-12-31T11:39:46.346Z",
   "approvedBy": "local"
 }

@@ -108,8 +108,8 @@ describe('standalone commodore-mcp identity', () => {
     const readme = readFileSync(join(ROOT, 'README.md'), 'utf8')
     const manual = readFileSync(join(ROOT, 'MANUAL.md'), 'utf8')
 
-    expect(readme.startsWith('<!-- SPDX-License-Identifier: GPL-3.0-or-later -->')).toBe(true)
-    expect(readme).toContain('# commodore-mcp')
+    expect(readme.startsWith('# Commodore MCP')).toBe(true)
+    expect(readme).toContain('# Commodore MCP')
     expect(readme).toContain('Commodore MCP')
     expect(readme).toContain('Version 4.0.0 exposes 62 tools')
     expect(readme).toContain('commodore-mcp init')

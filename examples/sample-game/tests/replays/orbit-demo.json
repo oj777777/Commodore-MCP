@@ -1,33 +1,34 @@
 {
   "boundaryLine": 250,
   "build": {
-    "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-    "createdAt": "2026-12-31T06:06:53.610Z",
+    "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+    "createdAt": "2026-12-31T11:39:42.132Z",
     "entryAddress": 2064,
     "entryFile": "main.asm",
-    "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
+    "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
     "loadAddress": 2049,
     "machine": "c64",
-    "payloadLength": 558,
-    "prgBytes": 560,
-    "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
+    "payloadLength": 1186,
+    "prgBytes": 1188,
+    "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
     "schemaVersion": 1,
     "serverVersion": "4.0.0",
     "toolchain": "64tass"
   },
   "checkpoints": [
     {
-      "frame": 92,
+      "frame": 153,
       "memory": [
         {
           "start": 49152,
-          "end": 49158,
-          "sha256": "114dabc2519e749603f1227261017b641ac475ca9d4a1ffaa12ee8176118aea7"
+          "end": 49162,
+          "sha256": "adc223ab9339e909610fc8210c36d8b2252b47e7da212fb00cb7aac203dfd3a2"
         }
       ]
     }
   ],
-  "createdAt": "2026-12-31T06:06:53.610Z",
+  "createdAt": "2026-12-31T11:39:42.132Z",
+  "cropMode": "standard",
   "events": [
     {
       "action": "press",
@@ -49,7 +50,7 @@
     {
       "action": "press",
       "frame": 43,
-      "frames": 9,
+      "frames": 5,
       "mask": 4,
       "port": 2,
       "sequence": 2,
@@ -57,14 +58,31 @@
     },
     {
       "action": "release",
-      "frame": 52,
+      "frame": 48,
       "mask": 0,
       "port": 2,
       "sequence": 3,
       "type": "joystick"
+    },
+    {
+      "action": "press",
+      "frame": 145,
+      "frames": 3,
+      "mask": 16,
+      "port": 2,
+      "sequence": 4,
+      "type": "joystick"
+    },
+    {
+      "action": "release",
+      "frame": 148,
+      "mask": 0,
+      "port": 2,
+      "sequence": 5,
+      "type": "joystick"
     }
   ],
-  "frames": 92,
+  "frames": 153,
   "id": "orbit-demo",
   "machine": "c64",
   "name": "Orbit Scoop demo",

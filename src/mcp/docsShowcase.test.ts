@@ -139,17 +139,24 @@ describe('README showcase, docs assets and manual', () => {
     }
   })
 
-  test('standalone README follows the showcase structure with honest links and badges', () => {
+  test('standalone README opens with the public Commodore MCP presentation and honest links', () => {
     if (!standalone) return
     const readme = readFileSync(README, 'utf8')
-    expect(readme.startsWith('<!-- SPDX-License-Identifier: GPL-3.0-or-later -->')).toBe(true)
-    expect(readme).toContain(
-      `# commodore-mcp\n\nA headless [Model Context Protocol](https://modelcontextprotocol.io) server for Commodore. Version ${VERSION} exposes 62 tools`
-    )
+    expect(
+      readme.startsWith(
+        [
+          '# Commodore MCP',
+          '',
+          '**Build a C64 program. Replay the bug. Check the fix on the same frame.**',
+          '',
+          'Commodore MCP connects an MCP client to 64tass and the VICE emulator. Assemble a program, stop at a label, inspect memory, or replay joystick input frame by frame. Save a screenshot baseline or turn the session into a regression test you can run again after the next change.'
+        ].join('\n')
+      )
+    ).toBe(true)
     expect(readme).not.toContain('{{version}}')
     expect(readme).not.toContain('45 tools')
     expect(readme).not.toContain(`npx ${['commodore', 'studio', 'mcp'].join('-')}`)
-    expect(readme.toLowerCase()).toContain('not published to npm')
+    expect(readme.toLowerCase()).toContain('not published')
 
     expect(readme).toContain('actions/workflows/ci.yml/badge.svg')
     expect(readme).toContain('img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass')
@@ -157,38 +164,55 @@ describe('README showcase, docs assets and manual', () => {
     expect(readme).toContain('img.shields.io/badge/node-%3E%3D22.22.2')
     expect(readme).toContain('img.shields.io/badge/license-GPL--3.0--or-later')
 
+    const hero = readme.indexOf('docs/assets/hero/orbit-scoop-demo.gif')
+    const quickStart = readme.indexOf('## Try it')
+    const firstJob = readme.indexOf('## Debug a program')
+    expect(hero).toBeGreaterThan(0)
+    expect(quickStart).toBeGreaterThan(hero)
+    expect(firstJob).toBeGreaterThan(quickStart)
+    expect(
+      readme.indexOf('git clone https://github.com/oj777777/Commodore-MCP.git')
+    ).toBeGreaterThan(quickStart)
+    expect(readme).toContain('commodore-mcp init ~/projects/hello-c64 --yes --smoke')
+    expect(readme).toContain('commodore-mcp doctor --project ~/projects/hello-c64 --smoke')
+
     for (const heading of [
-      '## What it does',
-      '## Quick start',
-      '## Gallery',
-      '## Architecture',
-      '## Sample project and tests',
-      '## Verification',
+      '## Try it',
+      '## Debug a program',
+      '## Replay a bug',
+      '## Catch a regression',
+      '## Orbit Scoop sample',
+      '## Gallery and architecture',
+      '## Verification and current status',
       '## Documentation'
     ]) {
       expect(readme, heading).toContain(heading)
     }
     expect(readme).toContain('deterministic')
+    expect(readme).toContain(`Version ${VERSION} exposes 62 tools`)
     expect(readme).toContain('BuildIdentity')
-    expect(readme).toContain('C64 is first-class')
-    for (const machine of ['C128', 'VIC-20', 'PET', 'Plus4']) {
-      expect(readme).toContain(machine)
-    }
+    expect(readme.replace(/\s+/g, ' ').toLowerCase()).toContain('read-only by default')
+    expect(readme).not.toContain('| `--full`')
+    expect(readme).not.toContain('49843503736')
+    expect(readme).not.toContain('52947589528')
     for (const tool of [
-      'gameplay_test',
-      'frame_budget',
+      'breakpoint',
+      'memory_read',
+      'joystick_input',
       'input_replay',
-      'raster_heatmap',
-      'sprite_conflicts',
-      'sid_analyzer',
+      'frame_advance',
       'visual_regression',
+      'gameplay_test',
       'performance_regression',
-      'keyboard_matrix',
-      'test_report'
+      'test_report',
+      'run_frames',
+      'snapshot_fork',
+      'memory_checksum'
     ]) {
-      expect(readme).toContain(tool)
+      expect(readme, tool).toContain(tool)
     }
-    expect(readme).toMatch(/supported: ?false/)
+    expect(readme).toMatch(/0 failures|zero-failure/)
+    expect(readme.toLowerCase()).toContain('without warnings')
     expect(readme).toContain('init')
     expect(readme).toContain('doctor')
     expect(readme).toContain('"mcpServers"')
@@ -209,10 +233,12 @@ describe('README showcase, docs assets and manual', () => {
     expect(readme).toContain('.mjs')
     expect(readme).toContain('MANUAL.md')
     expect(readme).toContain('docs/verification.md')
-    expect(readme).toContain('docs/spikes/keyboard-matrix-vice39.md')
+    expect(readme).toContain('docs/migration-v4.md')
+    expect(readme).toContain('docs/development-workflow.md')
     expect(readme).toContain('https://github.com/oj777777/Commodore-MCP')
-    expect(readme).toContain('https://github.com/oj777777/Commodore-MCP/actions/runs/49843503736')
-    expect(readme).toContain('17022430322')
+    expect(readme).toContain('toolchain-v3.9')
+    expect(readme).toContain('macOS arm64')
+    expect(readme).toContain('docs/spikes/keyboard-matrix-vice39.md')
     expect(readme.replace(/\s+/g, ' ')).not.toMatch(/not yet (?:been )?pushed|not pushed yet/i)
 
     for (const link of markdownLinks(readme)) {
@@ -263,6 +289,7 @@ describe('README showcase, docs assets and manual', () => {
 
   test('manual documents the sample workflow and honest limitations in both layouts', () => {
     const manual = readFileSync(MANUAL, 'utf8')
+    expect(manual).toContain('# Commodore MCP — user manual')
     expect(manual).toContain(`Version ${VERSION} ships **62 tools**`)
     expect(manual).not.toContain('{{version}}')
     for (const snippet of [
@@ -275,10 +302,31 @@ describe('README showcase, docs assets and manual', () => {
       'capture-showcase.mjs',
       'run-sample.mjs',
       'keyboard_matrix',
-      'skipped'
+      'skipped',
+      'CATCHES 02/08',
+      'MISSES 01/03',
+      '0 failures',
+      'without warnings',
+      'toolchain-v3.9',
+      'darwin-arm64',
+      'Linux x64'
     ]) {
       expect(manual, snippet).toContain(snippet)
     }
+    for (const machine of ['C64', 'C128', 'VIC-20', 'PET', 'Plus4']) {
+      expect(manual).toContain(machine)
+    }
+    for (const flag of [
+      '--read-only',
+      '--project-write',
+      '--emulator-control',
+      '--full',
+      '--agent'
+    ]) {
+      expect(manual).toContain(flag)
+    }
+    expect(manual).toContain('entryResolved: false')
+    expect(manual).toContain('r pc=<addr>')
   })
 
   test('v4 documentation links migration, development workflow and sample report from their required locations', () => {
@@ -321,6 +369,14 @@ describe('README showcase, docs assets and manual', () => {
     expect(doc).toContain('49843503736')
     expect(doc).toContain('17022430322')
     expect(doc).toContain('bbf5d7b')
+    expect(doc).toContain('https://github.com/oj777777/Commodore-MCP/actions/runs/52947589528')
+    expect(doc).toContain('52947589528')
+    expect(doc).toContain('1243')
+    expect(doc).toContain('1232')
+    expect(doc).toContain('toolchain-v3.9')
+    expect(doc).toContain('macOS arm64')
+    expect(doc).toContain('0 failures')
+    expect(doc.toLowerCase()).toContain('without warnings')
     expect(doc).toMatch(/github\.com\/oj777777\/Commodore-MCP\/actions\/runs\/\d+/)
     expect(doc).not.toContain('TBD')
     expect(doc).not.toContain('.superpowers')

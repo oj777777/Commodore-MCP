@@ -1,10 +1,12 @@
 # Commodore MCP — v4.0 Reliability, Scale & Game-Workbench Roadmap
 
-> Status: implementation-ready roadmap; all contracts frozen for the implementation plan.
+> Status: historical implementation roadmap (implemented in 4.0.0); contracts below are kept for audit.
 > Revision: 3 (2026-12-29) — resolved every technical, coverage and plan-readiness finding.
 > Target release: **4.0.0** (single release train; all phases below ship in it)
 > Baseline: Commodore MCP **3.0.0**, 55 tools, CI green
-> Sources (recorded requirement packs):
+> Current user documentation: [`MANUAL.md`](../MANUAL.md), [`migration-v4.md`](migration-v4.md), [`verification.md`](verification.md)
+> Sources (historical planning inputs, not shipped files):
+>
 > - `MCP_UPDATE_PACK.md`
 > - `MCP_ISSUES.md` (MCP-001..MCP-019)
 > - `MCP_ENHANCEMENTS.md` (ENH-001..ENH-007)

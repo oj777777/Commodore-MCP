@@ -1587,29 +1587,40 @@ describe('documentation', () => {
     expect(manual).not.toContain('not accepted yet')
   })
 
-  test('README guidance covers v2/v3 tools, flags, artifact paths and text-monitor limits', () => {
+  test('README stays presentation-focused while the manual carries full tool, flag, artifact and text-monitor reference', () => {
     const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8')
+    const manualPath = existsSync(join(process.cwd(), 'MANUAL.md'))
+      ? join(process.cwd(), 'MANUAL.md')
+      : join(process.cwd(), 'docs', 'mcp-manual.md')
+    const manual = readFileSync(manualPath, 'utf8')
 
+    expect(readme).toContain('Commodore MCP')
     expect(readme).toContain('Version 4.0.0 exposes 62 tools')
     expect(readme).not.toContain('Version 2.0')
     expect(readme).not.toContain('45 tools')
     expect(readme).not.toContain('45-tool')
     expect(readme).toContain('62')
+    expect(readme).toContain('VICE 3.9')
+    expect(readme).toContain('--agent')
+    expect(readme).toMatch(/docs\/mcp-manual\.md|MANUAL\.md/)
+    expect(readme).toContain('docs/assets/hero/orbit-scoop-demo.gif')
+    expect(readme).toContain('Orbit Scoop')
+
+    expect(manual).toContain('Version 4.0.0 ships **62 tools**')
     for (const name of [...V3_TOOL_NAMES, ...V4_TOOL_NAMES]) {
-      expect(readme, name).toContain(name)
+      expect(manual, name).toContain(name)
     }
     for (const directory of ['builds/', 'replays/', 'reports/', 'benchmarks/']) {
-      expect(readme, directory).toContain(directory)
+      expect(manual, directory).toContain(directory)
     }
-    expect(readme).toContain('VICE 3.9')
-    expect(readme).toContain('batch_execute')
-    expect(readme).toContain('--agent')
-    expect(readme).toContain('--artifact-dir')
-    expect(readme).toContain('~/.cache/commodore-mcp')
-    expect(readme).toMatch(/docs\/mcp-manual\.md|MANUAL\.md/)
-    expect(readme).toContain('r pc=<addr>')
-    expect(readme).toContain('entryResolved: false')
-    expect(readme).toMatch(/--emulator-control[^\n]*CPU profiling/)
+    expect(manual).toContain('VICE 3.9')
+    expect(manual).toContain('batch_execute')
+    expect(manual).toContain('--agent')
+    expect(manual).toContain('--artifact-dir')
+    expect(manual).toContain('~/.cache/commodore-mcp')
+    expect(manual).toContain('r pc=<addr>')
+    expect(manual).toContain('entryResolved: false')
+    expect(manual).toMatch(/--emulator-control[^\n]*CPU profiling/)
   })
 })
 

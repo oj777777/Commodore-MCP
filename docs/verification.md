@@ -1,55 +1,73 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-# Verification and CI notes (commodore-mcp 4.0.0)
+# Verification and CI notes (Commodore MCP 4.0.0)
 
 This document records the verification actually performed for Commodore MCP
 4.0.0, the pinned real-VICE toolchain, measured versus projected performance
 figures, coverage denominators, and the GitHub Actions gates defined for it.
 The normative upgrade guide is [`migration-v4.md`](migration-v4.md); the
 verification/review workflow is in
-[`development-workflow.md`](development-workflow.md). It
-also preserves the historical 3.0.0 published verification record separately;
-historical results are not presented as 4.0.0 CI runs.
+[`development-workflow.md`](development-workflow.md). It separates local
+pre-release results, current standalone CI observations, the tags/releases and
+npm availability observed on 2026-12-31, and the historical 3.0.0 published
+verification record. Historical or current-main results are not presented as a
+4.0.0 tag run.
 
 ## Current 4.0.0 verification state
 
 - The MCP product version is `4.0.0` (root `VERSION` and generated
   `src/mcp/version.ts`) with exactly **62 tools** and a **28-tool**
   `batch_execute` allowlist.
-- The npm package is **still unpublished**; the README badge remains
-  `npm%20version-4.0.0%20%28unpublished%29`, no `npx` command is claimed, and
-  no 4.0.0 tag or npm publish has been performed.
-- Pre-release local gates run on Ubuntu Linux x64 (Node.js v22.23.4, npm 10.9.9,
-  TypeScript 5.9.3, Vitest 5.0.5, system `x64sc (VICE 3.9)` and 64tass
-  `V1.60.3243`). The Task 37 baseline full sequential gate at commit `9a1f586`
-  passed `REQUIRE_VICE=1 npm run verify`: 257 test files passed / 1 skipped
-  (258), 5375 tests passed / 12 skipped (5387), with real VICE 3.9 proof
-  markers and zero `FAIL`/unhandled errors. The skipped tests are the known
-  non-required baseline set (optional network/key, long-VICE-gated definitions
-  not executed in the regular gate, and platform-guarded tests).
-- Task 38 pre-release checks cover the docs/migration sweep, CI/release
-  templates, zero-skip checker, sample v2/report and full standalone
-  verification. On this host: targeted/affected suite **10 files / 137 tests
-  passed** (`task-38-fix-green-vitest.log`); real-VICE sample v2 + V4A/V4B risk
-  tests **4 files / 21 tests passed, 0 skipped** (78.54 s; V4A fix-round
-  rerun 1 file / 4 tests passed in 22.75 s, `task-38-fix-real-vice.log`);
-  `version:check` 4.0.0, typecheck, lint (`scripts/lint-mcp.mjs` over 488
-  files), docs cross-reference checks all passed.
-  The standalone full gate (`REQUIRE_VICE=1 npm run verify` with JUnit/JSON
-  output) passed: **52 test files passed, 1232 tests passed, 0 skipped
-  (121.09 s)**; the zero-skip checker confirmed **9 required real-VICE files /
-  34 required tests / 0 skipped required / 0 allowed baseline skips**
-  (strings/comments ignored in discovery; unique identities normalized across
-  JUnit/JSON so reporters are not double-counted); standalone docs links checked
-  **39 links / 0 broken**; `npm pack --dry-run --json --ignore-scripts`
-  produced `commodore-mcp-4.0.0.tgz` (326 files, no required file missing);
-  stdio `initialize` reported `serverInfo.version: 4.0.0` and `--full`
-  `tools/list` returned exactly 62 tools. The fix round restored sample export
-  success-path coverage (stale/nested target replacement), made checker
-  discovery lexical (ignoring fixture strings/comments) with unique counts,
-  and corrected V4A/V4B measurement attribution. The full standalone gate
-  reran green on the reviewed Task 38 commit; no future CI run URL is invented
-  here.
+- **Package/release availability (checked 2026-12-31):** the npm package
+  `commodore-mcp` is **still unpublished** — `npm view commodore-mcp version`
+  returned HTTP 404 (`E404 Not found`) — so the README badge remains
+  `npm%20version-4.0.0%20%28unpublished%29` and no `npx` command is claimed.
+  There is **no `v4.0.0` tag and no 4.0.0 GitHub release**; the only published
+  release is `toolchain-v3.9` (tag `toolchain-v3.9`). No npm publish or v4 tag
+  has been performed.
+- **Current standalone CI observation (checked 2026-12-31):** the latest
+  completed standalone `main` push run
+  [52947589528](https://github.com/oj777777/Commodore-MCP/actions/runs/52947589528)
+  (commit `121c2ce`, 2026-12-31) succeeded in both the `verify (ubuntu-latest)`
+  job and the pinned `real VICE 3.9 (Linux)` job; the nightly job was skipped as
+  designed. Its uploaded `real-vice-results` artifact (ID `18321494868`)
+  contained JUnit/JSON reports with **53 test files / 1243 tests passed, 0
+  failed, 0 skipped** and a sample report run with `summary: { total: 4, pass:
+  2, fail: 0, warn: 2 }`. That run is on standalone main and includes standalone
+  follow-up commits after the original separation point; it is reported as
+  current standalone CI evidence, not as a v4.0.0 release-tag run or a run of
+  this documentation working tree. The earlier completed run
+  [52937788559](https://github.com/oj777777/Commodore-MCP/actions/runs/52937788559)
+  (commit `e9a709f`) also succeeded and reported 52 files / 1232 tests, 0
+  failures, 0 skips.
+- **Warnings are not failures, and 0 failures is not warning-free:** the
+  current sample report summary has 2 `warn` results alongside 2 passes and 0
+  failures. The `warn` count is the number of results carrying at least one
+  warning (gameplay startup barrier and inline image-cap; performance
+  geometry/profile warnings), so "0 failures" does **not** mean "all checks
+  passed without warnings."
+- **Local pre-release gates** on Ubuntu Linux x64 (Node.js v22.23.4, npm 10.9.9,
+  TypeScript 5.9.3, Vitest 5.0.5, `x64sc (VICE 3.9)` and 64tass `V1.60.3243`)
+  ran the standalone full gate (`REQUIRE_VICE=1 npm run verify` with JUnit/JSON
+  output): **52 test files passed, 1232 tests passed, 0 skipped** at the
+  pre-release separation record; the zero-skip checker confirmed **9 required
+  real-VICE files / 34 required tests / 0 skipped required / 0 allowed baseline
+  skips** (strings/comments ignored in discovery; unique identities normalized
+  across JUnit/JSON so reporters are not double-counted); standalone docs links
+  checked **39 links / 0 broken**; `npm pack --dry-run --json --ignore-scripts`
+  produced `commodore-mcp-4.0.0.tgz` (no required file missing); stdio
+  `initialize` reported `serverInfo.version: 4.0.0` and `--full`
+  `tools/list` returned exactly 62 tools. Those 52-file/1232-test counts are the
+  historical pre-release separation record, not current CI counts. For the
+  Orbit Scoop sample and docs update, the local standalone gate
+  (`REQUIRE_VICE=1 npm run verify` with JUnit/JSON output) passed **53 test
+  files / 1243 tests, 0 failed, 0 skipped**; the zero-skip checker confirmed
+  **9 required real-VICE files / 35 required tests / 0 skipped required / 0
+  allowed baseline skips**; `npm pack --dry-run --json --ignore-scripts`
+  produced `commodore-mcp-4.0.0.tgz` (**332 files**, no required file missing);
+  and `node bin/commodore-mcp.cjs --version` printed `4.0.0`. The observed
+  standalone-main CI run `52947589528` is recorded above. No future CI run URL
+  is invented here.
 
 ## Local pre-release environment
 
@@ -162,14 +180,19 @@ Sample report identity ruling: the committed bundle fixes the outer run id
 `hostDurationMs` and temporary host evidence paths (for example `/tmp/...`)
 remain volatile per the report visibility policy (roadmap §2.2/§5.4.5) and are
 not scrubbed. Tests assert deterministic identity, results and asset hashes
-rather than byte-identical JSON across host runs. Sample fixture build metadata
-is normalized coherently to the v4 sample build timestamp
-`2026-12-31T06:06:53.610Z` and serverVersion `4.0.0`: replay top-level
-`createdAt`/`serverVersion` and nested build metadata, benchmark build and
-top-level `createdAt`, and report nested input_replay/baseline build metadata
-all carry that timestamp/version; historical visual baseline `approvedAt`
-remains `2026-12-16T12:56:07.051Z` and pinned PRG/visual/replay/benchmark
-content hashes are unchanged (no stale sample build `3.0.0` metadata).
+rather than byte-identical JSON across host runs. The current sample fixture
+build metadata carries the v4 sample build timestamp
+`2026-12-31T11:39:42.132Z` and serverVersion `4.0.0` (build
+`967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c`, PRG SHA-256
+`fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4`): replay
+top-level `createdAt`/`serverVersion` and nested build metadata, benchmark
+build and top-level `createdAt`, and report nested build metadata all carry
+that timestamp/version; the visual baseline `approvedAt` is
+`2026-12-31T11:39:46.346Z`, and scenario/replay/visual/benchmark/report artifact
+hashes are regenerated together for the redesigned 95-step Orbit Scoop sample.
+The report summary remains `{ total: 4, pass: 2, fail: 0, warn: 2 }`; gameplay
+carries startup-barrier and inline image-cap warnings, and performance carries
+geometry/profile warnings.
 
 ## Coverage denominators and honest limits
 
@@ -223,16 +246,18 @@ audit; it is **not** a 4.0.0 CI run.
   `visual_regression compare` 0/64000 changed pixels,
   `performance_regression compare` 0 regressions, `test_report finish` 4
   results (3 pass, 0 fail, 1 warn from documented performance warnings). The
-  4.0.0 sample adds `schemaVersion:2` ready/repeat/memoryHash (13/13 leaf
-  steps) and records the isolated startup-barrier warning in addition to the
-  performance warnings.
+  current 4.0.0 sample adds `schemaVersion:2` ready/repeat/memoryHash
+  coverage (95/95 leaf steps covering catch, miss, win, loss and restart) and
+  records its gameplay warnings (startup barrier and inline image cap) in
+  addition to the performance warnings.
 - The npm package remains **unpublished**; the badge remains `unpublished`,
-  and no `npx` command is claimed. The historical registry query for the old
-  unscoped package name returned HTTP 404 (`{"error":"Not found"}`) on
-  2026-12-16, so the unscoped name was unclaimed; publication still requires the
-  tag-driven release workflow and an `NPM_TOKEN` credential. If the name becomes
-  unavailable at publish time, use a scoped fallback and update the README
-  install command, badge and release workflow together.
+  and no `npx` command is claimed. The registry query
+  `https://registry.npmjs.org/commodore-mcp` / `npm view commodore-mcp version`
+  returned HTTP 404 (`E404 Not found`) on 2026-12-31, so the unscoped name is
+  still unclaimed; publication still requires the tag-driven release workflow
+  and an `NPM_TOKEN` credential. If the name becomes unavailable at publish
+  time, use a scoped fallback and update the README install command, badge and
+  release workflow together.
 - The historical 3.0.0 verification doc noted full local 3.0.0 runs at
   `a070063`/`af03853` with 205 files passed / 1 skipped (206), 4025 tests
   passed / 11 skipped (4036), and standalone 42 files / 961 tests; those counts
@@ -260,7 +285,10 @@ The standalone `ci.yml` defines:
   1e6-frame max soak, 500-trial `snapshot_fork` scaling with measured versus
   projected labels, long `sid_compare` and 50-cold wait/framing stress.
 - The historical green run `49843503736` above was produced by the 3.0.0
-  workflow; no 4.0.0 CI run URL is claimed before push.
+  workflow and is not a 4.0.0 run. The current standalone-main run
+  `52947589528` (2026-12-31, commit `121c2ce`) is recorded above with its
+  counts; no completed 4.0.0 tag run is claimed, and any in-progress run is not
+  described as green.
 
 ## Release workflow (`release.yml`)
 
@@ -275,7 +303,22 @@ The standalone `ci.yml` defines:
   `THIRD_PARTY_NOTICES.md`, sample and new v4 source); provenance-gated npm
   publish requiring `NPM_TOKEN`; GitHub release; and clean-container smoke.
   No workflow executes npm publish/tag in this task; templates define
-  tag-triggered release behavior only, and the package is not published.
+  tag-triggered release behavior only, and the package is not published. The
+  repository currently has only the `toolchain-v3.9` tag and release (assets
+  below), not a `v4.0.0` tag or release.
+
+## `toolchain-v3.9` release assets
+
+Checked 2026-12-31 via the GitHub releases API: the only release is
+`toolchain-v3.9`, with eight assets: the current
+`commodore-mcp-toolchain-3.9-linux-x64.tar.gz` and
+`commodore-mcp-toolchain-3.9-darwin-arm64.tar.gz` archives plus their `.sha256`
+files, and matching legacy-named alias archives plus `.sha256` files. The
+standalone `toolchain install` implementation requests the `commodore-mcp-*`
+names and verifies the adjacent `.sha256`; the Linux x64 and macOS arm64
+archives are both published. The release title may still show only Linux x64,
+so the title/body should be updated manually when convenient. No 4.0.0
+standalone release exists.
 
 ## Windows portability and reliability rulings
 

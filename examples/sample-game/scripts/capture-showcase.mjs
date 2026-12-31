@@ -382,10 +382,13 @@ async function main() {
     await captureSequence({ count: 20, everyFrames: 2 }, 'first star falls and is caught')
     await client.callTool('joystick_input', { port: 2, action: 'set', left: true })
     joystickCalls.push('joystick_input set left')
-    await captureSequence({ count: 10, everyFrames: 1 }, 'player moves left one column per frame')
+    await captureSequence({ count: 6, everyFrames: 1 }, 'player moves left one column per frame')
     await client.callTool('joystick_input', { port: 2, action: 'release' })
     joystickCalls.push('joystick_input release')
-    await captureSequence({ count: 18, everyFrames: 2 }, 'second star falls and score updates')
+    await captureSequence(
+      { count: 8, everyFrames: 4 },
+      'second star is missed and the HUD shows one catch and one miss'
+    )
 
     const gameplayCapture = await client.callTool('capture_region', {
       x: 0,
@@ -395,6 +398,11 @@ async function main() {
       scale: 2
     })
     const gameplay2x = decodeImageBlock(gameplayCapture.imageBlock)
+
+    await captureSequence(
+      { count: 20, everyFrames: 4 },
+      'three misses end the round and show the YOU LOSE result screen'
+    )
 
     const upscaledFrames = upscaleFramesForGif(frames)
     const titleFrames = Array.from({ length: 6 }, () => title2x)
@@ -437,7 +445,7 @@ async function main() {
           height: 400,
           frames: gifFrames.length,
           caption:
-            'Real VICE frames of Orbit Scoop: title screen, fire starts the round, the star falls, the collector moves left and catches it.',
+            'Real VICE frames of Orbit Scoop: title screen, fire starts the round, the collector catches one star, steers left, misses three stars and reaches the YOU LOSE result screen with CATCHES 01/08 and MISSES 03/03.',
           generatingTools: [
             'build',
             'run',
@@ -461,7 +469,7 @@ async function main() {
           width: 640,
           height: 400,
           caption:
-            'Gameplay after the catch sequence, 320x200 live capture scaled 2x nearest-neighbour by capture_region.',
+            'Gameplay after the catch and first miss, with CATCHES 01/08 and MISSES 01/03, 320x200 live capture scaled 2x nearest-neighbour by capture_region.',
           generatingTools: [
             'build',
             'run',

@@ -36,8 +36,12 @@ import type { McpToolContext, McpToolDef } from './tools/types'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const SAMPLE = join(ROOT, 'examples', 'sample-game')
-const SAMPLE_BUILD_CREATED_AT = '2026-12-31T06:06:53.610Z'
-const SAMPLE_VISUAL_APPROVED_AT = '2026-12-16T12:56:07.051Z'
+const SAMPLE_BUILD_CREATED_AT = '2026-12-31T11:39:42.132Z'
+const SAMPLE_VISUAL_APPROVED_AT = '2026-12-31T11:39:46.346Z'
+const SAMPLE_BUILD_ID = '967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c'
+const SAMPLE_PRG_SHA256 = 'fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4'
+const SAMPLE_VISUAL_SHA256 = '7186c827007d37d73c7eed5dcbe2614880c3d0112ef8a1b9f986f4d0bad95797'
+const SAMPLE_MEMORY_HASH = '871ddb3e01eab5d83da50127571cf1a7e91c307dfa227c0167b21482f7e38a1b'
 const hasRealVice = await requireViceWhenDemanded()
 const tempDirs: string[] = []
 
@@ -146,10 +150,16 @@ describe('sample project manifests and artifacts', () => {
       op: 'assert',
       assertion: {
         kind: 'memoryHash',
-        expected: '114dabc2519e749603f1227261017b641ac475ca9d4a1ffaa12ee8176118aea7'
+        address: 49152,
+        length: 11,
+        expected: SAMPLE_MEMORY_HASH
       }
     })
     expect(JSON.stringify(raw)).toContain('"screenText"')
+    expect(JSON.stringify(raw)).toContain('CATCHES 02/08')
+    expect(JSON.stringify(raw)).toContain('MISSES 01/03')
+    expect(JSON.stringify(raw)).toContain('YOU WIN')
+    expect(JSON.stringify(raw)).toContain('YOU LOSE')
     const compiled = compileGameplayScenario({
       scenario: raw,
       schemaVersion: 2,
@@ -157,8 +167,8 @@ describe('sample project manifests and artifacts', () => {
     })
     expect(compiled.schemaVersion).toBe(2)
     expect(compiled.ready).toMatchObject({ frames: 5 })
-    expect(compiled.compiledSteps).toBe(13)
-    expect(compiled.steps).toHaveLength(13)
+    expect(compiled.compiledSteps).toBe(95)
+    expect(compiled.steps).toHaveLength(95)
   })
 
   test('replay, visual baseline and pinned performance baseline share one verified build', () => {
@@ -173,12 +183,12 @@ describe('sample project manifests and artifacts', () => {
     expect(replay.createdAt).toBe(SAMPLE_BUILD_CREATED_AT)
     expect(replay.build.serverVersion).toBe(SERVER_VERSION)
     expect(replay.build.createdAt).toBe(SAMPLE_BUILD_CREATED_AT)
-    expect(replay.frames).toBeGreaterThanOrEqual(90)
-    expect(replay.events).toHaveLength(4)
+    expect(replay.frames).toBe(153)
+    expect(replay.events).toHaveLength(6)
     expect(replay.events.every((event) => event.type === 'joystick')).toBe(true)
     expect(replay.checkpoints).toHaveLength(1)
     expect(replay.checkpoints[0]).toMatchObject({ frame: replay.frames })
-    expect(replay.checkpoints[0]?.memory?.[0]).toMatchObject({ start: 49152, end: 49158 })
+    expect(replay.checkpoints[0]?.memory?.[0]).toMatchObject({ start: 49152, end: 49162 })
     expect(replay.checkpoints[0]?.memory?.[0]?.sha256).toMatch(/^[0-9a-f]{64}$/)
 
     const visualDir = join(SAMPLE, 'tests', 'visual')
@@ -194,6 +204,7 @@ describe('sample project manifests and artifacts', () => {
       height: 200,
       machine: 'c64',
       videoStandard: 'PAL',
+      cropMode: 'standard',
       createdWithBuild: {
         buildId: replay.build.buildId,
         prgSha256: replay.build.prgSha256
@@ -235,20 +246,16 @@ describe('sample project manifests and artifacts', () => {
     const pinned = readFileSync(pinnedPath)
     expect(pinned.length).toBe(benchmark.pinnedPrg.bytes)
     expect(sha256(pinned)).toBe(benchmark.pinnedPrg.sha256)
-    expect(benchmark.pinnedPrg.sha256).toBe(
-      '207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153'
-    )
+    expect(benchmark.pinnedPrg.sha256).toBe(SAMPLE_PRG_SHA256)
     expect(baselinePng.length).toBeGreaterThan(0)
-    expect(sha256(baselinePng)).toBe(
-      '6fb2e4ef157ba16b69eb61b0fd183c415e5e6ddf5c382d321f6dc74be15a90a3'
-    )
+    expect(sha256(baselinePng)).toBe(SAMPLE_VISUAL_SHA256)
     const rawReplay = readJson<Record<string, unknown>>(
       join(SAMPLE, 'tests', 'replays', 'orbit-demo.json')
     )
-    expect(rawReplay.cropMode).toBeUndefined()
+    expect(rawReplay.cropMode).toBe('standard')
     expect(rawReplay.build).toMatchObject({
-      buildId: 'a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750',
-      prgSha256: '207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153',
+      buildId: SAMPLE_BUILD_ID,
+      prgSha256: SAMPLE_PRG_SHA256,
       createdAt: SAMPLE_BUILD_CREATED_AT,
       serverVersion: SERVER_VERSION
     })
@@ -353,7 +360,7 @@ describe('sample project manifests and artifacts', () => {
     expect(html).not.toContain('2026-12-16T12:56:12.825Z')
     expect(html).not.toContain('3.0.0')
 
-    expect(manifest.artifacts.images.length).toBeGreaterThanOrEqual(3)
+    expect(manifest.artifacts.images).toHaveLength(7)
     for (const image of manifest.artifacts.images) {
       expect(image.embedded).toBe(true)
       expect(image.omitted).toBe(false)
@@ -562,6 +569,13 @@ describe('sample project manifests and artifacts', () => {
     expect(readme.toLowerCase()).toContain('skipped')
     expect(readme).toContain('capture-showcase.mjs')
     expect(readme).toContain('run-sample.mjs')
+    expect(readme).toContain(
+      'Orbit Scoop is a one-screen C64 star catcher and a working example of automated game testing. Play a round, replay the same inputs, and check what the game stored in memory and drew on screen.'
+    )
+    expect(readme).toContain('CATCHES 02/08')
+    expect(readme).toContain('MISSES 01/03')
+    expect(readme).toContain('95/95')
+    expect(readme).toContain('$c000-$c00a')
     expect(existsSync(join(SAMPLE, 'scripts', 'capture-showcase.mjs'))).toBe(true)
     expect(existsSync(join(SAMPLE, 'scripts', 'run-sample.mjs'))).toBe(true)
     for (const script of ['capture-showcase.mjs', 'run-sample.mjs']) {
@@ -666,12 +680,12 @@ test.skipIf(!hasRealVice)(
         expect(gameplay.build.buildId).toBe(build.buildId)
         expect(gameplay.scenario).toMatchObject({
           schemaVersion: 2,
-          stepsTotal: 13,
-          stepsPassed: 13,
+          stepsTotal: 95,
+          stepsPassed: 95,
           stepsFailed: 0,
           stepsSkipped: 0
         })
-        expect(gameplay.evidence.screenshots.length).toBeGreaterThanOrEqual(2)
+        expect(gameplay.evidence.screenshots).toHaveLength(6)
 
         await harness.call('run', {})
         const visual = await harness.call('visual_regression', {
@@ -699,9 +713,9 @@ test.skipIf(!hasRealVice)(
           ok: true,
           passed: true,
           target: 'isolated',
-          framesRequested: 92,
-          framesAdvanced: 92,
-          eventsApplied: 4,
+          framesRequested: 153,
+          framesAdvanced: 153,
+          eventsApplied: 6,
           checkpointsChecked: 1,
           mismatches: []
         })
@@ -756,7 +770,7 @@ test.skipIf(!hasRealVice)(
         expect(resultsByTool.get('visual_regression')?.warnings).toEqual([])
         expect(resultsByTool.get('input_replay')?.warnings).toEqual([])
         const exportedAssets = walk(join(projectDir, 'reports', runId, 'assets'))
-        expect(exportedAssets.length).toBeGreaterThanOrEqual(3)
+        expect(exportedAssets).toHaveLength(7)
       } finally {
         await harness.close()
       }

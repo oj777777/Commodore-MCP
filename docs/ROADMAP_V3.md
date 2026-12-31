@@ -1,7 +1,7 @@
 # Commodore MCP — v2.1 Hardening & v3.0 Upgrade Roadmap
 
-> **Status:** revised design draft after auditing the v2 implementation and the first roadmap draft  
-> **Baseline:** standalone `commodore-mcp` main at `aae8d4e` (Commodore MCP v2 surface, 45 tools, 22 test files / 466 tests)  
+> **Status:** historical design/implementation roadmap (shipped as 3.0.0); retained for audit. Current user docs are [`MANUAL.md`](../MANUAL.md), [`migration-v4.md`](migration-v4.md) and [`verification.md`](verification.md); current public presentation uses the Commodore MCP README.
+> **Baseline:** standalone `commodore-mcp` main at `aae8d4e` (Commodore MCP v2 surface, 45 tools, 22 test files / 466 tests)
 > **Scope:** standalone `commodore-mcp` package (`src/core/main/...` and `src/core/shared/...`). Historical reconciliation notes below are retained as project history.
 
 ---
@@ -72,7 +72,7 @@ Then v3.0 adds ten testing/analysis tools—`gameplay_test`, `frame_budget`, `in
   - `ViceSession.start` uses monitor-load + READY/SYS for C64 PRGs with `breakpointAddr` **or** `runAddress`, avoiding a race with VICE `-autostart`.
   - `McpSession.buildDeps().startVice` wraps `control.resetEpoch()` in `withResume`, because the text-monitor stopwatch reset halts the CPU; otherwise `run()` leaves the CPU stopped even though it reports progress.
   - `run.integration.test.ts` proves the `runAddress` path writes a marker in real VICE.
-- **README heading patch (standalone commit `4990c4b`):** heading `# commodore-mcp`, intro “A headless Model Context Protocol server for Commodore.” Documentation tests pin this standalone identity.
+- **README heading patch (historical standalone commit `4990c4b`):** the v3 baseline used heading `# commodore-mcp` and intro “A headless Model Context Protocol server for Commodore.” Current presentation uses `# Commodore MCP`; this historical note is preserved for the v3 parity record.
 - **Trailing comma/tool descriptions:** the v2 registry was shortened to 45 descriptions ≤200 chars; new tools must obey the same limit and docs tests parse the §9 tables rather than substring-match prose.
 
 ---
@@ -98,7 +98,7 @@ Dependencies: build identity precedes all evidence-bearing tools; version repair
 
 **Retained local fixes:**
 
-- README heading `# commodore-mcp` and intro “A headless Model Context Protocol server for Commodore.”
+- Historical README heading `# commodore-mcp` and intro “A headless Model Context Protocol server for Commodore.” (Current presentation uses `# Commodore MCP`.)
 - C64 `runAddress` monitor-load condition in `src/core/main/vice/session.ts`.
 - `withResume(() => control.resetEpoch())` in `src/mcp/session.ts`.
 - `run.integration.test.ts` and related test expectations.

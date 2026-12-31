@@ -4,8 +4,11 @@
 
 This document records the verification and review workflow used for the
 Commodore MCP v4 work and the lean loop rules that keep changes fast without
-weakening quality. It complements `docs/verification.md` (what was measured)
-and records the task-20 lean-loop update used while the v4 plan was running.
+weakening quality. It complements `docs/verification.md` (what was measured,
+current CI observations and historical evidence) and records the task-20
+lean-loop update used while the v4 plan was running. For user-facing upgrade
+actions see `docs/migration-v4.md`; for the full tool reference see
+`MANUAL.md`.
 
 ## Quality invariants
 
@@ -118,4 +121,7 @@ After all tasks, full gates, standalone checks and independent review are green,
 create local release commits (`release: Commodore MCP 4.0.0`) only when
 authorized by the plan. Pushing/merging `main`, creating/pushing tag `v4.0.0`
 and running `npm publish` each require separate explicit user confirmation;
-none is performed implicitly by verification.
+none is performed implicitly by verification. The local 4.0.0 release commit
+exists, but as of 2026-12-31 there is no `v4.0.0` tag or GitHub release and
+`commodore-mcp` remains unpublished on npm; see `docs/verification.md` for the
+checked CI, tag/release and npm state.

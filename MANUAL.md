@@ -55,12 +55,12 @@ capability errors instead of guessing.
 
 ## 2. Requirements
 
-| Requirement  | Details                                                 |
-| ------------ | ------------------------------------------------------- |
-| Node.js      | 22.22.2 or newer (`node --version`)                     |
-| Platform     | Linux x64 for the automatic toolchain download (see §4) |
-| Project file | Every project needs `commodore-studio.json` at its root |
-| Client       | Any MCP client that launches stdio servers              |
+| Requirement  | Details                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| Node.js      | 22.22.2 or newer (`node --version`)                                                                    |
+| Platform     | Linux x64 or macOS arm64 for the automatic toolchain download (see §4); Windows uses a local toolchain |
+| Project file | Every project needs `commodore-studio.json` at its root                                                |
+| Client       | Any MCP client that launches stdio servers                                                             |
 
 The server itself is not published to npm. Install it from a checkout or build
 a local tarball with `npm pack`.
@@ -139,20 +139,25 @@ commodore-mcp toolchain install    # download the pinned build
 commodore-mcp toolchain status     # now reports Source: cache
 ```
 
-`toolchain install` downloads
-`commodore-mcp-toolchain-3.9-linux-x64.tar.gz` from the
+`toolchain install` downloads the pinned
+`commodore-mcp-toolchain-3.9-<platform>-<arch>.tar.gz` archive from the
 `toolchain-v3.9` GitHub release, verifies its SHA-256 digest, rejects unsafe
 archive paths, and extracts it under the cache directory. Nothing is written
 outside that directory.
 
-Current limits:
+Current release assets and limits:
 
-- Linux x64 archives are published today.
-- macOS arm64 can `toolchain install`, and needs the `*-darwin-arm64` archive in
-  the same release.
+- The `toolchain-v3.9` release publishes Linux x64
+  (`commodore-mcp-toolchain-3.9-linux-x64.tar.gz`) and macOS arm64
+  (`commodore-mcp-toolchain-3.9-darwin-arm64.tar.gz`) archives with sibling
+  `.sha256` files; the same release also carries legacy-named alias archives
+  and their `.sha256` files. The installer selects the `commodore-mcp-*`
+  archive for the current platform and architecture and verifies the adjacent
+  `.sha256`.
 - Windows is not supported by the installer; the Windows emulator build does
   not accept the console flags the verifier needs. Point `--toolchain` at a
-  prepared tree or use `PATH`.
+  prepared tree or use `PATH`. Intel macOS is also out of scope for the
+  installer.
 
 If you already have a working VICE 3.6+ and 64tass on `PATH`, you can skip the
 installer entirely. Version 4.0.0 tools are tested against VICE 3.9.
@@ -486,13 +491,13 @@ else is printed to stdout; diagnostics go to stderr with `--verbose`.
 The default is **read-only**: the client can inspect files, build, and read the
 emulator, but cannot modify files or drive it.
 
-| Flag                      | Grants                                                                                                                                                                                                  | Typical use                                      |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| _(none)_ or `--read-only` | read tools only                                                                                                                                                                                         | review, build-only, CI inspection                |
-| `--project-write`         | `file_write`, project snapshot/tool project exports                                                                                                                                                     | let the assistant edit sources                   |
-| `--emulator-control`      | run, start, stop, step, breakpoints, watchpoints, snapshots save, timing/frame/raster control, CPU profiling (`cpu_profile`), `type_text`, `joystick_input`, capture sequences, wait/PAL-NTSC workflows | drive and inspect a program                      |
-| `--full`                  | read + write + emulator-control + emulator-write                                                                                                                                                        | full agent loop                                  |
-| `--agent`                 | read + emulator-control + emulator-write, **never** write                                                                                                                                               | agent debugging convenience without source edits |
+| Flag                      | Grants                                                                                                                       | Typical use                                      |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| _(none)_ or `--read-only` | read tools only                                                                                                              | review, build-only, CI inspection                |
+| `--project-write`         | `file_write` and project exports of snapshots, audio, replays, visual baselines, performance reports and test reports.       | let the assistant edit sources                   |
+| `--emulator-control`      | Run/stop/step/breakpoint, input, CPU profiling, deterministic timing control and emulator-control v3 testing/analysis tools. | drive and inspect a program                      |
+| `--full`                  | Read, project write, emulator control and emulator memory/state writes                                                       | full agent loop                                  |
+| `--agent`                 | Emulator control and emulator writes, **never** project write; combine with `--project-write` to allow source edits          | agent debugging convenience without source edits |
 
 `emulator-write` permission covers `memory_write`, `snapshot_load`,
 `sid_audio_record` and `hot_reload`. It is granted by `--full` or `--agent`.
@@ -5474,17 +5479,22 @@ error otherwise.
 
 ### 11.11 Sample project workflow (Orbit Scoop)
 
-The checked-in sample at `examples/sample-game/` is an original 64tass C64
-game (GPL-3.0-or-later, no third-party code or assets) that demonstrates the
-complete deterministic v4 workflow. Its `commodore-studio.json` sets
+The checked-in sample at `examples/sample-game/` is Orbit Scoop, a one-screen
+C64 star catcher and a working example of automated game testing
+(GPL-3.0-or-later, no third-party code or assets) that demonstrates the
+complete deterministic v4 workflow. Joystick port 2 controls it: fire starts a
+round from the title screen, left/right move the collector, 8 catches win and
+3 misses lose; the HUD shows `CATCHES 02/08` and `MISSES 01/03`, and fire
+restarts from the result screen. Its `commodore-studio.json` sets
 `testing.gameTick` and `testing.frameBudget.marker` to the `frame_tick` symbol,
 its `schemaVersion:2` scenario is `tests/scenarios/gameplay.json` (with a
 `frames:5` ready barrier, a `repeat` loop and a `memoryHash` assertion over
-`$c000-$c006`), its recorded replay is `tests/replays/orbit-demo.json` (kept
-legacy `cropMode` until re-recorded), its approved visual baseline is
-`tests/visual/title.png` + `title.json`, its committed performance baseline
-copy is `benchmarks/orbit-scoop.json` + the pinned PRG, and its real generated
-report bundle is committed under `reports/orbit-scoop-v4-sample/`.
+`$c000-$c00a`), its recorded replay is `tests/replays/orbit-demo.json` (v1 with
+`cropMode: "standard"`), its approved visual baseline is
+`tests/visual/title.png` + `title.json` (`cropMode: "standard"`), its committed
+performance baseline copy is `benchmarks/orbit-scoop.json` + the pinned PRG,
+and its real generated report bundle is committed under
+`reports/orbit-scoop-v4-sample/`.
 
 Step-by-step MCP tool workflow (use a server started with `--full` for the
 sample, or scoped `--project-write`/`--emulator-control`):
@@ -5492,10 +5502,12 @@ sample, or scoped `--project-write`/`--emulator-control`):
 1. `build {}` → `ok: true` with a `build` identity written to
    `builds/<buildId>/`.
 2. `gameplay_test { "scenario": "tests/scenarios/gameplay.json", "includeImages": "all" }`
-   → isolated real-VICE `schemaVersion:2` scenario, `13/13` compiled leaf
-   steps pass (`framesAdvanced: 97`, ready barrier `5` frames, `repeat 2`
-   memoryHash assertions), two screenshots, the isolated startup-barrier
-   warning and a `reports/gameplay-orbit-scoop-catch-…/report.json` summary.
+   → isolated real-VICE `schemaVersion:2` scenario, `95/95` compiled leaf
+   steps pass (`framesAdvanced: 409`, ready barrier `5` frames, catch/miss and
+   win/loss/restart coverage with `repeat 2` memoryHash assertions), six
+   screenshots (first four inlined, image-cap warning), the isolated
+   startup-barrier warning and a `reports/gameplay-orbit-scoop-catch-…/report.json`
+   summary.
 3. `run {}` then
    `visual_regression { "name": "title", "after": { "frames": 2, "align": true }, "requireSameBuild": true }`
    → `pass: true`, `changedPixels: 0` out of `64000`; run
@@ -5505,31 +5517,37 @@ sample, or scoped `--project-write`/`--emulator-control`):
    `input_replay { "action": "record_start", "id": "orbit-demo" }`,
    `joystick_input { "port": 2, "action": "press", "fire": true, "frames": 3 }`,
    `frame_advance { "count": 40, "align": false }`,
-   `joystick_input { "port": 2, "action": "press", "left": true, "frames": 9 }`,
-   `frame_advance { "count": 40, "align": false }`,
+   `joystick_input { "port": 2, "action": "press", "left": true, "frames": 5 }`,
+   `frame_advance { "count": 97, "align": false }`,
+   `joystick_input { "port": 2, "action": "press", "fire": true, "frames": 3 }`,
+   `frame_advance { "count": 5, "align": false }`,
    `input_replay { "action": "record_stop", "exportPath": "tests/replays/orbit-demo.json" }`.
-   The committed replay has 92 frames, 4 joystick events and one end memory
-   checkpoint over `$c000-$c006`; `input_replay { "action": "verify", "id": "orbit-demo" }`
+   The committed replay has 153 frames, 6 joystick events and one end memory
+   checkpoint over `$c000-$c00a`; `input_replay { "action": "verify", "id": "orbit-demo" }`
    in an isolated session (seed a temporary artifact root `replays/` with the
    committed file) returns `passed: true`, `checkpointsChecked: 1`,
    `mismatches: []`.
 5. `performance_regression { "action": "save_baseline", "name": "orbit-scoop", "frames": 120, "warmupFrames": 2, "metrics": ["frameBudget", "profile"] }`
    writes `benchmarks/orbit-scoop.json` and the pinned PRG; compare with the
    same workload/`baseline: "orbit-scoop"` returns `ok: true`,
-   `regressions: []` and two documented warnings (geometry budgets do not model
-   VIC-II DMA; per-frame profile rows cap at 32). Copy both committed benchmark
-   files into a fresh artifact root's `benchmarks/` to verify the committed
-   copy.
+   `regressions: []` with the documented warnings (geometry budget does not
+   model VIC-II DMA; per-frame profile rows are capped at 32; profile
+   attribution is function-context and out-of-range contexts may be unmapped).
+   Copy both committed benchmark files into a fresh artifact root's
+   `benchmarks/` to verify the committed copy.
 6. `test_report { "action": "start", "name": "orbit-scoop-v4-sample", "title": "Orbit Scoop sample workflow" }`
    (the sample harness child server also sets the internal
    `COMMODORE_MCP_SAMPLE_REPORT_RUN_ID=orbit-scoop-v4-sample` override so the
    run id is deterministic without changing the public schema), run the four
    checks above, then
    `test_report { "action": "finish", "includeImages": true, "exportPath": "reports/<runId>" }`
-   → `summary: { total: 4, pass: 2, fail: 0, warn: 2 }` (the isolated gameplay
-   startup-barrier warning plus the documented performance warnings), with
-   self-contained JavaScript-free `report.html`, `report.json` and `assets/`
-   screenshots.
+   → `summary: { total: 4, pass: 2, fail: 0, warn: 2 }` (`warn` counts the two
+   results that carry warnings: the gameplay result's isolated startup-barrier
+   and inline image-cap warnings, and the performance result's documented
+   warnings), with self-contained JavaScript-free `report.html`, `report.json`
+   and `assets/` screenshots.
+   "0 failures" is not the same as "all checks passed without warnings": review
+   the per-result warning lists before treating a report as clean.
 
 `examples/sample-game/scripts/run-sample.mjs` performs the committed workflow
 in a temporary project/artifact copy without modifying the sample (excluding
@@ -5588,7 +5606,10 @@ every request, expected value and skipped/unconfigured note.
   text-monitor debug sockets bind only to `127.0.0.1` on ephemeral ports. The
   text monitor is unauthenticated and internal, never advertised as an MCP
   resource or tool, and uses the same loopback-only trust model as the binary
-  monitor.
+  monitor. `r pc=<addr>` is sent by `hot_reload` when it applies a new entry
+  label; if the text monitor is unavailable, `hot_reload` still writes the
+  payload but sets `entryResolved: false`, leaves the PC unchanged and warns
+  that the entry label could not be applied.
 - `test_report` HTML output contains no JavaScript, no external resources and a
   strict CSP (`default-src 'none'; img-src data:; style-src 'unsafe-inline'`);
   all dynamic strings are HTML-escaped, evidence images are embedded only as

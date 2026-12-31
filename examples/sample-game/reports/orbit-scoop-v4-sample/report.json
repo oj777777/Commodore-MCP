@@ -4,21 +4,21 @@
   "tool": "test_report",
   "runId": "orbit-scoop-v4-sample",
   "title": "Orbit Scoop sample workflow",
-  "createdAt": "2026-12-31T06:07:13.379Z",
+  "createdAt": "2026-12-31T11:41:24.036Z",
   "serverVersion": "4.0.0",
   "build": {
     "schemaVersion": 1,
-    "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-    "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
-    "prgBytes": 560,
+    "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+    "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
+    "prgBytes": 1188,
     "loadAddress": 2049,
-    "payloadLength": 558,
+    "payloadLength": 1186,
     "entryFile": "main.asm",
     "machine": "c64",
     "toolchain": "64tass",
     "entryAddress": 2064,
-    "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
-    "createdAt": "2026-12-31T06:06:53.610Z",
+    "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
+    "createdAt": "2026-12-31T11:39:42.132Z",
     "serverVersion": "4.0.0"
   },
   "machine": "c64",
@@ -35,56 +35,61 @@
   "results": [
     {
       "tool": "gameplay_test",
-      "timestamp": "2026-12-31T06:07:02.442Z",
+      "timestamp": "2026-12-31T11:41:11.984Z",
       "build": {
         "schemaVersion": 1,
-        "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-        "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
-        "prgBytes": 560,
+        "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+        "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
+        "prgBytes": 1188,
         "loadAddress": 2049,
-        "payloadLength": 558,
+        "payloadLength": 1186,
         "entryFile": "main.asm",
         "machine": "c64",
         "toolchain": "64tass",
         "entryAddress": 2064,
-        "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
-        "createdAt": "2026-12-31T06:06:53.610Z",
+        "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
+        "createdAt": "2026-12-31T11:39:42.132Z",
         "serverVersion": "4.0.0"
       },
       "ok": true,
-      "summary": "orbit-scoop-catch: 13/13 steps passed.",
+      "summary": "orbit-scoop-catch: 95/95 steps passed.",
       "warnings": [
-        "Isolated gameplay startup barrier advanced 1 warmup frame to initialize RAM and registers before the scenario timeline; the barrier frame is not counted in framesAdvanced or maxFrames."
+        "Isolated gameplay startup barrier advanced 1 warmup frame to initialize RAM and registers before the scenario timeline; the barrier frame is not counted in framesAdvanced or maxFrames.",
+        "Gameplay inline images are capped at 4; additional evidence images remain under reports/ and were omitted from __mcpImages."
       ],
       "evidenceRefs": [
-        "reports/gameplay-20261231T060657Z-50524de5/assets/title.png",
-        "reports/gameplay-20261231T060657Z-50524de5/assets/playfield.png",
-        "reports/gameplay-20261231T060657Z-50524de5/report.json"
+        "reports/gameplay-20261231T114101Z-523a5fc8/assets/title.png",
+        "reports/gameplay-20261231T114101Z-523a5fc8/assets/catch_02.png",
+        "reports/gameplay-20261231T114101Z-523a5fc8/assets/result_win.png",
+        "reports/gameplay-20261231T114101Z-523a5fc8/assets/miss_01.png",
+        "reports/gameplay-20261231T114101Z-523a5fc8/assets/result_loss.png",
+        "reports/gameplay-20261231T114101Z-523a5fc8/assets/restart.png",
+        "reports/gameplay-20261231T114101Z-523a5fc8/report.json"
       ],
       "details": {
         "target": "isolated",
         "scenario": {
           "name": "orbit-scoop-catch",
           "schemaVersion": 2,
-          "compiledSteps": 13,
-          "stepsTotal": 13,
-          "stepsPassed": 13,
+          "compiledSteps": 95,
+          "stepsTotal": 95,
+          "stepsPassed": 95,
           "stepsFailed": 0,
           "stepsSkipped": 0,
           "retries": 0
         },
-        "framesAdvanced": 97,
-        "hostDurationMs": 4717,
+        "framesAdvanced": 409,
+        "hostDurationMs": 10794,
         "evidence": {
           "screenshots": [
             {
-              "step": 2,
+              "step": 6,
               "kind": "capture",
               "name": "title",
-              "path": "/tmp/orbit-scoop-sample-7XuyEM/artifacts/reports/gameplay-20261231T060657Z-50524de5/assets/title.png",
-              "ref": "reports/gameplay-20261231T060657Z-50524de5/assets/title.png",
-              "bytes": 1742,
-              "sha256": "8f34137cb2ca79daf9d08fb1e795eed755702b99d55bb5cf90eff93a99600256",
+              "path": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/reports/gameplay-20261231T114101Z-523a5fc8/assets/title.png",
+              "ref": "reports/gameplay-20261231T114101Z-523a5fc8/assets/title.png",
+              "bytes": 2235,
+              "sha256": "7186c827007d37d73c7eed5dcbe2614880c3d0112ef8a1b9f986f4d0bad95797",
               "width": 320,
               "height": 200,
               "frame": 6,
@@ -107,16 +112,132 @@
               }
             },
             {
-              "step": 10,
+              "step": 24,
               "kind": "capture",
-              "name": "playfield",
-              "path": "/tmp/orbit-scoop-sample-7XuyEM/artifacts/reports/gameplay-20261231T060657Z-50524de5/assets/playfield.png",
-              "ref": "reports/gameplay-20261231T060657Z-50524de5/assets/playfield.png",
-              "bytes": 1043,
-              "sha256": "a9783eb4be5bfd180102da04380cd45fc406412dd4434f6985f75fa4e5924d94",
+              "name": "catch_02",
+              "path": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/reports/gameplay-20261231T114101Z-523a5fc8/assets/catch_02.png",
+              "ref": "reports/gameplay-20261231T114101Z-523a5fc8/assets/catch_02.png",
+              "bytes": 2085,
+              "sha256": "685022bb56545072bd1f69877774a4f4a46d11aa46887623b82f8e23592a2200",
               "width": 320,
               "height": 200,
-              "frame": 98,
+              "frame": 23,
+              "crop": {
+                "mode": "standard",
+                "topRasterLine": 51,
+                "bottomRasterLine": 250,
+                "rows": 200,
+                "cols": 320
+              },
+              "display": {
+                "debugWidth": 504,
+                "debugHeight": 312,
+                "offsetX": 136,
+                "offsetY": 51,
+                "innerWidth": 320,
+                "innerHeight": 200,
+                "machine": "c64",
+                "videoStandard": "PAL"
+              }
+            },
+            {
+              "step": 50,
+              "kind": "capture",
+              "name": "result_win",
+              "path": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/reports/gameplay-20261231T114101Z-523a5fc8/assets/result_win.png",
+              "ref": "reports/gameplay-20261231T114101Z-523a5fc8/assets/result_win.png",
+              "bytes": 1931,
+              "sha256": "52f2bec8fd4664f2195154910854d9e31386c462c2ce9cd761132913368c7e0d",
+              "width": 320,
+              "height": 200,
+              "frame": 132,
+              "crop": {
+                "mode": "standard",
+                "topRasterLine": 51,
+                "bottomRasterLine": 250,
+                "rows": 200,
+                "cols": 320
+              },
+              "display": {
+                "debugWidth": 504,
+                "debugHeight": 312,
+                "offsetX": 136,
+                "offsetY": 51,
+                "innerWidth": 320,
+                "innerHeight": 200,
+                "machine": "c64",
+                "videoStandard": "PAL"
+              }
+            },
+            {
+              "step": 67,
+              "kind": "capture",
+              "name": "miss_01",
+              "path": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/reports/gameplay-20261231T114101Z-523a5fc8/assets/miss_01.png",
+              "ref": "reports/gameplay-20261231T114101Z-523a5fc8/assets/miss_01.png",
+              "bytes": 2060,
+              "sha256": "4c659820c9e48353d838ab002e26973791a23661f5f0d9e94d11630dfaef1238",
+              "width": 320,
+              "height": 200,
+              "frame": 157,
+              "crop": {
+                "mode": "standard",
+                "topRasterLine": 51,
+                "bottomRasterLine": 250,
+                "rows": 200,
+                "cols": 320
+              },
+              "display": {
+                "debugWidth": 504,
+                "debugHeight": 312,
+                "offsetX": 136,
+                "offsetY": 51,
+                "innerWidth": 320,
+                "innerHeight": 200,
+                "machine": "c64",
+                "videoStandard": "PAL"
+              }
+            },
+            {
+              "step": 83,
+              "kind": "capture",
+              "name": "result_loss",
+              "path": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/reports/gameplay-20261231T114101Z-523a5fc8/assets/result_loss.png",
+              "ref": "reports/gameplay-20261231T114101Z-523a5fc8/assets/result_loss.png",
+              "bytes": 1957,
+              "sha256": "d9b7e135d5d8ad125bc45ae06449e6c8bb1bbf4c163ed8c6ce6cce9f261216a0",
+              "width": 320,
+              "height": 200,
+              "frame": 161,
+              "crop": {
+                "mode": "standard",
+                "topRasterLine": 51,
+                "bottomRasterLine": 250,
+                "rows": 200,
+                "cols": 320
+              },
+              "display": {
+                "debugWidth": 504,
+                "debugHeight": 312,
+                "offsetX": 136,
+                "offsetY": 51,
+                "innerWidth": 320,
+                "innerHeight": 200,
+                "machine": "c64",
+                "videoStandard": "PAL"
+              }
+            },
+            {
+              "step": 92,
+              "kind": "capture",
+              "name": "restart",
+              "path": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/reports/gameplay-20261231T114101Z-523a5fc8/assets/restart.png",
+              "ref": "reports/gameplay-20261231T114101Z-523a5fc8/assets/restart.png",
+              "bytes": 2075,
+              "sha256": "f21e77b3723bc441d517380664fba91afe3688fd2b38e2de992ad3b0ec135324",
+              "width": 320,
+              "height": 200,
+              "frame": 165,
               "crop": {
                 "mode": "standard",
                 "topRasterLine": 51,
@@ -140,32 +261,32 @@
           "traces": [],
           "memoryDumps": []
         },
-        "reportPath": "/tmp/orbit-scoop-sample-7XuyEM/artifacts/reports/gameplay-20261231T060657Z-50524de5/report.json"
+        "reportPath": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/reports/gameplay-20261231T114101Z-523a5fc8/report.json"
       }
     },
     {
       "tool": "visual_regression",
-      "timestamp": "2026-12-31T06:07:02.557Z",
+      "timestamp": "2026-12-31T11:41:12.088Z",
       "build": {
         "schemaVersion": 1,
-        "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-        "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
-        "prgBytes": 560,
+        "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+        "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
+        "prgBytes": 1188,
         "loadAddress": 2049,
-        "payloadLength": 558,
+        "payloadLength": 1186,
         "entryFile": "main.asm",
         "machine": "c64",
         "toolchain": "64tass",
         "entryAddress": 2064,
-        "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
-        "createdAt": "2026-12-31T06:06:53.610Z",
+        "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
+        "createdAt": "2026-12-31T11:39:42.132Z",
         "serverVersion": "4.0.0"
       },
       "ok": true,
       "summary": "Visual regression title: passed (0 changed pixels).",
       "warnings": [],
       "evidenceRefs": [
-        "diffs/visual-title-578dbdc50e8d132b.png"
+        "diffs/visual-title-7e3dd1075a7ee39e.png"
       ],
       "details": {
         "action": "compare",
@@ -288,18 +409,18 @@
           "masks": []
         },
         "diff": {
-          "path": "/tmp/orbit-scoop-sample-7XuyEM/artifacts/diffs/visual-title-578dbdc50e8d132b.png",
-          "id": "diffs/visual-title-578dbdc50e8d132b.png",
-          "bytes": 1748,
+          "path": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/diffs/visual-title-7e3dd1075a7ee39e.png",
+          "id": "diffs/visual-title-7e3dd1075a7ee39e.png",
+          "bytes": 2254,
           "width": 320,
           "height": 200,
-          "sha256": "578dbdc50e8d132b0c6dd5c0d7e8bce262278fba012a940e13f9bb7689c6b2a0"
+          "sha256": "7e3dd1075a7ee39e4a3b12273cd8bc66a683351a093919ba3fb07945ae74c94c"
         },
         "baseline": {
           "schemaVersion": 1,
           "name": "title",
           "png": "title.png",
-          "sha256": "6fb2e4ef157ba16b69eb61b0fd183c415e5e6ddf5c382d321f6dc74be15a90a3",
+          "sha256": "7186c827007d37d73c7eed5dcbe2614880c3d0112ef8a1b9f986f4d0bad95797",
           "width": 320,
           "height": 200,
           "region": {
@@ -310,10 +431,10 @@
           },
           "machine": "c64",
           "videoStandard": "PAL",
-          "cropMode": "legacy",
+          "cropMode": "standard",
           "createdWithBuild": {
-            "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-            "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153"
+            "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+            "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4"
           },
           "tolerance": {
             "channelDelta": 0,
@@ -321,29 +442,29 @@
             "maxPercent": 0
           },
           "masks": [],
-          "approvedAt": "2026-12-16T12:56:07.051Z",
+          "approvedAt": "2026-12-31T11:39:46.346Z",
           "approvedBy": "local",
-          "pngPath": "/tmp/orbit-scoop-sample-7XuyEM/project/tests/visual/title.png",
-          "manifestPath": "/tmp/orbit-scoop-sample-7XuyEM/project/tests/visual/title.json"
+          "pngPath": "/tmp/orbit-scoop-sample-o1ivgL/project/tests/visual/title.png",
+          "manifestPath": "/tmp/orbit-scoop-sample-o1ivgL/project/tests/visual/title.json"
         }
       }
     },
     {
       "tool": "input_replay",
-      "timestamp": "2026-12-31T06:07:07.006Z",
+      "timestamp": "2026-12-31T11:41:17.687Z",
       "build": {
         "schemaVersion": 1,
-        "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-        "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
-        "prgBytes": 560,
+        "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+        "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
+        "prgBytes": 1188,
         "loadAddress": 2049,
-        "payloadLength": 558,
+        "payloadLength": 1186,
         "entryFile": "main.asm",
         "machine": "c64",
         "toolchain": "64tass",
         "entryAddress": 2064,
-        "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
-        "createdAt": "2026-12-31T06:06:53.610Z",
+        "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
+        "createdAt": "2026-12-31T11:39:42.132Z",
         "serverVersion": "4.0.0"
       },
       "ok": true,
@@ -358,29 +479,29 @@
         "replayId": "orbit-demo",
         "name": "Orbit Scoop demo",
         "buildMismatch": false,
-        "framesRequested": 92,
-        "framesAdvanced": 92,
-        "eventsApplied": 4,
+        "framesRequested": 153,
+        "framesAdvanced": 153,
+        "eventsApplied": 6,
         "checkpointsChecked": 1,
         "mismatches": []
       }
     },
     {
       "tool": "performance_regression",
-      "timestamp": "2026-12-31T06:07:13.375Z",
+      "timestamp": "2026-12-31T11:41:24.032Z",
       "build": {
         "schemaVersion": 1,
-        "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-        "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
-        "prgBytes": 560,
+        "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+        "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
+        "prgBytes": 1188,
         "loadAddress": 2049,
-        "payloadLength": 558,
+        "payloadLength": 1186,
         "entryFile": "main.asm",
         "machine": "c64",
         "toolchain": "64tass",
         "entryAddress": 2064,
-        "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
-        "createdAt": "2026-12-31T06:06:53.610Z",
+        "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
+        "createdAt": "2026-12-31T11:39:42.132Z",
         "serverVersion": "4.0.0"
       },
       "ok": true,
@@ -389,7 +510,7 @@
         "Frame budget metrics use total VIC-II bus cycles per frame (63 * 312 = 19656 cycles) as the budget; VIC-II badline and sprite DMA cycle steals are not modeled.",
         "Per-frame profile rows are bounded to the first 32 of 120 measured frames.",
         "Profile attribution is 'vice-function-context': VICE 3.9 profile flat rows are function call contexts (JS/IRQ/RESET destination), not instruction PCs.",
-        "Out-of-range profile contexts outside the verified PRG payload $0801-$0a2e were not mapped to program symbols: $a7ed, $e422, $fce2."
+        "Out-of-range profile contexts outside the verified PRG payload $0801-$0ca2 were not mapped to program symbols: $a7ed, $e422, $fce2."
       ],
       "evidenceRefs": [],
       "details": {
@@ -397,27 +518,27 @@
         "baseline": {
           "identity": {
             "schemaVersion": 1,
-            "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-            "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
-            "prgBytes": 560,
+            "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+            "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
+            "prgBytes": 1188,
             "loadAddress": 2049,
-            "payloadLength": 558,
+            "payloadLength": 1186,
             "entryFile": "main.asm",
             "machine": "c64",
             "toolchain": "64tass",
             "entryAddress": 2064,
-            "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
-            "createdAt": "2026-12-31T06:06:53.610Z",
+            "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
+            "createdAt": "2026-12-31T11:39:42.132Z",
             "serverVersion": "4.0.0"
           },
           "artifactRef": {
             "name": "orbit-scoop",
-            "manifestPath": "/tmp/orbit-scoop-sample-7XuyEM/artifacts/benchmarks/orbit-scoop.json",
+            "manifestPath": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/benchmarks/orbit-scoop.json",
             "manifestRef": "benchmarks/orbit-scoop.json",
-            "prgPath": "/tmp/orbit-scoop-sample-7XuyEM/artifacts/benchmarks/orbit-scoop-a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750.prg",
-            "prgRef": "benchmarks/orbit-scoop-a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750.prg",
-            "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
-            "prgBytes": 560
+            "prgPath": "/tmp/orbit-scoop-sample-o1ivgL/artifacts/benchmarks/orbit-scoop-967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c.prg",
+            "prgRef": "benchmarks/orbit-scoop-967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c.prg",
+            "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
+            "prgBytes": 1188
           },
           "metrics": {
             "schemaVersion": 1,
@@ -425,12 +546,12 @@
             "frameBudget": {
               "available": true,
               "framesMeasured": 120,
-              "avgWorkCycles": 19656.025,
-              "minWorkCycles": 19651,
-              "peakWorkCycles": 19660,
-              "overrunFrames": 67,
-              "overrunCycles": 268,
-              "peakOverrunCycles": 4,
+              "avgWorkCycles": 19656,
+              "minWorkCycles": 19650,
+              "peakWorkCycles": 19659,
+              "overrunFrames": 80,
+              "overrunCycles": 240,
+              "peakOverrunCycles": 3,
               "budgetCycles": 19656,
               "budgetModel": "geometry"
             },
@@ -438,35 +559,35 @@
               "available": true,
               "frames": 120,
               "totalCycles": 2358720,
-              "profiledCycles": 2229721,
+              "profiledCycles": 2229720,
               "routineCount": 4,
               "routines": [
                 {
-                  "address": 2146,
+                  "address": 2184,
                   "symbol": "wait_leave",
                   "offset": 0,
-                  "totalCycles": 2226961,
-                  "selfCycles": 2226961,
-                  "totalPercent": 99.876218,
-                  "selfPercent": 99.876218
+                  "totalCycles": 2226000,
+                  "selfCycles": 2226000,
+                  "totalPercent": 99.833163,
+                  "selfPercent": 99.833163
                 },
                 {
                   "address": 42989,
-                  "totalCycles": 2229721,
-                  "selfCycles": 2760,
+                  "totalCycles": 2229720,
+                  "selfCycles": 3720,
                   "totalPercent": 100,
-                  "selfPercent": 0.123782
+                  "selfPercent": 0.166837
                 },
                 {
                   "address": 58402,
-                  "totalCycles": 2229721,
+                  "totalCycles": 2229720,
                   "selfCycles": 0,
                   "totalPercent": 100,
                   "selfPercent": 0
                 },
                 {
                   "address": 64738,
-                  "totalCycles": 2229721,
+                  "totalCycles": 2229720,
                   "selfCycles": 0,
                   "totalPercent": 100,
                   "selfPercent": 0
@@ -475,7 +596,7 @@
               "attribution": "vice-function-context",
               "contextRows": [
                 {
-                  "rawAddress": 2146,
+                  "rawAddress": 2184,
                   "rawSymbol": "wait_leave",
                   "mappedBy": "address-range",
                   "withinPayload": true
@@ -501,40 +622,40 @@
               ],
               "warnings": [
                 "Profile attribution is 'vice-function-context': VICE 3.9 profile flat rows are function call contexts (JS/IRQ/RESET destination), not instruction PCs.",
-                "Out-of-range profile contexts outside the verified PRG payload $0801-$0a2e were not mapped to program symbols: $a7ed, $e422, $fce2."
+                "Out-of-range profile contexts outside the verified PRG payload $0801-$0ca2 were not mapped to program symbols: $a7ed, $e422, $fce2."
               ],
               "perFrame": [
                 {
                   "frame": 1,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -543,35 +664,35 @@
                 },
                 {
                   "frame": 2,
-                  "totalCycles": 19653,
-                  "profiledCycles": 18578,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18555,
-                      "selfCycles": 18555,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18578,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18578,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18578,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -580,35 +701,35 @@
                 },
                 {
                   "frame": 3,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -617,35 +738,35 @@
                 },
                 {
                   "frame": 4,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -658,20 +779,20 @@
                   "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -695,20 +816,20 @@
                   "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -728,35 +849,35 @@
                 },
                 {
                   "frame": 7,
-                  "totalCycles": 19655,
-                  "profiledCycles": 18580,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18580,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18580,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -765,35 +886,35 @@
                 },
                 {
                   "frame": 8,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -802,35 +923,35 @@
                 },
                 {
                   "frame": 9,
-                  "totalCycles": 19657,
-                  "profiledCycles": 18582,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18559,
-                      "selfCycles": 18559,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18582,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18582,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18582,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -839,35 +960,35 @@
                 },
                 {
                   "frame": 10,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -876,35 +997,35 @@
                 },
                 {
                   "frame": 11,
-                  "totalCycles": 19653,
-                  "profiledCycles": 18578,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18555,
-                      "selfCycles": 18555,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18578,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18578,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18578,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -913,35 +1034,35 @@
                 },
                 {
                   "frame": 12,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -950,35 +1071,35 @@
                 },
                 {
                   "frame": 13,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -991,20 +1112,20 @@
                   "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -1028,20 +1149,20 @@
                   "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -1061,35 +1182,35 @@
                 },
                 {
                   "frame": 16,
-                  "totalCycles": 19655,
-                  "profiledCycles": 18580,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18580,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18580,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1098,35 +1219,35 @@
                 },
                 {
                   "frame": 17,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1135,35 +1256,35 @@
                 },
                 {
                   "frame": 18,
-                  "totalCycles": 19657,
-                  "profiledCycles": 18582,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18559,
-                      "selfCycles": 18559,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18582,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18582,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18582,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1172,35 +1293,35 @@
                 },
                 {
                   "frame": 19,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1209,35 +1330,35 @@
                 },
                 {
                   "frame": 20,
-                  "totalCycles": 19653,
-                  "profiledCycles": 18578,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18555,
-                      "selfCycles": 18555,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18578,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18578,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18578,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1246,35 +1367,35 @@
                 },
                 {
                   "frame": 21,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1283,35 +1404,35 @@
                 },
                 {
                   "frame": 22,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1324,20 +1445,20 @@
                   "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -1361,20 +1482,20 @@
                   "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -1394,35 +1515,35 @@
                 },
                 {
                   "frame": 25,
-                  "totalCycles": 19655,
-                  "profiledCycles": 18580,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18580,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18580,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1431,35 +1552,35 @@
                 },
                 {
                   "frame": 26,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1468,35 +1589,35 @@
                 },
                 {
                   "frame": 27,
-                  "totalCycles": 19657,
-                  "profiledCycles": 18582,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18559,
-                      "selfCycles": 18559,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18582,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18582,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18582,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1505,35 +1626,35 @@
                 },
                 {
                   "frame": 28,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1542,35 +1663,35 @@
                 },
                 {
                   "frame": 29,
-                  "totalCycles": 19653,
-                  "profiledCycles": 18578,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18555,
-                      "selfCycles": 18555,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18578,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18578,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18578,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1579,35 +1700,35 @@
                 },
                 {
                   "frame": 30,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1616,35 +1737,35 @@
                 },
                 {
                   "frame": 31,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1657,20 +1778,20 @@
                   "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -1690,7 +1811,7 @@
                 }
               ],
               "perFrameTruncated": true,
-              "coverageNote": "Profile self cycles (2229721) differ from total emulated cycles (2358720); coverage may be partial."
+              "coverageNote": "Profile self cycles (2229720) differ from total emulated cycles (2358720); coverage may be partial."
             }
           },
           "viceVersion": "3.9.0",
@@ -1703,22 +1824,22 @@
             "totalCyclesRegressionPercent": 5,
             "maxOverrunFramesDelta": 0
           },
-          "createdAt": "2026-12-31T06:06:53.610Z"
+          "createdAt": "2026-12-31T11:39:42.132Z"
         },
         "candidate": {
           "identity": {
             "schemaVersion": 1,
-            "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-            "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
-            "prgBytes": 560,
+            "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
+            "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
+            "prgBytes": 1188,
             "loadAddress": 2049,
-            "payloadLength": 558,
+            "payloadLength": 1186,
             "entryFile": "main.asm",
             "machine": "c64",
             "toolchain": "64tass",
             "entryAddress": 2064,
-            "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
-            "createdAt": "2026-12-31T06:06:53.610Z",
+            "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
+            "createdAt": "2026-12-31T11:39:42.132Z",
             "serverVersion": "4.0.0"
           },
           "metrics": {
@@ -1727,12 +1848,12 @@
             "frameBudget": {
               "available": true,
               "framesMeasured": 120,
-              "avgWorkCycles": 19656.025,
-              "minWorkCycles": 19651,
-              "peakWorkCycles": 19660,
-              "overrunFrames": 67,
-              "overrunCycles": 268,
-              "peakOverrunCycles": 4,
+              "avgWorkCycles": 19656,
+              "minWorkCycles": 19650,
+              "peakWorkCycles": 19659,
+              "overrunFrames": 80,
+              "overrunCycles": 240,
+              "peakOverrunCycles": 3,
               "budgetCycles": 19656,
               "budgetModel": "geometry"
             },
@@ -1740,35 +1861,35 @@
               "available": true,
               "frames": 120,
               "totalCycles": 2358720,
-              "profiledCycles": 2229721,
+              "profiledCycles": 2229720,
               "routineCount": 4,
               "routines": [
                 {
-                  "address": 2146,
+                  "address": 2184,
                   "symbol": "wait_leave",
                   "offset": 0,
-                  "totalCycles": 2226961,
-                  "selfCycles": 2226961,
-                  "totalPercent": 99.876218,
-                  "selfPercent": 99.876218
+                  "totalCycles": 2226000,
+                  "selfCycles": 2226000,
+                  "totalPercent": 99.833163,
+                  "selfPercent": 99.833163
                 },
                 {
                   "address": 42989,
-                  "totalCycles": 2229721,
-                  "selfCycles": 2760,
+                  "totalCycles": 2229720,
+                  "selfCycles": 3720,
                   "totalPercent": 100,
-                  "selfPercent": 0.123782
+                  "selfPercent": 0.166837
                 },
                 {
                   "address": 58402,
-                  "totalCycles": 2229721,
+                  "totalCycles": 2229720,
                   "selfCycles": 0,
                   "totalPercent": 100,
                   "selfPercent": 0
                 },
                 {
                   "address": 64738,
-                  "totalCycles": 2229721,
+                  "totalCycles": 2229720,
                   "selfCycles": 0,
                   "totalPercent": 100,
                   "selfPercent": 0
@@ -1777,7 +1898,7 @@
               "attribution": "vice-function-context",
               "contextRows": [
                 {
-                  "rawAddress": 2146,
+                  "rawAddress": 2184,
                   "rawSymbol": "wait_leave",
                   "mappedBy": "address-range",
                   "withinPayload": true
@@ -1803,40 +1924,40 @@
               ],
               "warnings": [
                 "Profile attribution is 'vice-function-context': VICE 3.9 profile flat rows are function call contexts (JS/IRQ/RESET destination), not instruction PCs.",
-                "Out-of-range profile contexts outside the verified PRG payload $0801-$0a2e were not mapped to program symbols: $a7ed, $e422, $fce2."
+                "Out-of-range profile contexts outside the verified PRG payload $0801-$0ca2 were not mapped to program symbols: $a7ed, $e422, $fce2."
               ],
               "perFrame": [
                 {
                   "frame": 1,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1845,35 +1966,35 @@
                 },
                 {
                   "frame": 2,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1882,35 +2003,35 @@
                 },
                 {
                   "frame": 3,
-                  "totalCycles": 19655,
-                  "profiledCycles": 18580,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18580,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18580,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1919,35 +2040,35 @@
                 },
                 {
                   "frame": 4,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -1960,20 +2081,20 @@
                   "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -1997,20 +2118,20 @@
                   "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -2034,20 +2155,20 @@
                   "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18559,
-                      "selfCycles": 18559,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18582,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -2067,35 +2188,35 @@
                 },
                 {
                   "frame": 8,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2104,35 +2225,35 @@
                 },
                 {
                   "frame": 9,
-                  "totalCycles": 19653,
-                  "profiledCycles": 18578,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18555,
-                      "selfCycles": 18555,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18578,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18578,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18578,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2141,35 +2262,35 @@
                 },
                 {
                   "frame": 10,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2178,35 +2299,35 @@
                 },
                 {
                   "frame": 11,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2215,35 +2336,35 @@
                 },
                 {
                   "frame": 12,
-                  "totalCycles": 19655,
-                  "profiledCycles": 18580,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18580,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18580,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2252,35 +2373,35 @@
                 },
                 {
                   "frame": 13,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2293,20 +2414,20 @@
                   "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -2330,20 +2451,20 @@
                   "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -2367,20 +2488,20 @@
                   "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18559,
-                      "selfCycles": 18559,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18582,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -2400,35 +2521,35 @@
                 },
                 {
                   "frame": 17,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2437,35 +2558,35 @@
                 },
                 {
                   "frame": 18,
-                  "totalCycles": 19653,
-                  "profiledCycles": 18578,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18555,
-                      "selfCycles": 18555,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18578,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18578,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18578,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2474,35 +2595,35 @@
                 },
                 {
                   "frame": 19,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2511,35 +2632,35 @@
                 },
                 {
                   "frame": 20,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2548,35 +2669,35 @@
                 },
                 {
                   "frame": 21,
-                  "totalCycles": 19655,
-                  "profiledCycles": 18580,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18580,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18580,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2585,35 +2706,35 @@
                 },
                 {
                   "frame": 22,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2626,20 +2747,20 @@
                   "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -2663,20 +2784,20 @@
                   "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -2700,20 +2821,20 @@
                   "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18559,
-                      "selfCycles": 18559,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18582,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -2733,35 +2854,35 @@
                 },
                 {
                   "frame": 26,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2770,35 +2891,35 @@
                 },
                 {
                   "frame": 27,
-                  "totalCycles": 19653,
-                  "profiledCycles": 18578,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18555,
-                      "selfCycles": 18555,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18578,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18578,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18578,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2807,35 +2928,35 @@
                 },
                 {
                   "frame": 28,
-                  "totalCycles": 19658,
-                  "profiledCycles": 18583,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18560,
-                      "selfCycles": 18560,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18583,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18583,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2844,35 +2965,35 @@
                 },
                 {
                   "frame": 29,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19655,
+                  "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18580,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18580,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2881,35 +3002,35 @@
                 },
                 {
                   "frame": 30,
-                  "totalCycles": 19655,
-                  "profiledCycles": 18580,
+                  "totalCycles": 19656,
+                  "profiledCycles": 18581,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18550,
+                      "selfCycles": 18550,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "totalCycles": 18581,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18580,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18580,
+                      "totalCycles": 18581,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2918,35 +3039,35 @@
                 },
                 {
                   "frame": 31,
-                  "totalCycles": 19656,
-                  "profiledCycles": 18581,
+                  "totalCycles": 19657,
+                  "profiledCycles": 18582,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18558,
-                      "selfCycles": 18558,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18551,
+                      "selfCycles": 18551,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
-                      "totalCycles": 18581,
-                      "selfCycles": 23,
+                      "totalCycles": 18582,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
                     },
                     {
                       "address": 64738,
-                      "totalCycles": 18581,
+                      "totalCycles": 18582,
                       "selfCycles": 0,
                       "totalPercent": 100,
                       "selfPercent": 0
@@ -2959,20 +3080,20 @@
                   "profiledCycles": 18580,
                   "routines": [
                     {
-                      "address": 2146,
+                      "address": 2184,
                       "symbol": "wait_leave",
                       "offset": 0,
-                      "totalCycles": 18557,
-                      "selfCycles": 18557,
-                      "totalPercent": 99.9,
-                      "selfPercent": 99.9
+                      "totalCycles": 18549,
+                      "selfCycles": 18549,
+                      "totalPercent": 99.8,
+                      "selfPercent": 99.8
                     },
                     {
                       "address": 42989,
                       "totalCycles": 18580,
-                      "selfCycles": 23,
+                      "selfCycles": 31,
                       "totalPercent": 100,
-                      "selfPercent": 0.1
+                      "selfPercent": 0.2
                     },
                     {
                       "address": 58402,
@@ -2992,7 +3113,7 @@
                 }
               ],
               "perFrameTruncated": true,
-              "coverageNote": "Profile self cycles (2229721) differ from total emulated cycles (2358720); coverage may be partial."
+              "coverageNote": "Profile self cycles (2229720) differ from total emulated cycles (2358720); coverage may be partial."
             }
           },
           "viceVersion": "3.9.0",
@@ -3028,16 +3149,16 @@
           },
           "routines": {},
           "frameBudgetAvgWorkCycles": {
-            "baseline": 19656.025,
-            "candidate": 19656.025,
+            "baseline": 19656,
+            "candidate": 19656,
             "delta": 0,
             "percent": 0,
             "status": "ok",
             "threshold": 5
           },
           "frameBudgetPeakWorkCycles": {
-            "baseline": 19660,
-            "candidate": 19660,
+            "baseline": 19659,
+            "candidate": 19659,
             "delta": 0,
             "percent": 0,
             "status": "ok",
@@ -3052,17 +3173,17 @@
     "html": "reports/orbit-scoop-v4-sample/report.html",
     "json": "reports/orbit-scoop-v4-sample/report.json",
     "assetsDir": "reports/orbit-scoop-v4-sample/assets",
-    "startedAt": "2026-12-31T06:06:57.689Z",
+    "startedAt": "2026-12-31T11:41:01.143Z",
     "images": [
       {
         "index": 1,
         "resultIndex": 0,
         "evidenceIndex": 0,
         "tool": "gameplay_test",
-        "evidenceRef": "reports/gameplay-20261231T060657Z-50524de5/assets/title.png",
+        "evidenceRef": "reports/gameplay-20261231T114101Z-523a5fc8/assets/title.png",
         "asset": "assets/image-1.png",
-        "bytes": 1742,
-        "sha256": "8f34137cb2ca79daf9d08fb1e795eed755702b99d55bb5cf90eff93a99600256",
+        "bytes": 2235,
+        "sha256": "7186c827007d37d73c7eed5dcbe2614880c3d0112ef8a1b9f986f4d0bad95797",
         "width": 320,
         "height": 200,
         "embedded": true,
@@ -3073,10 +3194,10 @@
         "resultIndex": 0,
         "evidenceIndex": 1,
         "tool": "gameplay_test",
-        "evidenceRef": "reports/gameplay-20261231T060657Z-50524de5/assets/playfield.png",
+        "evidenceRef": "reports/gameplay-20261231T114101Z-523a5fc8/assets/catch_02.png",
         "asset": "assets/image-2.png",
-        "bytes": 1043,
-        "sha256": "a9783eb4be5bfd180102da04380cd45fc406412dd4434f6985f75fa4e5924d94",
+        "bytes": 2085,
+        "sha256": "685022bb56545072bd1f69877774a4f4a46d11aa46887623b82f8e23592a2200",
         "width": 320,
         "height": 200,
         "embedded": true,
@@ -3084,13 +3205,69 @@
       },
       {
         "index": 3,
+        "resultIndex": 0,
+        "evidenceIndex": 2,
+        "tool": "gameplay_test",
+        "evidenceRef": "reports/gameplay-20261231T114101Z-523a5fc8/assets/result_win.png",
+        "asset": "assets/image-3.png",
+        "bytes": 1931,
+        "sha256": "52f2bec8fd4664f2195154910854d9e31386c462c2ce9cd761132913368c7e0d",
+        "width": 320,
+        "height": 200,
+        "embedded": true,
+        "omitted": false
+      },
+      {
+        "index": 4,
+        "resultIndex": 0,
+        "evidenceIndex": 3,
+        "tool": "gameplay_test",
+        "evidenceRef": "reports/gameplay-20261231T114101Z-523a5fc8/assets/miss_01.png",
+        "asset": "assets/image-4.png",
+        "bytes": 2060,
+        "sha256": "4c659820c9e48353d838ab002e26973791a23661f5f0d9e94d11630dfaef1238",
+        "width": 320,
+        "height": 200,
+        "embedded": true,
+        "omitted": false
+      },
+      {
+        "index": 5,
+        "resultIndex": 0,
+        "evidenceIndex": 4,
+        "tool": "gameplay_test",
+        "evidenceRef": "reports/gameplay-20261231T114101Z-523a5fc8/assets/result_loss.png",
+        "asset": "assets/image-5.png",
+        "bytes": 1957,
+        "sha256": "d9b7e135d5d8ad125bc45ae06449e6c8bb1bbf4c163ed8c6ce6cce9f261216a0",
+        "width": 320,
+        "height": 200,
+        "embedded": true,
+        "omitted": false
+      },
+      {
+        "index": 6,
+        "resultIndex": 0,
+        "evidenceIndex": 5,
+        "tool": "gameplay_test",
+        "evidenceRef": "reports/gameplay-20261231T114101Z-523a5fc8/assets/restart.png",
+        "asset": "assets/image-6.png",
+        "bytes": 2075,
+        "sha256": "f21e77b3723bc441d517380664fba91afe3688fd2b38e2de992ad3b0ec135324",
+        "width": 320,
+        "height": 200,
+        "embedded": true,
+        "omitted": false
+      },
+      {
+        "index": 7,
         "resultIndex": 1,
         "evidenceIndex": 0,
         "tool": "visual_regression",
-        "evidenceRef": "diffs/visual-title-578dbdc50e8d132b.png",
-        "asset": "assets/image-3.png",
-        "bytes": 1748,
-        "sha256": "578dbdc50e8d132b0c6dd5c0d7e8bce262278fba012a940e13f9bb7689c6b2a0",
+        "evidenceRef": "diffs/visual-title-7e3dd1075a7ee39e.png",
+        "asset": "assets/image-7.png",
+        "bytes": 2254,
+        "sha256": "7e3dd1075a7ee39e4a3b12273cd8bc66a683351a093919ba3fb07945ae74c94c",
         "width": 320,
         "height": 200,
         "embedded": true,
