@@ -5,6 +5,7 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,17 +32,33 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Verify tag matches canonical VERSION
+      - name: Verify VERSION and release tag
         env:
+          EVENT_NAME: ${{ github.event_name }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           version="$(tr -d '\r\n' < VERSION)"
-          test "$(node -p "require('./package.json').version")" = "$version"
-          if [ "$TAG" != "v$version" ]; then
-            echo "::error::Tag $TAG does not match VERSION v$version."
+          package_version="$(node -p "require('./package.json').version")"
+          if [ "$package_version" != "$version" ]; then
+            echo "::error::VERSION $version does not match package.json version $package_version."
             exit 1
           fi
+          case "$EVENT_NAME" in
+            push)
+              if [ "$TAG" != "v$version" ]; then
+                echo "::error::Tag $TAG does not match VERSION v$version."
+                exit 1
+              fi
+              ;;
+            workflow_dispatch)
+              echo "Manual workflow_dispatch verification on ${GITHUB_REF}: VERSION matches package.json version; no release tag requirement."
+              ;;
+            *)
+              echo "::error::Unsupported event $EVENT_NAME for release workflow."
+              exit 1
+              ;;
+          esac
 
       - name: Typecheck, build, lint and test
         run: |
@@ -166,8 +183,8 @@ jobs:
 
   publish-npm:
     name: publish npm package with provenance
-    needs: [verify, real-vice]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, real-vice, clean-container-smoke]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -204,6 +221,7 @@ jobs:
   github-release:
     name: create GitHub release
     needs: [verify, publish-npm]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -224,7 +242,9 @@ jobs:
           set -euo pipefail
           version="$(tr -d '\r\n' < VERSION)"
           test "$TAG" = "v$version"
-          gh release create "$TAG" "dist/npm/commodore-mcp-${version}.tgz" --title "commodore-mcp $TAG" --generate-notes
+          tarball="dist/npm/commodore-mcp-${version}.tgz"
+          test -f "$tarball"
+          gh release create "$TAG" "$tarball" --title "commodore-mcp $TAG" --generate-notes
 
   clean-container-smoke:
     name: clean-container smoke
@@ -246,15 +266,62 @@ jobs:
           set -euo pipefail
           version="$(tr -d '\r\n' < VERSION)"
           tgz="$(pwd)/dist/npm/commodore-mcp-${version}.tgz"
+          out="$PWD/test-results/clean-container"
+          mkdir -p "$out"
           test -f "$tgz"
-          docker run --rm -v "$tgz:/tmp/pkg.tgz:ro" -v "$PWD:/work:ro" node:22-bookworm bash -lc '
-            set -euo pipefail
-            npm install -g /tmp/pkg.tgz
-            commodore-mcp --version
-            mkdir -p /tmp/demo
-            cd /tmp/demo
-            commodore-mcp init . --yes --toolchain download
-            commodore-mcp doctor --project /tmp/demo --smoke
-            cd /work
-            node examples/sample-game/scripts/run-sample.mjs --server "$(command -v commodore-mcp)" --out /tmp/sample-out
-          '
+          docker run --rm \
+            -e EXPECTED_VERSION="$version" \
+            -v "$tgz:/tmp/pkg.tgz:ro" \
+            -v "$PWD:/work:ro" \
+            -v "$out:/results" \
+            node:22-bookworm bash -lc '
+              set -euo pipefail
+              out=/results
+              cleanup_results() { chmod -R a+rX "$out" 2>/dev/null || true; }
+              trap cleanup_results EXIT
+              preflight_log="$out/preflight.log"
+              echo "Checking clean container state" > "$preflight_log"
+              for tool in x64sc 64tass; do
+                if command -v "$tool" >/dev/null 2>&1; then
+                  echo "::error::Unexpected preinstalled $tool at $(command -v "$tool")" | tee -a "$preflight_log"
+                  exit 1
+                fi
+              done
+              if [ -e "$HOME/.cache/commodore-mcp" ]; then
+                echo "::error::Unexpected prewarmed cache at $HOME/.cache/commodore-mcp" | tee -a "$preflight_log"
+                exit 1
+              fi
+              for var in COMMODORE_MCP_TOOLCHAIN COMMODORE_MCP_VICE_PATH COMMODORE_MCP_64TASS_PATH; do
+                if [ -n "${!var:-}" ]; then
+                  echo "::error::$var must not be set in the clean container" | tee -a "$preflight_log"
+                  exit 1
+                fi
+              done
+              echo "preflight ok: x64sc, 64tass, warm cache and toolchain overrides absent" | tee -a "$preflight_log"
+
+              npm install -g /tmp/pkg.tgz 2>&1 | tee "$out/install.log"
+              installed_version="$(commodore-mcp --version | tr -d "\r\n")"
+              if [ "$installed_version" != "$EXPECTED_VERSION" ]; then
+                printf "::error::Installed commodore-mcp %s does not match expected %s\n" "$installed_version" "$EXPECTED_VERSION" | tee "$out/version.log"
+                exit 1
+              fi
+              printf "commodore-mcp --version: %s\n" "$installed_version" | tee "$out/version.log"
+
+              mkdir -p /tmp/demo
+              cd /tmp/demo
+              commodore-mcp init . --yes --toolchain download 2>&1 | tee "$out/init.log"
+              commodore-mcp doctor --project /tmp/demo --smoke 2>&1 | tee "$out/doctor.log"
+
+              cd /work
+              node examples/sample-game/scripts/run-sample.mjs --server "$(command -v commodore-mcp)" --out /results/sample 2>&1 | tee "$out/sample.log"
+            '
+
+      - name: Upload clean-container smoke results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-clean-container-results
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            test-results/clean-container/

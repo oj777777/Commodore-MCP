@@ -9,6 +9,20 @@ const SELF = 'tests/standaloneIdentity.test.ts'
 const ALLOWED_CONFIG_FILENAME = 'commodore-studio.json'
 const ALLOWED_CONFIG_PATTERN = /commodore-studio\\?\.json/g
 const CONFIG_PLACEHOLDER = '<PROJECT_CONFIG_FILENAME>'
+const MIGRATION_FILE = 'docs/migration-v4.md'
+const LEGACY_REGION_START = '<!-- legacy-identifiers:start -->'
+const LEGACY_REGION_END = '<!-- legacy-identifiers:end -->'
+const LEGACY_TOKEN_PLACEHOLDER = '<LEGACY_IDENTIFIER>'
+
+const ALLOWED_LEGACY_TOKEN_PATTERNS: RegExp[] = [
+  /(?<![A-Za-z0-9_-])commodore-studio-mcp(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])commodore-studio(?![A-Za-z0-9_-])/g,
+  /\bCOMMODORE_STUDIO_TOOLCHAIN\b/g,
+  /\bCOMMODORE_STUDIO_VICE_PATH\b/g,
+  /\bCOMMODORE_STUDIO_64TASS_PATH\b/g,
+  /\bCOMMODORE_STUDIO_PETCAT_PATH\b/g,
+  /(?<![A-Za-z0-9_])COMMODORE_STUDIO_\*(?![A-Za-z0-9_])/g
+]
 
 const FORBIDDEN_IDENTITY_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
   { label: 'old commodore-studio name', pattern: /commodore[-_]studio/i },
@@ -51,20 +65,42 @@ function readText(file: string): string | null {
   return bytes.toString('utf8')
 }
 
+function maskAllowedLegacyTokens(line: string): string {
+  let masked = line
+  for (const pattern of ALLOWED_LEGACY_TOKEN_PATTERNS) {
+    pattern.lastIndex = 0
+    masked = masked.replace(pattern, LEGACY_TOKEN_PLACEHOLDER)
+  }
+  return masked
+}
+
+function scanTextIdentity(file: string, text: string): string[] {
+  const violations: string[] = []
+  const normalized = text.replace(ALLOWED_CONFIG_PATTERN, CONFIG_PLACEHOLDER)
+  const lines = normalized.split(/\r?\n/)
+  let inLegacyRegion = false
+  lines.forEach((rawLine, index) => {
+    let line = rawLine
+    if (file === MIGRATION_FILE) {
+      if (rawLine.includes(LEGACY_REGION_START)) inLegacyRegion = true
+      else if (rawLine.includes(LEGACY_REGION_END)) inLegacyRegion = false
+      else if (inLegacyRegion) line = maskAllowedLegacyTokens(rawLine)
+    }
+    for (const { label, pattern } of FORBIDDEN_IDENTITY_PATTERNS) {
+      if (pattern.test(line)) {
+        violations.push(`${file}:${index + 1}: ${label}: ${line.trim()}`)
+      }
+    }
+  })
+  return violations
+}
+
 function scanIdentityViolations(): string[] {
   const violations: string[] = []
   for (const file of trackedFiles()) {
     const text = readText(file)
     if (text === null) continue
-    const normalized = text.replace(ALLOWED_CONFIG_PATTERN, CONFIG_PLACEHOLDER)
-    const lines = normalized.split(/\r?\n/)
-    lines.forEach((line, index) => {
-      for (const { label, pattern } of FORBIDDEN_IDENTITY_PATTERNS) {
-        if (pattern.test(line)) {
-          violations.push(`${file}:${index + 1}: ${label}: ${line.trim()}`)
-        }
-      }
-    })
+    violations.push(...scanTextIdentity(file, text))
   }
   return violations
 }
@@ -76,6 +112,60 @@ describe('standalone commodore-mcp identity', () => {
       violations,
       `Found forbidden old identity references:\n${violations.join('\n')}`
     ).toEqual([])
+  })
+
+  test('migration guide marks its historical identifier region explicitly', () => {
+    const migration = readFileSync(join(ROOT, MIGRATION_FILE), 'utf8')
+    expect(migration.split(LEGACY_REGION_START)).toHaveLength(2)
+    expect(migration.split(LEGACY_REGION_END)).toHaveLength(2)
+    expect(migration.indexOf(LEGACY_REGION_START)).toBeLessThan(
+      migration.indexOf(LEGACY_REGION_END)
+    )
+  })
+
+  test('marked migration region allows only exact known historical identifiers', () => {
+    const oldSlug = ['commodore', 'studio'].join('-')
+    const oldEnv = ['COMMODORE', 'STUDIO'].join('_')
+    const allowed = [
+      LEGACY_REGION_START,
+      `\`${oldSlug}-mcp\` / \`bin/${oldSlug}-mcp.cjs\` / \`${oldSlug}\``,
+      `\`${oldEnv}_TOOLCHAIN\` \`${oldEnv}_VICE_PATH\` \`${oldEnv}_64TASS_PATH\` \`${oldEnv}_PETCAT_PATH\` \`${oldEnv}_*\``,
+      LEGACY_REGION_END
+    ].join('\n')
+    expect(scanTextIdentity(MIGRATION_FILE, allowed)).toEqual([])
+
+    const unexpected = [
+      LEGACY_REGION_START,
+      `\`${oldSlug}-toolchain\` \`${oldSlug}_name\` \`${oldSlug}-mcp-extra\``,
+      `\`${oldEnv}_UNKNOWN\` \`${['Commodore', 'Studio'].join(' ')}\``,
+      `\`${oldSlug.toUpperCase()}\``,
+      LEGACY_REGION_END
+    ].join('\n')
+    const violations = scanTextIdentity(MIGRATION_FILE, unexpected)
+    expect(violations.length).toBeGreaterThanOrEqual(6)
+    for (const line of unexpected.split('\n').slice(1, -1)) {
+      expect(
+        violations.some((violation) => violation.includes(line.trim())),
+        `expected unexpected legacy identifier to be flagged: ${line}`
+      ).toBe(true)
+    }
+  })
+
+  test('legacy identifiers outside the marked region or in another file are still flagged', () => {
+    const oldSlug = ['commodore', 'studio'].join('-')
+    const oldEnv = ['COMMODORE', 'STUDIO'].join('_')
+    const token = `\`${oldSlug}-mcp\` \`${oldEnv}_TOOLCHAIN\` \`${oldSlug}\``
+    const outsideMigration = [
+      token,
+      LEGACY_REGION_START,
+      '`commodore-mcp`',
+      LEGACY_REGION_END,
+      token
+    ].join('\n')
+    expect(scanTextIdentity(MIGRATION_FILE, outsideMigration)).toHaveLength(6)
+
+    const otherFile = [LEGACY_REGION_START, token, LEGACY_REGION_END].join('\n')
+    expect(scanTextIdentity('README.md', otherFile)).toHaveLength(3)
   })
 
   test('package metadata, lockfile, VERSION and bin expose commodore-mcp 4.0.0', () => {

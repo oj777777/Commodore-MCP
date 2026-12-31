@@ -27,10 +27,22 @@ verification record. Historical or current-main results are not presented as a
   has been performed.
 - **Current standalone CI observation (checked 2026-12-31):** the latest
   completed standalone `main` push run
+  [52973453526](https://github.com/oj777777/Commodore-MCP/actions/runs/52973453526)
+  (commit `ba66809`, 2026-12-31) succeeded in both the `verify
+  (ubuntu-latest)` job (49 passed / 4 skipped test files, 1220 passed / 23
+  skipped tests, with real-VICE files skipped outside the real-VICE job) and
+  the pinned `real VICE 3.9 (Linux)` job (**53 test files / 1243 tests passed,
+  0 failed, 0 skipped**, sample report `summary: { total: 4, pass: 2, fail: 0,
+  warn: 2 }`); the nightly job was skipped by design. The immediately prior run
+  [52965116706](https://github.com/oj777777/Commodore-MCP/actions/runs/52965116706)
+  (commit `7753fd4`) failed only the `snapshotFork.risk.test.ts` timeout test
+  (`expected 'completed' to be 'timeout'`) in the real-VICE job and passed
+  `verify (ubuntu-latest)`; `ba66809` made that snapshot-fork timeout risk
+  deterministic. The earlier completed run
   [52947589528](https://github.com/oj777777/Commodore-MCP/actions/runs/52947589528)
   (commit `121c2ce`, 2026-12-31) succeeded in both the `verify (ubuntu-latest)`
-  job and the pinned `real VICE 3.9 (Linux)` job; the nightly job was skipped as
-  designed. Its uploaded `real-vice-results` artifact (ID `18321494868`)
+  job and the pinned `real VICE 3.9 (Linux)` job; the nightly job was skipped
+  as designed. Its uploaded `real-vice-results` artifact (ID `18321494868`)
   contained JUnit/JSON reports with **53 test files / 1243 tests passed, 0
   failed, 0 skipped** and a sample report run with `summary: { total: 4, pass:
   2, fail: 0, warn: 2 }`. That run is on standalone main and includes standalone
@@ -68,6 +80,22 @@ verification record. Historical or current-main results are not presented as a
   and `node bin/commodore-mcp.cjs --version` printed `4.0.0`. The observed
   standalone-main CI run `52947589528` is recorded above. No future CI run URL
   is invented here.
+- **Release-readiness working-tree gate:** the final untagged working tree
+  (`ba66809` plus the release/onboarding changes, with 334 packed entries) ran
+  `REQUIRE_VICE=1 npm run verify` against the pinned VICE 3.9 and 64tass
+  1.60.3243 binaries: **54 test files / 1253 tests passed, 0 failed, 0
+  skipped**, including the new `tests/releaseWorkflow.test.ts` contract tests.
+  `npm run version:check` passed, `node bin/commodore-mcp.cjs --version`
+  printed `4.0.0`, and `npm pack --dry-run --json --ignore-scripts` produced
+  `commodore-mcp-4.0.0.tgz` with 334 files. The exact README sample command
+  (`node examples/sample-game/scripts/run-sample.mjs --server dist/main.js
+  --out /tmp/orbit-scoop-report`) exited 0 with the same 95/95 gameplay, 0
+  changed title pixels, 1 replay checkpoint, 0 performance regressions and
+  `total 4 / pass 2 / fail 0 / warn 2` report summary. The debug walkthrough in
+  [`debug-walkthrough.md`](debug-walkthrough.md) was reproduced on real VICE
+  (first failure at step 17), and the independent-project trial is recorded in
+  [`independent-project-trial.md`](independent-project-trial.md). These are
+  local pre-release results, not a tag or CI run.
 
 ## Local pre-release environment
 
@@ -285,40 +313,71 @@ The standalone `ci.yml` defines:
   1e6-frame max soak, 500-trial `snapshot_fork` scaling with measured versus
   projected labels, long `sid_compare` and 50-cold wait/framing stress.
 - The historical green run `49843503736` above was produced by the 3.0.0
-  workflow and is not a 4.0.0 run. The current standalone-main run
+  workflow and is not a 4.0.0 run. The earlier standalone-main run
   `52947589528` (2026-12-31, commit `121c2ce`) is recorded above with its
-  counts; no completed 4.0.0 tag run is claimed, and any in-progress run is not
-  described as green.
+  counts, and `52973453526` (`ba66809`) is the latest completed run; no completed
+  4.0.0 tag run is claimed, and any in-progress run is not described as green.
 
 ## Release workflow (`release.yml`)
 
-- The standalone tag-driven release workflow (`.github/workflows/release.yml`,
-  `v*` tags) is defined for `commodore-mcp` and checks: tag equals
-  `v<VERSION>` matching
-  `VERSION` and `package.json`; `version:check`, typecheck, build, lint, tests;
-  pinned real-VICE zero-skip job with recorded VICE version and artifacts;
-  clean working tree; `npm pack --dry-run --json --ignore-scripts` asserting
-  the `commodore-mcp-<version>.tgz` filename/version and required files
-  (including `docs/migration-v4.md`, `docs/spikes/v4-*.md`, `MANUAL.md`,
-  `THIRD_PARTY_NOTICES.md`, sample and new v4 source); provenance-gated npm
-  publish requiring `NPM_TOKEN`; GitHub release; and clean-container smoke.
-  No workflow executes npm publish/tag in this task; templates define
-  tag-triggered release behavior only, and the package is not published. The
-  repository currently has only the `toolchain-v3.9` tag and release (assets
-  below), not a `v4.0.0` tag or release.
+- The standalone release workflow (`.github/workflows/release.yml`) triggers on
+  `push` of `v*` tags and has a `workflow_dispatch` verification-only path.
+  Manual dispatch validates the version without requiring a tag and never
+  reaches the publish or GitHub Release jobs; release tag pushes require strict
+  agreement between the tag (`v<VERSION>`), root `VERSION` and `package.json`
+  version.
+- `verify` runs `version:check`, typecheck, build, lint, tests, the
+  `npm pack --dry-run --json --ignore-scripts` content check (asserting the
+  `commodore-mcp-<version>.tgz` filename/version and required files including
+  `docs/migration-v4.md`, `docs/spikes/v4-*.md`, `MANUAL.md`,
+  `THIRD_PARTY_NOTICES.md`, sample and new v4 source), checks the clean working
+  tree, and packs the tarball once; that `npm-package` artifact is reused by
+  `clean-container-smoke` instead of repacking.
+- `clean-container-smoke` installs the exact packed tarball in a clean
+  `node:22-bookworm` container, asserts no preinstalled toolchain or cache is
+  present, verifies the CLI version, uses the normal `init --toolchain
+  download` pinned installer, runs `doctor --smoke`, and runs the Orbit Scoop
+  sample with the installed CLI, uploading diagnostics and the report.
+- `real-vice` builds pinned VICE 3.9 and 64tass 1.60.3243 from the
+  SHA-256-verified sources above, records the tool versions, runs the
+  `REQUIRE_VICE=1` zero-skip real-VICE gate and the sample workflow, and
+  uploads the real-VICE artifacts.
+- Publication requires `verify`, `real-vice` and `clean-container-smoke`;
+  `publish-npm` is restricted to release tag pushes, requires `NPM_TOKEN` and
+  publishes with provenance; `github-release` requires successful publication
+  and attaches the same packed tarball.
+- This updated workflow has been validated locally and by workflow checks only;
+  it has not yet run in GitHub Actions, and no npm publish or tag has been
+  performed in this task. Local validation included `PyYAML` parsing of all
+  five jobs and `bash -n` on the workflow shell scripts. A local Docker
+  reproduction of the `clean-container-smoke` job on a fresh
+  `node:22-bookworm` container (no preinstalled `x64sc`/`64tass`, no warm
+  cache, no toolchain override variables) installed the packed tarball,
+  downloaded and SHA-256-verified `toolchain-v3.9`, passed `doctor --smoke`
+  (15 ok / 0 warn / 0 fail), and ran Orbit Scoop with the installed CLI:
+  buildId `967cb5…`, PRG SHA-256 `fa5457…`, gameplay 95/95, 0/64000 changed
+  title pixels, 1 replay checkpoint, 0 performance regressions, report
+  `total 4 / pass 2 / fail 0 / warn 2` (2 warning results remain). The output
+  files were readable from the host via the cleanup trap. This was a local
+  Docker run, not a GitHub Actions run, and the workflow's first real Actions
+  execution remains pending. The repository currently has only the
+  `toolchain-v3.9` tag and release (assets below), not a `v4.0.0` tag or
+  release.
 
 ## `toolchain-v3.9` release assets
 
 Checked 2026-12-31 via the GitHub releases API: the only release is
 `toolchain-v3.9`, with eight assets: the current
 `commodore-mcp-toolchain-3.9-linux-x64.tar.gz` and
-`commodore-mcp-toolchain-3.9-darwin-arm64.tar.gz` archives plus their `.sha256`
-files, and matching legacy-named alias archives plus `.sha256` files. The
-standalone `toolchain install` implementation requests the `commodore-mcp-*`
-names and verifies the adjacent `.sha256`; the Linux x64 and macOS arm64
-archives are both published. The release title may still show only Linux x64,
-so the title/body should be updated manually when convenient. No 4.0.0
-standalone release exists.
+`commodore-mcp-toolchain-3.9-darwin-arm64.tar.gz` archives (both the
+`commodore-mcp-toolchain-3.9-linux-x64` and
+`commodore-mcp-toolchain-3.9-darwin-arm64` names) plus their `.sha256` files,
+and matching legacy-named alias archives plus `.sha256` files. The standalone
+`toolchain install` implementation requests the `commodore-mcp-*` names and
+verifies the adjacent `.sha256`; the Linux x64 and macOS arm64 archives are
+both published. The release title may still show only Linux x64, so the
+title/body should be updated manually when convenient. No 4.0.0 standalone
+release exists.
 
 ## Windows portability and reliability rulings
 

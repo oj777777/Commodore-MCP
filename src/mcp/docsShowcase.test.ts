@@ -249,6 +249,43 @@ describe('README showcase, docs assets and manual', () => {
     }
   })
 
+  test('standalone README documents the no-client Orbit Scoop report workflow', () => {
+    if (!standalone) return
+    const readme = readFileSync(README, 'utf8')
+    const quickStart = readme.indexOf('## Try it')
+    const initSetup = readme.indexOf('`init` scaffolds')
+    const sampleCommand =
+      'node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out /tmp/orbit-scoop-report'
+    const commandIndex = readme.indexOf(sampleCommand)
+    expect(commandIndex).toBeGreaterThan(quickStart)
+    expect(commandIndex).toBeLessThan(initSetup)
+    expect(readme.indexOf('npm run build', quickStart)).toBeGreaterThan(quickStart)
+    const workflow = readme.slice(quickStart, initSetup).replace(/\s+/g, ' ')
+    expect(workflow).toContain('without configuring an MCP client')
+    expect(workflow).toContain('VICE 3.9 + 64tass')
+    expect(workflow).toContain('commodore-mcp toolchain install')
+    expect(workflow).toContain('--toolchain <dir>')
+    expect(workflow).toContain('`PATH`')
+    expect(workflow).toContain('~/.cache/commodore-mcp/toolchain/3.9')
+    expect(workflow).toContain('/tmp/orbit-scoop-report/report.html')
+    expect(workflow).toContain('gameplay 95/95 steps')
+    expect(workflow).toContain('0/64000 changed pixels')
+    expect(workflow).toContain('replay 1 checkpoint / 0 mismatches')
+    expect(workflow).toContain('performance 0 regressions')
+    expect(workflow).toContain('total 4, pass 2, fail 0, warn 2')
+    expect(workflow).toContain('0 failures')
+    expect(workflow).toContain('**not** warning-free')
+    expect(workflow).toContain('startup barrier')
+    expect(workflow).toContain('inline image cap')
+    expect(workflow).toContain('performance geometry')
+    expect(workflow).toContain('profile attribution')
+    expect(readme).toContain('not published yet')
+    expect(readme).not.toMatch(/\bnpx\s+commodore-mcp\b/i)
+    expect(readme).toContain(
+      'Try the same workflow on a deliberate bug: [debug walkthrough](docs/debug-walkthrough.md).'
+    )
+  })
+
   test('monorepo README links the showcase, sample, manual and verification docs', () => {
     if (standalone) return
     const readme = readFileSync(README, 'utf8')
@@ -345,6 +382,44 @@ describe('README showcase, docs assets and manual', () => {
     expect(existsSync(migrationPath)).toBe(true)
     expect(readFileSync(migrationPath, 'utf8')).toContain('No-opt-out changes')
     expect(existsSync(join(ROOT, 'docs', 'development-workflow.md'))).toBe(true)
+  })
+
+  test('migration guide maps legacy package, client, env and cache names with explicit non-migration', () => {
+    const migration = readFileSync(join(ROOT, 'docs', 'migration-v4.md'), 'utf8')
+    const oldSlug = ['commodore', 'studio'].join('-')
+    const oldEnv = ['COMMODORE', 'STUDIO'].join('_')
+    const start = migration.indexOf('<!-- legacy-identifiers:start -->')
+    const end = migration.indexOf('<!-- legacy-identifiers:end -->')
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const region = migration.slice(start, end)
+    expect(region).toContain(`\`${oldSlug}-mcp\``)
+    expect(region).toContain(`\`bin/${oldSlug}-mcp.cjs\``)
+    expect(region).toContain(`\`"${oldSlug}"\``)
+    expect(region).toContain(`\`"command": "${oldSlug}-mcp"\``)
+    expect(region).toContain('mcpServers')
+    expect(region).toContain('opencode')
+    expect(region).toContain('"commodore-mcp"')
+    expect(region).toContain('"command": "commodore-mcp"')
+    for (const suffix of ['TOOLCHAIN', 'VICE_PATH', '64TASS_PATH', 'PETCAT_PATH']) {
+      expect(region).toContain(`${oldEnv}_${suffix}`)
+      expect(region).toContain(`COMMODORE_MCP_${suffix}`)
+    }
+    expect(region).toContain(`~/.cache/${oldSlug}/toolchain/<version>`)
+    expect(region).toContain(`~/.cache/${oldSlug}-mcp/<project-hash>/`)
+    expect(region).toContain('~/.cache/commodore-mcp/toolchain/<version>')
+    expect(region).toContain('~/.cache/commodore-mcp/<project-hash>/')
+    expect(region).toContain('XDG_CACHE_HOME')
+    expect(region).toContain('COMMODORE_MCP_TOOLCHAIN')
+    expect(region).toContain('commodore-studio.json')
+    expect(region).toContain('kept unchanged')
+    const prose = region.replace(/\s+/g, ' ')
+    expect(prose).toContain('ignored')
+    expect(prose).toContain('no compatibility alias')
+    expect(prose).toContain('not migrated automatically')
+    expect(prose).toContain('left untouched')
+    expect(prose.toLowerCase()).toContain('reinstall')
+    expect(migration).toContain('No-opt-out changes')
   })
 
   test('verification doc states local evidence, published CI results and pinned toolchain checksums', () => {

@@ -9,6 +9,26 @@ or migration action, and item with **no opt-out**. The same matrix is repeated i
 `MANUAL.md` §10.2 and release notes. For complete tool, permission and
 troubleshooting reference see [`MANUAL.md`](../MANUAL.md).
 
+## Renamed package, command and caches (3.x → 4.0)
+
+<!-- legacy-identifiers:start -->
+| Item                             | Old (3.0.0)                                                                                                                                                | New (4.0.0)                                                                                          |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Package and executable           | `commodore-studio-mcp` / `bin/commodore-studio-mcp.cjs`                                                                                                    | `commodore-mcp` / `bin/commodore-mcp.cjs`                                                            |
+| MCP client server key and command | server key `"commodore-studio"` with `"command": "commodore-studio-mcp"` (`mcpServers` and opencode `mcp` layouts)                                        | server key `"commodore-mcp"` with `"command": "commodore-mcp"`                                       |
+| Toolchain environment overrides  | `COMMODORE_STUDIO_TOOLCHAIN`, `COMMODORE_STUDIO_VICE_PATH`, `COMMODORE_STUDIO_64TASS_PATH`, `COMMODORE_STUDIO_PETCAT_PATH`                                 | `COMMODORE_MCP_TOOLCHAIN`, `COMMODORE_MCP_VICE_PATH`, `COMMODORE_MCP_64TASS_PATH`, `COMMODORE_MCP_PETCAT_PATH` |
+| Toolchain cache                  | `~/.cache/commodore-studio/toolchain/<version>` (honours `XDG_CACHE_HOME`)                                                                                 | `~/.cache/commodore-mcp/toolchain/<version>` (honours `XDG_CACHE_HOME`; `COMMODORE_MCP_TOOLCHAIN` overrides) |
+| Artifact cache                   | `~/.cache/commodore-studio-mcp/<project-hash>/`                                                                                                            | `~/.cache/commodore-mcp/<project-hash>/`                                                             |
+| Project config file              | `commodore-studio.json`                                                                                                                                    | `commodore-studio.json` (kept unchanged as the legacy filename)                                      |
+
+Legacy `COMMODORE_STUDIO_*` environment variables are ignored: there is no
+compatibility alias, so set the new `COMMODORE_MCP_*` variables instead. Old
+caches are not migrated automatically: reinstall or download the toolchain into
+the new cache (or point `COMMODORE_MCP_TOOLCHAIN` at an existing directory) and
+copy or regenerate any needed artifacts manually; old cache directories are left
+untouched.
+<!-- legacy-identifiers:end -->
+
 ## Upgrade actions (do these first)
 
 1. **Waits and gameplay:** `wait_for_condition` memory, register and `memoryHash`

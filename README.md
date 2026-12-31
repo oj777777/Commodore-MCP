@@ -8,6 +8,8 @@ Commodore MCP connects an MCP client to 64tass and the VICE emulator. Assemble a
 
 Real VICE frames of the original [Orbit Scoop sample](examples/sample-game/README.md): title screen, fire to start, left/right to catch, and the HUD updating. Generated from live emulator frames with `screenshot_sequence`/`capture_region`; hashes and exact tool calls are in [`docs/assets/MANIFEST.json`](docs/assets/MANIFEST.json).
 
+Try the same workflow on a deliberate bug: [debug walkthrough](docs/debug-walkthrough.md).
+
 [![CI](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
 [![real-VICE CI](https://img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass-blue)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/badge/npm%20version-4.0.0%20%28unpublished%29-blue)](#try-it)
@@ -35,6 +37,25 @@ commodore-mcp --project ~/projects/hello-c64 --full
 Or build and install a local tarball instead of linking: `npm pack` writes
 `commodore-mcp-4.0.0.tgz` and `npm install -g ./commodore-mcp-4.0.0.tgz`
 installs it globally.
+
+To run the full Orbit Scoop sample workflow with one command, without configuring
+an MCP client, first make sure a VICE 3.9 + 64tass toolchain is available:
+install the pinned build once into the per-user cache
+(`~/.cache/commodore-mcp/toolchain/3.9`) with `commodore-mcp toolchain install`,
+pass `--toolchain <dir>`, or put VICE 3.9 and 64tass on `PATH`. From the
+repository root after `npm run build`:
+
+```bash
+node examples/sample-game/scripts/run-sample.mjs --server dist/main.js --out /tmp/orbit-scoop-report
+```
+
+The run writes `/tmp/orbit-scoop-report/report.html` (with `report.json`,
+`summary.json` and `assets/`). Success looks like gameplay 95/95 steps, visual
+0/64000 changed pixels, replay 1 checkpoint / 0 mismatches, performance 0
+regressions, and a report summary of total 4, pass 2, fail 0, warn 2. A summary
+with 0 failures is **not** warning-free: the two warnings come from the
+gameplay startup barrier and inline image cap, and from performance geometry
+and profile attribution.
 
 `init` scaffolds `commodore-studio.json` and a minimal `main.asm` (or adopts
 existing files without overwriting them), checks the toolchain, and prints the
@@ -200,6 +221,12 @@ by the installer (pass `--toolchain` or use `PATH`).
 - [`docs/verification.md`](docs/verification.md) — local results, current
   comparisons, pinned toolchain checksums, measured/projected figures and CI
   notes.
+- [`docs/debug-walkthrough.md`](docs/debug-walkthrough.md) — break Orbit Scoop
+  in a temporary copy, reproduce the first failing assertion, restore and
+  verify the fix.
+- [`docs/independent-project-trial.md`](docs/independent-project-trial.md) —
+  onboarding trial on an existing GPL-3.0 64tass project, with observed
+  friction and follow-up ideas.
 - [`docs/migration-v4.md`](docs/migration-v4.md) — practical 3.0.0 → 4.0.0
   upgrade actions and compatibility matrix.
 - [`docs/development-workflow.md`](docs/development-workflow.md) — verification,
