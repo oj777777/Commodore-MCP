@@ -2,7 +2,7 @@
   "boundaryLine": 250,
   "build": {
     "buildId": "a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750",
-    "createdAt": "2026-12-16T12:56:02.855Z",
+    "createdAt": "2026-12-31T06:06:53.610Z",
     "entryAddress": 2064,
     "entryFile": "main.asm",
     "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
@@ -12,7 +12,7 @@
     "prgBytes": 560,
     "prgSha256": "207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153",
     "schemaVersion": 1,
-    "serverVersion": "3.0.0",
+    "serverVersion": "4.0.0",
     "toolchain": "64tass"
   },
   "checkpoints": [
@@ -27,7 +27,7 @@
       ]
     }
   ],
-  "createdAt": "2026-12-16T12:56:07.077Z",
+  "createdAt": "2026-12-31T06:06:53.610Z",
   "events": [
     {
       "action": "press",
@@ -69,7 +69,7 @@
   "machine": "c64",
   "name": "Orbit Scoop demo",
   "schemaVersion": 1,
-  "serverVersion": "3.0.0",
+  "serverVersion": "4.0.0",
   "start": {
     "kind": "fresh"
   },

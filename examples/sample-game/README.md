@@ -52,6 +52,13 @@ paths) remains visible per the report manifest policy and is intentionally not
 scrubbed; tests assert the run id, result summary and asset hashes rather than
 byte-identical JSON across host runs.
 
+Sample fixture build metadata is normalized to the v4 sample build timestamp
+`2026-12-31T06:06:53.610Z` and serverVersion `4.0.0` (including the replay
+top-level `createdAt`/`serverVersion`/build metadata, benchmark build and
+top-level `createdAt`, and report nested input_replay/baseline build metadata);
+the historical visual baseline `approvedAt` remains `2026-12-16T12:56:07.051Z`
+and all pinned PRG/visual/replay/benchmark content hashes are unchanged.
+
 ## Step-by-step MCP workflow
 
 Build and open the sample server (this checkout, `--full` for the sample

@@ -36,6 +36,8 @@ import type { McpToolContext, McpToolDef } from './tools/types'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const SAMPLE = join(ROOT, 'examples', 'sample-game')
+const SAMPLE_BUILD_CREATED_AT = '2026-12-31T06:06:53.610Z'
+const SAMPLE_VISUAL_APPROVED_AT = '2026-12-16T12:56:07.051Z'
 const hasRealVice = await requireViceWhenDemanded()
 const tempDirs: string[] = []
 
@@ -167,6 +169,10 @@ describe('sample project manifests and artifacts', () => {
     expect(replay.id).toBe('orbit-demo')
     expect(replay.machine).toBe('c64')
     expect(replay.videoStandard).toBe('PAL')
+    expect(replay.serverVersion).toBe(SERVER_VERSION)
+    expect(replay.createdAt).toBe(SAMPLE_BUILD_CREATED_AT)
+    expect(replay.build.serverVersion).toBe(SERVER_VERSION)
+    expect(replay.build.createdAt).toBe(SAMPLE_BUILD_CREATED_AT)
     expect(replay.frames).toBeGreaterThanOrEqual(90)
     expect(replay.events).toHaveLength(4)
     expect(replay.events.every((event) => event.type === 'joystick')).toBe(true)
@@ -193,6 +199,7 @@ describe('sample project manifests and artifacts', () => {
         prgSha256: replay.build.prgSha256
       }
     })
+    expect(visual.approvedAt).toBe(SAMPLE_VISUAL_APPROVED_AT)
     const baselinePng = readFileSync(join(visualDir, 'title.png'))
     expect(sha256(baselinePng)).toBe(visual.sha256)
     const image = PNG.sync.read(baselinePng)
@@ -209,6 +216,9 @@ describe('sample project manifests and artifacts', () => {
     )
     expect(benchmark.build.buildId).toBe(replay.build.buildId)
     expect(benchmark.build.prgSha256).toBe(replay.build.prgSha256)
+    expect(benchmark.build.serverVersion).toBe(SERVER_VERSION)
+    expect(benchmark.build.createdAt).toBe(SAMPLE_BUILD_CREATED_AT)
+    expect(benchmark.createdAt).toBe(SAMPLE_BUILD_CREATED_AT)
     expect(benchmark.serverVersion).toBe(SERVER_VERSION)
     expect(benchmark.viceVersion).toBe('3.9.0')
     expect(benchmark.videoStandard).toBe('PAL')
@@ -238,8 +248,12 @@ describe('sample project manifests and artifacts', () => {
     expect(rawReplay.cropMode).toBeUndefined()
     expect(rawReplay.build).toMatchObject({
       buildId: 'a6d883fc356512fb764e86e0ebd012310201581ff5d2a7d59d8bef684f59c750',
-      prgSha256: '207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153'
+      prgSha256: '207c4e9cf34e52ef882d85155583dcbd74cdec439fb73ce797af074f28d83153',
+      createdAt: SAMPLE_BUILD_CREATED_AT,
+      serverVersion: SERVER_VERSION
     })
+    expect(rawReplay.createdAt).toBe(SAMPLE_BUILD_CREATED_AT)
+    expect(rawReplay.serverVersion).toBe(SERVER_VERSION)
   })
 
   test('committed test report is self-contained, JavaScript-free and hash-consistent', () => {
@@ -290,6 +304,39 @@ describe('sample project manifests and artifacts', () => {
     ).not.toHaveLength(0)
     expect(manifest.summary).toMatchObject({ total: 4, pass: 2, fail: 0, warn: 2 })
 
+    const reportRaw = readJson<{
+      results: Array<{
+        tool: string
+        build?: { serverVersion?: string; createdAt?: string }
+        details?: {
+          baseline?: {
+            identity?: { serverVersion?: string; createdAt?: string }
+            createdAt?: string
+            approvedAt?: string
+          }
+        }
+      }>
+    }>(join(reportDir, 'report.json'))
+    const replayResult = reportRaw.results.find((entry) => entry.tool === 'input_replay')
+    expect(replayResult?.build).toMatchObject({
+      serverVersion: SERVER_VERSION,
+      createdAt: SAMPLE_BUILD_CREATED_AT
+    })
+    const performanceResult = reportRaw.results.find(
+      (entry) => entry.tool === 'performance_regression'
+    )
+    expect(performanceResult?.details?.baseline?.identity).toMatchObject({
+      serverVersion: SERVER_VERSION,
+      createdAt: SAMPLE_BUILD_CREATED_AT
+    })
+    expect(performanceResult?.details?.baseline?.createdAt).toBe(SAMPLE_BUILD_CREATED_AT)
+    expect(performanceResult?.details?.baseline?.approvedAt).toBeUndefined()
+    const reportText = JSON.stringify(reportRaw)
+    expect(reportText).not.toContain('2026-12-16T12:56:02.855Z')
+    expect(reportText).not.toContain('2026-12-16T12:56:12.825Z')
+    expect(reportText).not.toContain('"3.0.0"')
+    expect(reportText).toContain(SAMPLE_VISUAL_APPROVED_AT)
+
     const htmlPath = join(reportDir, 'report.html')
     expect(existsSync(htmlPath)).toBe(true)
     const html = readFileSync(htmlPath, 'utf8')
@@ -300,6 +347,11 @@ describe('sample project manifests and artifacts', () => {
     expect(html).not.toMatch(/(?:src|href)=["']https?:/i)
     expect(html).toContain('data:image/png;base64,')
     expect(html).toContain('Orbit Scoop sample workflow')
+    expect(html).toContain(SAMPLE_BUILD_CREATED_AT)
+    expect(html).toContain(SAMPLE_VISUAL_APPROVED_AT)
+    expect(html).not.toContain('2026-12-16T12:56:02.855Z')
+    expect(html).not.toContain('2026-12-16T12:56:12.825Z')
+    expect(html).not.toContain('3.0.0')
 
     expect(manifest.artifacts.images.length).toBeGreaterThanOrEqual(3)
     for (const image of manifest.artifacts.images) {

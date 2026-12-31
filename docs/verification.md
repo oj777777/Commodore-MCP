@@ -172,7 +172,14 @@ Sample report identity ruling: the committed bundle fixes the outer run id
 `hostDurationMs` and temporary host evidence paths (for example `/tmp/...`)
 remain volatile per the report visibility policy (roadmap §2.2/§5.4.5) and are
 not scrubbed. Tests assert deterministic identity, results and asset hashes
-rather than byte-identical JSON across host runs.
+rather than byte-identical JSON across host runs. Sample fixture build metadata
+is normalized coherently to the v4 sample build timestamp
+`2026-12-31T06:06:53.610Z` and serverVersion `4.0.0`: replay top-level
+`createdAt`/`serverVersion` and nested build metadata, benchmark build and
+top-level `createdAt`, and report nested input_replay/baseline build metadata
+all carry that timestamp/version; historical visual baseline `approvedAt`
+remains `2026-12-16T12:56:07.051Z` and pinned PRG/visual/replay/benchmark
+content hashes are unchanged (no stale sample build `3.0.0` metadata).
 
 ## Coverage denominators and honest limits
 

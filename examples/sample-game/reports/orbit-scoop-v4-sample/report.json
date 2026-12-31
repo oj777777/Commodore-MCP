@@ -343,8 +343,8 @@
         "toolchain": "64tass",
         "entryAddress": 2064,
         "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
-        "createdAt": "2026-12-16T12:56:02.855Z",
-        "serverVersion": "3.0.0"
+        "createdAt": "2026-12-31T06:06:53.610Z",
+        "serverVersion": "4.0.0"
       },
       "ok": true,
       "summary": "Replay verified 1 checkpoint, 0 mismatches.",
@@ -407,7 +407,7 @@
             "toolchain": "64tass",
             "entryAddress": 2064,
             "labelsSha256": "57a689cf89e1df58e14bea532fd3c2f196360dcae07ff371ea70669199d3a7bf",
-            "createdAt": "2026-12-16T12:56:02.855Z",
+            "createdAt": "2026-12-31T06:06:53.610Z",
             "serverVersion": "4.0.0"
           },
           "artifactRef": {
@@ -1703,7 +1703,7 @@
             "totalCyclesRegressionPercent": 5,
             "maxOverrunFramesDelta": 0
           },
-          "createdAt": "2026-12-16T12:56:12.825Z"
+          "createdAt": "2026-12-31T06:06:53.610Z"
         },
         "candidate": {
           "identity": {

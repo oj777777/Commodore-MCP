@@ -146,11 +146,14 @@ async function attachBuildIdentity(
     ...(deps.now ? { createdAt: deps.now().toISOString() } : {}),
     ...(deps.serverVersion !== undefined ? { serverVersion: deps.serverVersion } : {})
   })
-  const stored = await storeBuild(deps.artifactStore, identity, prgBytes, result.artifacts.labels)
+  // storeBuild verifies and reuses an immutable stored build directory, but
+  // the build response must report the freshly computed metadata (current
+  // serverVersion/createdAt) rather than the timestamp of an older cached build.
+  await storeBuild(deps.artifactStore, identity, prgBytes, result.artifacts.labels)
 
   return {
     ...result,
-    artifacts: { ...result.artifacts, build: stored.identity }
+    artifacts: { ...result.artifacts, build: identity }
   }
 }
 
