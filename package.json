@@ -2,6 +2,14 @@
   "name": "commodore-mcp",
   "version": "4.0.0",
   "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/oj777777/Commodore-MCP"
+  },
+  "homepage": "https://github.com/oj777777/Commodore-MCP#readme",
+  "bugs": {
+    "url": "https://github.com/oj777777/Commodore-MCP/issues"
+  },
   "type": "commonjs",
   "main": "dist/main.js",
   "bin": {

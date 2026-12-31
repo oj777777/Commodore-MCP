@@ -242,6 +242,18 @@ describe('release workflow contract', () => {
     expect(upload).toContain('test-results/clean-container/')
   })
 
+  test('package metadata identifies the matching GitHub repository for provenance', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      repository?: { type?: string; url?: string }
+      homepage?: string
+      bugs?: { url?: string }
+    }
+    expect(pkg.repository?.url).toBe('https://github.com/oj777777/Commodore-MCP')
+    expect(pkg.repository?.type).toBe('git')
+    expect(pkg.homepage).toContain('https://github.com/oj777777/Commodore-MCP')
+    expect(pkg.bugs?.url).toBe('https://github.com/oj777777/Commodore-MCP/issues')
+  })
+
   test('artifact actions use Node.js 24 runtime pins across ci and release workflows', () => {
     for (const path of ['.github/workflows/ci.yml', WORKFLOW_PATH]) {
       const text = readFileSync(join(ROOT, path), 'utf8')
