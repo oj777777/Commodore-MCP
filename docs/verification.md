@@ -30,25 +30,32 @@ historical results are not presented as 4.0.0 CI runs.
   not executed in the regular gate, and platform-guarded tests).
 - Task 38 pre-release checks cover the docs/migration sweep, CI/release
   templates, zero-skip checker, sample v2/report, extractor/parity and safe
-  standalone sync. On this host: targeted/affected suite 10 files / 133 tests
-  passed (`task-38-green-vitest.log`); real-VICE sample v2 + V4A/V4B risk tests 4 files / 21 tests passed
-  with 0 skipped (78.54 s); `version:check` 4.0.0 (5 monorepo targets /
-  6 standalone targets), typecheck, lint (monorepo ESLint and standalone
-  `scripts/lint-mcp.mjs` over 488 files), Prettier changed-file check, docs
-  cross-reference checks, extraction and parity 0 differences all passed.
+  standalone sync. On this host: targeted/affected suite **10 files / 137 tests
+  passed** (`task-38-fix-green-vitest.log`); real-VICE sample v2 + V4A/V4B risk
+  tests **4 files / 21 tests passed, 0 skipped** (78.54 s; V4A fix-round
+  rerun 1 file / 4 tests passed in 22.75 s, `task-38-fix-real-vice.log`);
+  `version:check` 4.0.0 (5 monorepo targets / 6 standalone targets), typecheck,
+  lint (monorepo ESLint and standalone `scripts/lint-mcp.mjs` over 488 files),
+  Prettier changed-file check, docs cross-reference checks, extraction and
+  parity 0 differences all passed.
   The safe standalone sync (temporary extraction + rsync preserving `.git`,
   `node_modules`, `dist`, `docs/ROADMAP_V3.md` and `docs/ROADMAP_V4.md`) ran
   `REQUIRE_VICE=1 npm run verify` with JUnit/JSON output: **52 test files
-  passed, 1231 tests passed, 0 skipped (122.07 s)**; the zero-skip checker
-  confirmed **9 required real-VICE files / 66 required tests / 0 skipped
-  required**; standalone docs links checked **39 links / 0 broken**;
+  passed, 1232 tests passed, 0 skipped (121.09 s)**; the zero-skip checker
+  confirmed **9 required real-VICE files / 34 required tests / 0 skipped
+  required / 0 allowed baseline skips** (strings/comments ignored in discovery;
+  unique identities normalized across JUnit/JSON so reporters are not
+  double-counted); standalone docs links checked **39 links / 0 broken**;
   `npm pack --dry-run --json --ignore-scripts` produced
   `commodore-studio-mcp-4.0.0.tgz` (326 files, no required file missing);
   stdio `initialize` reported `serverInfo.version: 4.0.0` and `--full`
-  `tools/list` returned exactly 62 tools. Safer standalone first attempt hit
-  the pre-existing `debug.test.ts` source-path assertion under the `src/core`
-  layout; extractor now rewrites that standalone-only assertion (monorepo
-  assertion unchanged) and the full standalone gate reran green. The
+  `tools/list` returned exactly 62 tools. The fix round restored sample export
+  success-path coverage (stale/nested target replacement), made checker
+  discovery lexical (ignoring fixture strings/comments) with unique counts,
+  and corrected V4A/V4B measurement attribution. Safer standalone first
+  attempt hit the pre-existing `debug.test.ts` source-path assertion under the
+  `src/core` layout; extractor now rewrites that standalone-only assertion
+  (monorepo assertion unchanged) and the full standalone gate reran green. The
   controller runs the single final detached full gate on the reviewed Task 38
   commit; no future CI run URL is invented here.
 
@@ -131,27 +138,41 @@ All figures below are from the committed v4 phase-0/risk spikes on VICE 3.9;
 values labelled **Measured** are direct probe results and values labelled
 **Projected** are extrapolations that are never presented as measurements.
 
-| Measurement                                                    | Value / label                                                                                                         | Denominator / coverage                                                                                       |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Warp speed baseline (direct probe)                             | **Measured:** 100 normal frames 2.058 s (0.97× real-time); 1,000 `-warp` frames 2.737 s (**7.288×** speed factor)     | 1,000 frames × 19,656 cycles PAL / wall time                                                                 |
-| 8-worker snapshot fork scaling (direct probe)                  | **Measured:** 8 workers × 500 frames = wall **3.276 s** (worker totals 2.202–2.272 s)                                 | 8 concurrent workers, one restored 193,261-byte snapshot each                                                |
-| 500-trial `snapshot_fork` scaling estimate                     | **Projected (not measured):** **206.39 s** (206.388 s = `ceil(500/8) * 3.276 s`), assumes 500 frames/trial            | 500 trials / 8 workers projection; only the 8-branch probe was measured                                      |
-| Bounded V4A worker-risk fixture (8 workers × 500 trials × 5 f) | **Measured:** `wallMs 2856`, `hostMs 2901`                                                                            | 500 completed trials, 2,500 total frames, 8 reused workers                                                   |
-| Snapshot restore latency / jitter range                        | **Measured:** repeated `UNDUMP` 2.375–2.502 ms (12 calls); 8 concurrent restores 2.9–3.7 ms                           | 12 sequential + 8 concurrent restores; snapshot 193,261 bytes                                                |
-| Headless start timing                                          | **Measured:** 0.923 s spawn→binary+text monitor; 0.435–0.450 s raw binary ping; 1.42–1.47 s to entry stop             | 8-worker/headless probe runs; RSS 48.6–50.3 MB (50.25 MB warp run)                                           |
-| V4B sprite-mux risk coverage                                   | **Measured:** `GO` case 60/60 line samples, 0 missed; truncated case 40/40; line-only 20/20; policy matrix 40/40 rows | Every policy row × fixture program; incomplete/truncated/stale/line-only stays `INCONCLUSIVE` where required |
-| V4B SID risk coverage                                          | **Measured:** 15/15 trace events per model, 3 models, 12 fresh audio spawns (2 per model), deterministic WAV hashes   | 6581/8580/8580-digiboost; WAV 48000 Hz mono 16-bit, 3830 data bytes / 1915 samples, preamble 0               |
-| V4A bounded risk tests                                         | **Measured:** 4/4 tests passed, 0 skipped in 22.66 s                                                                  | Fixture ≤4 trials × ≤4 frames per case; full 12-event SID trace and 20/40/60 sample cases                    |
-| Active-marker overhead probe                                   | **Measured:** 100 host stops at `$0819` = 21.0016 ms (0.210016 ms/stop); dense marked slowdown recorded               | Dense marker probe documented as `NO-GO` for unbounded default use; sparse markers GO                        |
-| Chis/profiling fixture coverage                                | **Measured:** 8,192-row default reply, 4,096-row/≤1 MiB drain chunks, span cap 7 cycles                               | Raw rows/events recorded in `tests/fixtures/v4/chis-profile-probe.json`; gaps >7 un-attributed               |
+| Measurement                                                            | Value / label                                                                                                                      | Denominator / coverage                                                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Warp speed baseline (direct probe)                                     | **Measured:** 100 normal frames 2.058 s (0.97× real-time); 1,000 `-warp` frames 2.737 s (**7.288×** speed factor)                  | 1,000 frames × 19,656 cycles PAL / wall time                                                                                                                                                                                                                    |
+| 8-worker snapshot fork scaling (direct probe)                          | **Measured:** 8 workers × 500 frames = wall **3.276 s** (worker totals 2.202–2.272 s)                                              | 8 concurrent workers, one restored 193,261-byte snapshot each                                                                                                                                                                                                   |
+| 500-trial `snapshot_fork` scaling estimate                             | **Projected (not measured):** **206.39 s** (206.388 s = `ceil(500/8) * 3.276 s`), assumes 500 frames/trial                         | 500 trials / 8 workers projection; only the 8-branch probe was measured                                                                                                                                                                                         |
+| Task 23 long snapshot scaling smoke (`RUN_LONG_VICE_TESTS=1`, not V4A) | **Measured only when the nightly/manual long test runs:** 8 workers × 500 trials × 5 frames `wallMs 2856`, `hostMs 2901`           | 500 completed trials, 2,500 total frames, 8 reused workers (Task 23 integration test; separate from V4A bounded tests)                                                                                                                                          |
+| Snapshot restore latency / jitter range                                | **Measured:** repeated `UNDUMP` 2.375–2.502 ms (12 calls); 8 concurrent restores 2.9–3.7 ms                                        | 12 sequential + 8 concurrent restores; snapshot 193,261 bytes                                                                                                                                                                                                   |
+| Headless start timing                                                  | **Measured:** 0.923 s spawn→binary+text monitor; 0.435–0.450 s raw binary ping; 1.42–1.47 s to entry stop                          | 8-worker/headless probe runs; RSS 48.6–50.3 MB (50.25 MB warp run)                                                                                                                                                                                              |
+| V4B sprite-mux risk coverage                                           | **Measured:** `GO` case 60/60 line samples, 0 missed; truncated case 40/40; line-only 20/20; policy matrix 40/40 rows              | Every policy row × fixture program; incomplete/truncated/stale/line-only stays `INCONCLUSIVE` where required                                                                                                                                                    |
+| V4B SID risk coverage                                                  | **Measured:** 15/15 trace events per model on 3 fresh trace sessions, 6 fresh audio spawns (2 per model), deterministic WAV hashes | 6581/8580/8580-digiboost; WAV 48000 Hz mono 16-bit, 3830 data bytes / 1915 samples, preamble 0                                                                                                                                                                  |
+| V4A bounded worker-risk tests                                          | **Measured:** 4/4 tests passed (1 provenance + 3 bounded real-VICE), 0 skipped in 22.66 s                                          | 6 `runRiskTrial` invocations (4/4/4/3/3/3 frames) across 4 workers; cancellation/timeout 16-frame trials aborted after frame 1 + queued skip; worker failure 30/5/2 frames; **no SID trace/sample cases** (V4B owns 15-event trace and 60/40/20 sprite samples) |
+| Active-marker overhead probe                                           | **Measured:** 100 host stops at `$0819` = 21.0016 ms (0.210016 ms/stop); dense marked slowdown recorded                            | Dense marker probe documented as `NO-GO` for unbounded default use; sparse markers GO                                                                                                                                                                           |
+| Chis/profiling fixture coverage                                        | **Measured:** 8,192-row default reply, 4,096-row/≤1 MiB drain chunks, span cap 7 cycles                                            | Raw rows/events recorded in `tests/fixtures/v4/chis-profile-probe.json`; gaps >7 un-attributed                                                                                                                                                                  |
 
-The roadmap's 500-trial 206.39 s figure is explicitly a projection; the
-measured long-scaling smoke (8 workers × 500 trials × 5 frames) is `wallMs
-2856`/`hostMs 2901`. Per-frame profile and frame-budget work cycles can jitter
-slightly between fresh boots at instruction-granular VICE stops, while
-complete-frame `totalCycles` is deterministic; comparisons use
+The roadmap's 500-trial/500-frame 206.39 s figure is explicitly a projection
+from the measured 8-worker/500-frame direct probe (3.276 s). The Task 23 long
+smoke (8 workers × 500 trials × 5 frames, `wallMs 2856`/`hostMs 2901`) is a
+separate `RUN_LONG_VICE_TESTS=1` observation, not a V4A bounded risk result,
+and is only measured when that nightly/manual test runs. V4A bounded tests
+cover 4 tests (one provenance + three real-VICE: reuse/input/hidden 4/4/4/3/3/3
+frames, cancellation/timeout 16-frame trials aborted after frame 1, worker
+failure 30/5/2 frames) and have no SID trace/sample cases; V4B owns the
+15-event/3-model SID trace, 6 audio spawns and sprite-mux 60/40/20 sample
+cases plus 40/40 policy matrix rows. Per-frame profile and frame-budget work
+cycles can jitter slightly between fresh boots at instruction-granular VICE
+stops, while complete-frame `totalCycles` is deterministic; comparisons use
 `maxOverrunFramesDelta`/thresholds or phase-stable markers as documented in the
-the manual performance regression section.
+manual performance regression section.
+
+Sample report identity ruling: the committed bundle fixes the outer run id
+(`orbit-scoop-v4-sample`) and build/evidence hashes, while host timestamps,
+`hostDurationMs` and temporary host evidence paths (for example `/tmp/...`)
+remain volatile per the report visibility policy (roadmap §2.2/§5.4.5) and are
+not scrubbed. Tests assert deterministic identity, results and asset hashes
+rather than byte-identical JSON across host runs.
 
 ## Coverage denominators and honest limits
 
@@ -168,8 +189,10 @@ the manual performance regression section.
 - Spike/fixture denominators are recorded per spike: display geometry 6/6
   machine-standard headers; text monitor 5/5 machine prompts and fragmented
   TCP proxy reproduction; profiling 8,192 default rows and >13,000-row cap
-  boundary; V4B 40/40 policy matrix rows and 15/15 SID trace events per model;
-  V4A 4/4 bounded real-VICE tests and 500 trials in the long scaling smoke.
+  boundary; V4B 40/40 policy matrix rows, 60/40/20 sprite-mux sample cases and
+  15/15 SID trace events per model; V4A 4/4 bounded tests (provenance + 3
+  real-VICE) with the actual 4/3, 16-frame-aborted and 30/5/2-frame trial
+  bounds; Task 23 500-trial long scaling smoke is separate and nightly-gated.
 - Non-goals remain explicit: no keyboard-matrix injection (MCP-014 WONTFIX),
   no raw matrix scan-code injection via `type_text`, no exact inclusive
   call-graph cycles or IRQ entry-exit timing, no raster/cycle active-budget

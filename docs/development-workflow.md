@@ -5,8 +5,7 @@
 This document records the verification and review workflow used for the
 Commodore MCP v4 work and the lean loop rules that keep changes fast without
 weakening quality. It complements `docs/verification.md` (what was measured)
-and `docs/v4-execution-workflow.md` (the task-20 update to the workflow while
-the v4 plan was running).
+and records the task-20 lean-loop update used while the v4 plan was running.
 
 ## Quality invariants
 
@@ -91,8 +90,9 @@ Task-code failures always take the normal TDD fix + new commit + new gate path.
 (bounded parallel workers) from real-VICE/mixed/integration files (serial,
 `--no-file-parallelism`), then compares JSON reports with
 `scripts/compare-vitest-results.mjs`. The default `npm test` remains serial
-because the measured wall-time saving did not meet the adoption threshold; see
-`docs/v4-execution-workflow.md` §7 for the measured benchmark.
+because the measured wall-time saving (747.448 s serial vs 691.974 s split,
+55.474 s / 7.4%) did not meet the adoption threshold; the split harness stays
+as an opt-in diagnostic with identity-identical JSON results.
 
 Conditional reporters in `vitest.config.mts` and the standalone template write
 JUnit XML when `MCP_JUNIT_OUTPUT` is set and JSON when `MCP_JSON_OUTPUT` is

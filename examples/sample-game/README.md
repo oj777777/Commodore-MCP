@@ -45,7 +45,12 @@ The committed scenario, replay, visual baseline, benchmark and report were
 produced by real VICE 3.9 through the MCP tools in this repository; no hash,
 screenshot or result is hand-written. Generated artifacts are committed as
 examples/baselines and are isolated from tests (tests copy the project and seed
-temporary artifact roots).
+temporary artifact roots). The sample report's outer run id is deterministic
+(`orbit-scoop-v4-sample`) and its build/test evidence hashes are pinned, while
+volatile host metadata (timestamps, `hostDurationMs`, temporary `/tmp` evidence
+paths) remains visible per the report manifest policy and is intentionally not
+scrubbed; tests assert the run id, result summary and asset hashes rather than
+byte-identical JSON across host runs.
 
 ## Step-by-step MCP workflow
 

@@ -899,12 +899,23 @@ test('snapshot-fork risk fixture provenance and deterministic verdict are comple
   expect(fixture.workerReuse.flBit5Masked).toBe(true)
   expect(fixture.goNoGo.fallback).toBe(HIDDEN_STATE_REUSE_FALLBACK_LABEL)
   expect(fixture.goNoGo.go.length).toBeGreaterThan(0)
+  const goText = fixture.goNoGo.go.join(' ')
+  expect(goText).toContain('6 runRiskTrial invocations (4/4/4/3/3/3 frames)')
+  expect(goText).toContain('16-frame cancellation/timeout trials aborted after frame 1')
+  expect(goText).toContain('30/5/2-frame worker-failure trials')
+  expect(goText).toContain('no SID trace/sample cases in V4A')
+  expect(goText).not.toContain('8-worker x 500-trial')
   expect(fixture.goNoGo.noGo.length).toBeGreaterThan(0)
   expect(fixture.cleanup.cancellation.tempSnapshotLeftovers).toBe(0)
   expect(fixture.cleanup.timeout.tempSnapshotLeftovers).toBe(0)
   expect(fixture.cleanup.workerFailure.strayChildren).toBe(0)
   expect(fixture.cleanup.workerFailure.tempSnapshotLeftovers).toBe(0)
   expect(fixture.longScaling.labels).toEqual(['measured', 'projected'])
+  expect(fixture.longScaling.note).toContain(
+    'Task 23 long smoke is separate from the V4A bounded risk tests'
+  )
+  expect(fixture.longScaling.note).toContain('RUN_LONG_VICE_TESTS=1')
+  expect(fixture.longScaling.note).toContain('8 workers x 500 trials x 5 frames')
 })
 
 test.skipIf(!hasRealVice)(

@@ -316,6 +316,68 @@ describe('sample project manifests and artifacts', () => {
     }
   })
 
+  test('run-sample export replaces an existing output directory, removes stale files and rewrites summary paths', () => {
+    const root = mkdtempSync(join(tmpdir(), 'orbit-scoop-export-'))
+    tempDirs.push(root)
+    const reportDir = join(root, 'project', 'reports', 'run-1')
+    const outDir = join(root, 'exported')
+    mkdirSync(join(reportDir, 'assets', 'nested'), { recursive: true })
+    writeFileSync(join(reportDir, 'report.html'), '<html>fresh</html>\n')
+    writeFileSync(join(reportDir, 'report.json'), '{"fresh":true}\n')
+    writeFileSync(join(reportDir, 'assets', 'image-1.png'), 'png-bytes')
+    writeFileSync(join(reportDir, 'assets', 'nested', 'image-2.png'), 'nested-png')
+    mkdirSync(join(outDir, 'stale-dir', 'deep'), { recursive: true })
+    writeFileSync(join(outDir, 'stale.txt'), 'stale file must disappear\n')
+    writeFileSync(join(outDir, 'stale-dir', 'deep', 'old.png'), 'stale nested file\n')
+    const summary = {
+      schemaVersion: 1,
+      ok: true,
+      report: {
+        reportHtml: join(reportDir, 'report.html'),
+        reportJson: join(reportDir, 'report.json'),
+        assetsDir: join(reportDir, 'assets')
+      }
+    }
+    const scriptUrl = pathToFileURL(join(SAMPLE, 'scripts', 'run-sample.mjs')).href
+    const result = runSampleHelperScript(`
+      import { writeExportSummary } from ${JSON.stringify(scriptUrl)}
+      const summary = ${JSON.stringify(summary)}
+      const returned = writeExportSummary(summary, ${JSON.stringify(reportDir)}, ${JSON.stringify(outDir)})
+      if (returned !== summary) process.exit(2)
+      process.stdout.write(JSON.stringify(returned))
+    `)
+    expect(result.status, result.stderr).toBe(0)
+    const printed = JSON.parse(result.stdout) as typeof summary & {
+      report: typeof summary.report & { exportDir?: string }
+    }
+    expect(printed.report.exportDir).toBe(outDir)
+    expect(printed.report.reportHtml).toBe(join(outDir, 'report.html'))
+    expect(printed.report.reportJson).toBe(join(outDir, 'report.json'))
+    expect(printed.report.assetsDir).toBe(join(outDir, 'assets'))
+    const written = readJson<typeof printed>(join(outDir, 'summary.json'))
+    expect(written.report).toEqual(printed.report)
+    expect(written.report.exportDir).toBe(outDir)
+    expect(written.report.reportHtml).toBe(join(outDir, 'report.html'))
+    expect(written.report.reportJson).toBe(join(outDir, 'report.json'))
+    expect(written.report.assetsDir).toBe(join(outDir, 'assets'))
+    expect(existsSync(join(outDir, 'stale.txt'))).toBe(false)
+    expect(existsSync(join(outDir, 'stale-dir'))).toBe(false)
+    expect(existsSync(join(outDir, 'summary.json'))).toBe(true)
+    expect(readFileSync(join(outDir, 'report.html'), 'utf8')).toBe('<html>fresh</html>\n')
+    expect(readFileSync(join(outDir, 'report.json'), 'utf8')).toBe('{"fresh":true}\n')
+    expect(readFileSync(join(outDir, 'assets', 'image-1.png'), 'utf8')).toBe('png-bytes')
+    expect(readFileSync(join(outDir, 'assets', 'nested', 'image-2.png'), 'utf8')).toBe('nested-png')
+    for (const path of [
+      written.report.reportHtml,
+      written.report.reportJson,
+      written.report.assetsDir
+    ]) {
+      expect(existsSync(path), path).toBe(true)
+    }
+    const stageLeftovers = readdirSync(root).filter((name) => name.includes('.stage-'))
+    expect(stageLeftovers).toEqual([])
+  })
+
   test('run-sample excludes committed reports and build output and rejects unsafe export targets', () => {
     const root = mkdtempSync(join(tmpdir(), 'orbit-scoop-filter-'))
     tempDirs.push(root)

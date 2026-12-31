@@ -36,7 +36,7 @@
     "flBit5Masked": true,
     "comparedWith": "compareWorkerState",
     "evidence": "Measured on VICE 3.9: a reused worker restored the prepared snapshot, ran 4 frames with a held joystick event, restored again and ran 4 clean frames; its full 64 KiB RAM and FL-masked registers matched a fresh worker running the clean trial (compareWorkerState equal=true, ramEqual=true, registerDiffs=[]). FL bit 5 is masked by compareWorkerState via cpuFlagsEqual.",
-    "hiddenStateEvidence": "Measured on VICE 3.9 with the fixture's active SID saw voice: fresh 3-frame WAV data was 5632 bytes SHA-256 2c0c9df3167cb89c56ae9bbe9f8f7a1851bc004ed17f8cdaeeddaf49dd2be645; a reused worker that UNDUMPed and ran 3+3 frames produced the same final 5632-byte segment SHA-256 (VICE WAV retains the last segment after UNDUMP) and identical final RAM/registers. Verdict hiddenStateReuseDeterministic=true; if any future case differs, Task 23/§6.3.1 routes it to fresh workers with the exact fallback label uses fresh workers for gone/hidden cases."
+    "hiddenStateEvidence": "Measured on VICE 3.9 with the fixture's active SID saw voice: fresh 3-frame WAV data was 5632 bytes SHA-256 2c0c9df3167cb89c56ae9bbe9f8f7a1851bc004ed17f8cdaeeddaf49dd2be645; a reused worker that UNDUMPed and ran 3+3 frames produced the same final 5632-byte segment SHA-256 (VICE WAV retains the last segment after UNDUMP) and identical final RAM/registers. Verdict hiddenStateReuseDeterministic=true; if any future case differs, Task 23/\u00a76.3.1 routes it to fresh workers with the exact fallback label uses fresh workers for gone/hidden cases."
   },
   "inputIsolation": {
     "verdict": "GO",
@@ -93,11 +93,11 @@
   "longScaling": {
     "smokeLocation": "src/main/vice/snapshotFork.integration.test.ts (RUN_LONG_VICE_TESTS=1)",
     "labels": ["measured", "projected"],
-    "note": "Task 23 already contains the 500-trial/8-worker RUN_LONG_VICE_TESTS=1 scaling smoke with measured vs projected labels; V4A observes that path in the spike doc and does not duplicate the 500-trial run in the regular gate."
+    "note": "Task 23 long smoke is separate from the V4A bounded risk tests: it only runs with RUN_LONG_VICE_TESTS=1 and uses 8 workers x 500 trials x 5 frames (wallMs 2856, hostMs 2901 in the Task 23 long log); V4A observes that path in the spike doc and does not duplicate the 500-trial run in the regular gate or claim its measured numbers as V4A bounded results."
   },
   "goNoGo": {
     "go": [
-      "bounded real-VICE fixture with tiny original C64 PRG and 4-frame trials",
+      "bounded real-VICE fixture with tiny original C64 PRG: 6 runRiskTrial invocations (4/4/4/3/3/3 frames) in the reuse/input/hidden-state test, 16-frame cancellation/timeout trials aborted after frame 1 with a queued skip, and 30/5/2-frame worker-failure trials; one provenance test plus three real-VICE tests (no SID trace/sample cases in V4A; V4B owns those)",
       "reused worker matches fresh worker RAM and FL-masked registers via compareWorkerState",
       "hidden SID/audio snapshot reuse deterministic for the fixture; production default hiddenStateReuseDeterministic=true matches fixture",
       "joystick trial input released between trials with no held-input leak",

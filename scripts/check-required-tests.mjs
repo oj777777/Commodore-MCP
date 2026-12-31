@@ -54,6 +54,75 @@ function normalizeRelative(root, filePath) {
   return value
 }
 
+/**
+ * Remove comments and string/template literal contents before marker scanning
+ * so fixture strings or docs-like comments cannot mark a pure unit test as a
+ * required real-VICE suite.
+ */
+export function stripCommentsAndStrings(source) {
+  let output = ''
+  let index = 0
+  let state = 'code'
+  let quote = ''
+  while (index < source.length) {
+    const char = source[index]
+    const next = source[index + 1]
+    if (state === 'code') {
+      if (char === '/' && next === '/') {
+        state = 'line-comment'
+        index += 2
+        continue
+      }
+      if (char === '/' && next === '*') {
+        state = 'block-comment'
+        index += 2
+        continue
+      }
+      if (char === "'" || char === '"' || char === '`') {
+        state = 'string'
+        quote = char
+        index += 1
+        continue
+      }
+      output += char
+      index += 1
+      continue
+    }
+    if (state === 'line-comment') {
+      if (char === '\n') {
+        output += '\n'
+        state = 'code'
+      }
+      index += 1
+      continue
+    }
+    if (state === 'block-comment') {
+      if (char === '*' && next === '/') {
+        state = 'code'
+        index += 2
+      } else {
+        if (char === '\n') output += '\n'
+        index += 1
+      }
+      continue
+    }
+    if (state === 'string') {
+      if (char === '\\') {
+        index += 2
+        continue
+      }
+      if (char === quote) {
+        state = 'code'
+        quote = ''
+      } else if (char === '\n') {
+        output += '\n'
+      }
+      index += 1
+    }
+  }
+  return output
+}
+
 function walkFiles(dir, root, files) {
   if (!existsSync(dir)) return
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
@@ -77,7 +146,7 @@ export function discoverRequiredRealViceFiles(root = process.cwd()) {
   walkFiles(resolvedRoot, resolvedRoot, files)
   const required = []
   for (const rel of files) {
-    const text = readFileSync(join(resolvedRoot, rel), 'utf8')
+    const text = stripCommentsAndStrings(readFileSync(join(resolvedRoot, rel), 'utf8'))
     if (REQUIRED_MARKERS.some((marker) => marker.test(text))) required.push(rel)
   }
   return required.sort()
@@ -205,18 +274,24 @@ export function checkRequiredReports({ root = process.cwd(), reports }) {
     violations.push('No JUnit or JSON test report was provided.')
   }
   const requiredSet = new Set(requiredFiles)
-  let requiredTests = 0
-  let allowedSkipped = 0
+  const requiredIdentities = new Set()
+  const allowedSkipIdentities = new Set()
+  const identityFor = (file, name) =>
+    `${file}\0${String(name)
+      .replace(/\s*>\s*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()}`
   for (const report of reports) {
     const label = report.label ?? 'report'
     const seenRequiredFiles = new Set()
     let requiredCount = 0
     for (const test of report.tests) {
       const file = normalizeRelative(resolvedRoot, test.file)
+      const identity = identityFor(file, test.name)
       if (requiredSet.has(file)) {
         seenRequiredFiles.add(file)
         requiredCount += 1
-        requiredTests += 1
+        requiredIdentities.add(identity)
         if (test.status === 'skipped') {
           violations.push(`${label}: required real-VICE test skipped: ${file} :: ${test.name}`)
         } else if (test.status !== 'passed') {
@@ -225,7 +300,7 @@ export function checkRequiredReports({ root = process.cwd(), reports }) {
           )
         }
       } else if (test.status === 'skipped') {
-        allowedSkipped += 1
+        allowedSkipIdentities.add(identity)
       } else if (test.status === 'failed' || test.status === 'error') {
         violations.push(`${label}: test failed (${test.status}): ${file} :: ${test.name}`)
       }
@@ -243,8 +318,8 @@ export function checkRequiredReports({ root = process.cwd(), reports }) {
     ok: violations.length === 0,
     requiredFiles,
     violations,
-    requiredTests,
-    allowedSkipped
+    requiredTests: requiredIdentities.size,
+    allowedSkipped: allowedSkipIdentities.size
   }
 }
 

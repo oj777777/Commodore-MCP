@@ -71,7 +71,9 @@ Fixture license: GPL-3.0-or-later (SPDX headers on all new tests/sources).
     verifying live resources, exact 15-event register/value/frame trace,
     no-filter/no-combined-waveform risks, fresh session start options without
     snapshot input, and cleanup.
-  - Real-VICE `recordSidAudioFromPrg` twice per model (12 fresh children total)
+  - Real-VICE `recordSidAudioFromPrg` twice per model (6 fresh audio children
+    total, 2 per model; the separate trace test also starts 3 fresh trace
+    sessions, 1 per model, for 15 events each)
     with a decoy `.vsf` supplied in `AudioDeps.snapshotPath`; verifies finalised
     WAV format/sample frames/preamble, expected peak/RMS within ±0.02,
     deterministic same-model WAV hash across fresh spawns, ignored decoy
@@ -114,8 +116,6 @@ All models: WAV 48000 Hz mono 16-bit, 3830 data bytes / 1915 sample frames,
 preamble 0; exact write trace registers/values/frames match fixture; decoy
 `.vsf` untouched and `snapshotUsed: ""`; no `snapshots` artifact directory.
 Comparison matrix rows match contract verdicts (see fixture JSON observations).
-
-## Limits
 
 ## Limitations
 
