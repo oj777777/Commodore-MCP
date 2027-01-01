@@ -62,10 +62,8 @@ capability errors instead of guessing.
 | Project file | Every project needs `commodore-studio.json` at its root                                                |
 | Client       | Any MCP client that launches stdio servers                                                             |
 
-The server is published on npm; `commodore-mcp@4.0.1` is the latest published
-release and `commodore-mcp@4.0.2` is the current release candidate pending
-tag and release approval. After publication, run 4.0.2 with `npx`, install it
-globally, or install from a source checkout.
+The server is published on npm as `commodore-mcp@4.0.2`. Run it with `npx`,
+install it globally, or install from a source checkout.
 
 ---
 

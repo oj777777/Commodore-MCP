@@ -18,9 +18,7 @@ Try the same workflow on a deliberate bug: [debug walkthrough](docs/debug-walkth
 
 ## Try it
 
-`commodore-mcp@4.0.2` is the current release candidate; the latest release
-published on npm is `commodore-mcp@4.0.1`. After 4.0.2 publication, run it
-directly with `npx`
+`commodore-mcp@4.0.2` is published on npm. Run it directly with `npx`
 (Node.js 22.22.2 or newer; `init` can download the pinned Linux x64 / macOS
 arm64 toolchain, or use VICE 3.6+ and 64tass on `PATH`):
 
@@ -223,26 +221,26 @@ emulator queue.
 
 ## Verification and current status
 
-Version `4.0.2` is the current input-replay verification repair candidate on
-the `fix/input-replay-state-verification` branch; it has passed local mandatory
-verification with **66 test files / 1,413 tests** and **11 required real-VICE
-files / 41 tests** (0 failed, 0 skipped), plus independent QA and the On the
-Run positive/negative checkpoint acceptance. Tagging, GitHub Release creation,
-and npm publication remain separate approvals.
-
-Version `4.0.1` remains the latest tagged and published release:
-[`v4.0.1`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.1) is
+Version `4.0.2` is tagged
+[`v4.0.2`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.2) and
 published on npm as
-[`commodore-mcp@4.0.1`](https://www.npmjs.com/package/commodore-mcp). Release
+[`commodore-mcp@4.0.2`](https://www.npmjs.com/package/commodore-mcp). Release
 workflow run
-[`53042315227`](https://github.com/oj777777/Commodore-MCP/actions/runs/53042315227)
+[`53181686433`](https://github.com/oj777777/Commodore-MCP/actions/runs/53181686433)
 passed all five jobs on the tagged commit: package verification, pinned
 real-VICE proof, clean-container smoke, npm publication with provenance, and
-GitHub Release creation. This entry-point resolution patch passed local
-mandatory verification with **63 test files / 1,353 tests** and **10 required
-real-VICE files / 36 tests** (0 failed, 0 skipped), plus independent QA and
-the On the Run trial (resolved entry `2061`, PRG unchanged, 21/21 gameplay
-steps). The preceding 4.0.0 release workflow run
+GitHub Release creation. The input-replay strict verification repair passed
+local mandatory verification with **66 test files / 1,413 tests** and **11
+required real-VICE files / 41 tests** (0 failed, 0 skipped), plus independent
+QA, the Orbit Scoop sample (`stateVerified: true`, report summary `{ total: 4,
+pass: 2, fail: 0, warn: 2 }`), and positive plus negative On the Run
+checkpoint acceptance. Version `4.0.1` remains the previous release: tagged
+[`v4.0.1`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.1),
+published on npm as
+[`commodore-mcp@4.0.1`](https://www.npmjs.com/package/commodore-mcp), and
+verified by release workflow run
+[`53042315227`](https://github.com/oj777777/Commodore-MCP/actions/runs/53042315227).
+The preceding 4.0.0 release workflow run
 [`53011174215`](https://github.com/oj777777/Commodore-MCP/actions/runs/53011174215)
 passed package verification, pinned real-VICE proof, clean-container smoke,
 npm publication and GitHub release creation on the tagged 4.0.0 commit. The

@@ -8,10 +8,10 @@ figures, coverage denominators, and the GitHub Actions gates defined for it.
 The normative upgrade guide is [`migration-v4.md`](migration-v4.md); the
 verification/review workflow is in
 [`development-workflow.md`](development-workflow.md). It separates the 4.0.2
-input-replay strict verification candidate verification, the previous tagged
+input-replay strict verification and tagged release proof, the previous tagged
 4.0.1 release proof, the previous tagged 4.0.0 release proof, current
 standalone CI observations, the tags/releases and npm state observed on
-2026-12-31, and the historical 3.0.0 verification record. Local, historical,
+2027-01-01, and the historical 3.0.0 verification record. Local, historical,
 and tagged GitHub Actions results are identified separately.
 
 ## Current 4.0.2 verification state
@@ -19,7 +19,7 @@ and tagged GitHub Actions results are identified separately.
 - The MCP product version is `4.0.2` (root `VERSION`, `package.json` and
   generated `src/mcp/version.ts`) with exactly **62 tools** and a **28-tool**
   `batch_execute` allowlist.
-- **Input replay strict verification repair (candidate):** default isolated
+- **Input replay strict verification repair:** default isolated
   `input_replay verify` requires at least one meaningful checkpoint result.
   Empty legacy checkpoints are skipped and counted; default zero-checkpoint
   verification fails with `verificationMode: "timeline_only"` and a warning.
@@ -31,9 +31,8 @@ and tagged GitHub Actions results are identified separately.
   `record_checkpoint` captures memory ranges, screen hash, and named registers
   through read-only chunked capture with strict selector limits, stopped-frame
   boundary checks, pre/post fingerprints, and stop/capture race handling.
-- **Local mandatory verification (candidate branch
-  `fix/input-replay-state-verification`):** full `REQUIRE_VICE=1 npm run
-  verify` passed **66 test files / 1,413 tests, 0 failed, 0 skipped** with
+- **Local mandatory verification (before 4.0.2 tagging):** full
+  `REQUIRE_VICE=1 npm run verify` passed **66 test files / 1,413 tests, 0 failed, 0 skipped** with
   JUnit/JSON reporters; the zero-skip checker confirmed **11 required real-VICE
   files / 41 required tests, 0 skipped required, 0 allowed baseline skips**.
   The Orbit Scoop sample passed with `stateVerified: true`,
@@ -46,9 +45,26 @@ and tagged GitHub Actions results are identified separately.
   failed as expected for a deliberately corrupted memory checkpoint without
   upstream source edits. Independent Agent B QA returned PASS after fixing
   legacy-selector and concurrent-capture findings.
-- **Release status:** `4.0.2` is not yet tagged, released, or published to npm;
-  those steps require separate explicit approval. The historical tagged
-  `4.0.1` release record and `4.0.2` npm/CI evidence are kept separate.
+- **Tagged 4.0.2 release (observed 2027-01-01):** PR #2 merged to `main` at
+  `5e492604b1833a93102d93f5f126b199477cdedc` (`5e49260`), preserving commit
+  `2aa85ff`. Annotated tag `v4.0.2` (tag object
+  `bd29af428c598597287fa5c3305f653b713a7c1d`, peeled to `5e49260`) triggered
+  release workflow run
+  [`53181686433`](https://github.com/oj777777/Commodore-MCP/actions/runs/53181686433),
+  which passed all five jobs: `verify release package`, `real VICE 3.9 release
+  proof (Linux)`, `clean-container smoke`, `publish npm package with
+  provenance`, and `create GitHub release`. GitHub Release
+  [`v4.0.2`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.2)
+  was published on 2027-01-01 with `commodore-mcp-4.0.2.tgz` (1,412,118 bytes,
+  SHA-256
+  `dd7d2e701c83bf76f1efc8335059fcd84ee744364538a6b9f10761663699dda3`).
+  npm `commodore-mcp@4.0.2` is published as `latest` (versions
+  `0.0.0-stage`, `4.0.0`, `4.0.1`, `4.0.2`); a fresh-cache
+  `npx --yes commodore-mcp@4.0.2 --version` prints `4.0.2`, and the npm
+  tarball SHA-256 matches the GitHub Release asset. Main CI run
+  `53179947081` and verification-only release dispatch `53180913799` passed
+  on the same commit before tagging. The historical tagged `4.0.1` release
+  record and `4.0.2` npm/CI evidence are kept separate.
 
 ## Previous 4.0.1 release record
 
@@ -531,32 +547,33 @@ releases exist separately from the toolchain release.
 
 ## npm name and publication
 
-`commodore-mcp@4.0.1` is published on npm as `latest` from annotated tag
-`v4.0.1` at merge commit `9ba42d088e2bb44ff48629216354a6b1fb1ee665` by release
-workflow run [`53042315227`](https://github.com/oj777777/Commodore-MCP/actions/runs/53042315227)
+`commodore-mcp@4.0.2` is published on npm as `latest` from annotated tag
+`v4.0.2` at merge commit `5e492604b1833a93102d93f5f126b199477cdedc` by release
+workflow run [`53181686433`](https://github.com/oj777777/Commodore-MCP/actions/runs/53181686433)
+(GitHub Release [`v4.0.2`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.2)).
+The registry reports `version` `4.0.2` and `dist-tags.latest` `4.0.2`, with
+published versions `0.0.0-stage`, `4.0.0`, `4.0.1`, and `4.0.2`. A fresh-cache
+`npx --yes commodore-mcp@4.0.2 --version` prints `4.0.2`; the downloaded npm
+tarball has SHA-256
+`dd7d2e701c83bf76f1efc8335059fcd84ee744364538a6b9f10761663699dda3`, matching
+the GitHub Release asset. The previous `commodore-mcp@4.0.1` remains published
+from annotated tag `v4.0.1` at merge commit
+`9ba42d088e2bb44ff48629216354a6b1fb1ee665` by release workflow run
+[`53042315227`](https://github.com/oj777777/Commodore-MCP/actions/runs/53042315227)
 (GitHub Release [`v4.0.1`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.1)).
-The registry reports `version` `4.0.1` and `dist-tags.latest` `4.0.1`, with
-published versions `0.0.0-stage`, `4.0.0`, and `4.0.1`. A fresh-cache
-`npx --yes commodore-mcp@4.0.1 --version` prints `4.0.1`, and a temporary
-install reports the same version through the published package bin. The
-previous `commodore-mcp@4.0.0` remains published from annotated tag `v4.0.0` at
-commit `7a8090e` by release workflow run `53011174215` (GitHub Release
-`v4.0.0`). Publication remains tag-driven and requires the full workflow and
-npm credentials as guarded in `release.yml`. Local and manual
+The previous `commodore-mcp@4.0.0` remains published from annotated tag
+`v4.0.0` at commit `7a8090e` by release workflow run `53011174215` (GitHub
+Release `v4.0.0`). Publication remains tag-driven and requires the full
+workflow and npm credentials as guarded in `release.yml`. Local and manual
 `workflow_dispatch` runs remain verification-only. If a future release needs a
 different package name, update the README install command, badge and release
 workflow together.
 
-`commodore-mcp@4.0.2` is prepared on the `fix/input-replay-state-verification`
-branch but is not yet tagged, released, or published to npm; those steps
-require separate explicit approval. The latest published release remains
-`commodore-mcp@4.0.1` as recorded above.
+## Input replay strict verification repair (4.0.2 release)
 
-## Input replay strict verification repair (4.0.2 candidate)
-
-This section documents the input-replay repair included in the 4.0.2 release
-candidate; it does not change the published 4.0.1 release record, historical
-run IDs/links or checksum evidence above.
+This section documents the input-replay repair included in the 4.0.2 release;
+it does not change the published 4.0.1 release record, historical run IDs/links
+or checksum evidence above.
 
 - `input_replay verify` is strict by default: meaningful memory/screen/register
   checkpoints are required, zero meaningful checkpoints fail with the
@@ -580,7 +597,6 @@ run IDs/links or checksum evidence above.
   `MANUAL.md` §9.14. Reports and `run-sample.mjs` carry and require the strict
   fields while the committed sample summary remains
   `{ total: 4, pass: 2, fail: 0, warn: 2 }`.
-- The coordinator full verified gate on the 4.0.2 candidate tree passed (66
-  test files / 1,413 tests; 11 required real-VICE files / 41 tests, 0 skipped);
-  tagging, GitHub Release creation, and npm publication remain separate
-  approvals.
+- The coordinator full verified gate on the 4.0.2 release tree passed (66 test
+  files / 1,413 tests; 11 required real-VICE files / 41 tests, 0 skipped), and
+  release workflow run `53181686433` completed all five jobs for tag `v4.0.2`.
