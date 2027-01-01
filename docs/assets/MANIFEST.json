@@ -6,7 +6,7 @@
   "build": {
     "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
     "prgSha256": "fa5457144b2992dff74e1add1e4446a8fe0555650584fc8d24d218441635f9e4",
-    "serverVersion": "4.0.1",
+    "serverVersion": "4.0.2",
     "machine": "c64",
     "toolchain": "64tass"
   },

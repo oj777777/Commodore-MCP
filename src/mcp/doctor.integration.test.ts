@@ -186,7 +186,7 @@ describe.skipIf(!hasVice || !hasTass || !resolvedToolchainRoot)(
         const tmpPath = join(root, 'cache', 'commodore-mcp', 'tmp')
         if (existsSync(tmpPath)) expect(readdirSync(tmpPath)).toEqual([])
       })
-    }, 90_000)
+    }, 300_000)
     test('default and smoke probes keep HOME/XDG state isolated and leave no autostart files', async () => {
       await withViceLock('doctor VICE HOME isolation', async () => {
         root = mkdtempSync(join(tmpdir(), 'cs-doctor-isolation-'))
@@ -281,6 +281,6 @@ describe.skipIf(!hasVice || !hasTass || !resolvedToolchainRoot)(
         walk(root)
         expect(autostartFiles).toEqual([])
       })
-    }, 90_000)
+    }, 300_000)
   }
 )

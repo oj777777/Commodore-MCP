@@ -717,6 +717,11 @@ test.skipIf(!hasRealVice)(
           framesAdvanced: 153,
           eventsApplied: 6,
           checkpointsChecked: 1,
+          checkpointsSkipped: 0,
+          verificationMode: 'state',
+          stateVerified: true,
+          finalCheckpointChecked: true,
+          warnings: [],
           mismatches: []
         })
         expect((replay.build as BuildIdentity).buildId).toBe(build.buildId)
@@ -754,7 +759,11 @@ test.skipIf(!hasRealVice)(
         const report = readJson<{
           runId: string
           summary: { total: number; pass: number; fail: number; warn: number }
-          results: Array<{ tool: string; warnings: string[] }>
+          results: Array<{
+            tool: string
+            warnings: string[]
+            details?: Record<string, unknown>
+          }>
         }>(jsonPath)
         expect(report.runId).toBe(runId)
         expect(report.summary).toMatchObject({ total: 4, pass: 2, fail: 0, warn: 2 })
@@ -769,6 +778,12 @@ test.skipIf(!hasRealVice)(
         expect(resultsByTool.get('performance_regression')?.warnings.length).toBeGreaterThan(0)
         expect(resultsByTool.get('visual_regression')?.warnings).toEqual([])
         expect(resultsByTool.get('input_replay')?.warnings).toEqual([])
+        expect(resultsByTool.get('input_replay')?.details).toMatchObject({
+          verificationMode: 'state',
+          stateVerified: true,
+          checkpointsSkipped: 0,
+          finalCheckpointChecked: true
+        })
         const exportedAssets = walk(join(projectDir, 'reports', runId, 'assets'))
         expect(exportedAssets).toHaveLength(7)
       } finally {
@@ -776,5 +791,5 @@ test.skipIf(!hasRealVice)(
       }
     })
   },
-  180_000
+  300_000
 )

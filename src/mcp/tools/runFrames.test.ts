@@ -325,7 +325,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<{
     labels: LABELS,
     entryAddress: MAIN,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.1'
+    serverVersion: '4.0.2'
   })
   const stored = await storeBuild(store, identity, PRG, LABELS)
   const lastBuild: BuildResult = {

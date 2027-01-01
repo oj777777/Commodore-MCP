@@ -254,7 +254,7 @@ function createEnv(permissions: ReadonlySet<ToolPermission>): CaseEnv {
       labels,
       entryAddress: 0x0810,
       createdAt: '2026-01-01T00:00:00.000Z',
-      serverVersion: '4.0.1'
+      serverVersion: '4.0.2'
     })
     await storeBuild(store, identity, prg, labels)
     vice.runningBuild = identity
@@ -663,6 +663,15 @@ const DYNAMIC_CASES: readonly DynamicCase[] = [
     toolName: 'input_replay',
     staticPermission: 'read',
     args: { action: 'record_stop' },
+    requires: ['emulator-control'],
+    checksStatic: false,
+    createTool: (env) => inputReplayTool(envSpies(env, 'input_replay') as never)
+  },
+  {
+    name: 'input_replay record_checkpoint emulator-control',
+    toolName: 'input_replay',
+    staticPermission: 'read',
+    args: { action: 'record_checkpoint', checkpoint: { screen: true } },
     requires: ['emulator-control'],
     checksStatic: false,
     createTool: (env) => inputReplayTool(envSpies(env, 'input_replay') as never)

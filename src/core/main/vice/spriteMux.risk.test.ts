@@ -158,7 +158,7 @@ async function makeSpriteHarness(program: SpriteProgramFixture): Promise<SpriteH
     labels: program.labels,
     entryAddress: program.runAddress,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.1'
+    serverVersion: '4.0.2'
   })
   const stored = await storeBuild(store, identity, prg, program.labels)
   const lastBuild: BuildResult = {
@@ -179,7 +179,7 @@ async function makeSpriteHarness(program: SpriteProgramFixture): Promise<SpriteH
     defaultVideoStandard: 'PAL',
     primary: { live: false, videoStandard: 'PAL' },
     lastBuild,
-    serverVersion: '4.0.1',
+    serverVersion: '4.0.2',
     permissions,
     createSession: () => {
       const session = new ViceSession()

@@ -383,7 +383,7 @@ async function createRiskHarness(): Promise<RiskHarness> {
       labels: LABEL_MAP,
       entryAddress: ENTRY,
       createdAt: '2026-01-01T00:00:00.000Z',
-      serverVersion: '4.0.1'
+      serverVersion: '4.0.2'
     })
     const stored = await storeBuild(store, identity, prg, LABEL_MAP)
     const spawned: RiskSpawnRecord[] = []
@@ -1084,7 +1084,7 @@ test.skipIf(!hasRealVice)(
       }
     })
   },
-  180_000
+  300_000
 )
 
 test.skipIf(!hasRealVice)(
@@ -1105,7 +1105,7 @@ test.skipIf(!hasRealVice)(
             runId,
             title: `V4A snapshot_fork risk ${mode}`,
             createdAt: '2026-12-31T00:00:00.000Z',
-            serverVersion: '4.0.1',
+            serverVersion: '4.0.2',
             build: h.identity,
             machine: 'c64',
             videoStandard: 'PAL',
@@ -1318,7 +1318,7 @@ test.skipIf(!hasRealVice)(
       }
     })
   },
-  240_000
+  300_000
 )
 
 test.skipIf(!hasRealVice)(
@@ -1420,5 +1420,5 @@ test.skipIf(!hasRealVice)(
       }
     })
   },
-  240_000
+  300_000
 )

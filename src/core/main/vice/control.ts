@@ -492,6 +492,25 @@ export interface ControlJoystickObservation {
   frameAfter: number
 }
 
+export interface ControlJoystickBeforeObservation {
+  port: 1 | 2
+  action: 'set' | 'press' | 'release'
+  mask: number
+  frames?: number
+  frameBefore: number
+}
+
+export interface ControlJoystickFailureObservation {
+  port: 1 | 2
+  action: 'press'
+  frames: number
+  frameBefore: number
+  frameAfter: number
+  framesAdvanced?: number
+  breakpoint?: { checkpoint: number; pc: number }
+  error: unknown
+}
+
 export interface ControlFrameAdvanceObservation {
   framesAdvanced: number
   frameBefore: number
@@ -500,7 +519,11 @@ export interface ControlFrameAdvanceObservation {
 
 /** Optional passive observer used by input replay recording. */
 export interface ControlInputObserver {
+  /** Called after argument validation and before any joystick write/frame advance. */
+  onBeforeJoystick?: (event: ControlJoystickBeforeObservation) => void | Promise<void>
   onJoystick?: (event: ControlJoystickObservation) => void | Promise<void>
+  /** Best-effort invalidation hook after a failed/partial press is neutralized. */
+  onJoystickFailure?: (event: ControlJoystickFailureObservation) => void | Promise<void>
   onFrameAdvance?: (event: ControlFrameAdvanceObservation) => void | Promise<void>
 }
 
@@ -1977,6 +2000,14 @@ export class ViceControl implements FrameHost {
 
     const lines = ~mask & JOYSTICK_NEUTRAL_LINES
 
+    await this.inputObserver?.onBeforeJoystick?.({
+      port,
+      action,
+      mask: action === 'release' ? 0 : mask,
+      ...(frames !== undefined ? { frames } : {}),
+      frameBefore
+    })
+
     if (action === 'release') {
       const configuredNow = await this.ensureJoyportDevice(port)
       try {
@@ -2032,7 +2063,13 @@ export class ViceControl implements FrameHost {
     }
 
     let position: TimingSnapshot | undefined
-    let failure: { error: unknown } | undefined
+    let failure:
+      | {
+          error: unknown
+          framesAdvanced?: number
+          breakpoint?: { checkpoint: number; pc: number }
+        }
+      | undefined
     let neutralFailure: unknown
     let restoreFailure: unknown
     try {
@@ -2040,6 +2077,23 @@ export class ViceControl implements FrameHost {
       try {
         const advance = await this.frameAdvance({ count: frames, align: false, resume: false })
         position = advance.to
+        if (
+          advance.completed !== true ||
+          advance.framesAdvanced !== frames ||
+          advance.breakpoint !== undefined
+        ) {
+          const breakpoint = advance.breakpoint
+          const stopDetail = breakpoint
+            ? ` at checkpoint ${breakpoint.checkpoint} (PC $${breakpoint.pc.toString(16).padStart(4, '0')})`
+            : ''
+          failure = {
+            error: new Error(
+              `Joystick press failed after a partial advance: advanced ${advance.framesAdvanced} of ${frames} frame(s)${stopDetail}; input was neutralised.`
+            ),
+            framesAdvanced: advance.framesAdvanced,
+            ...(breakpoint !== undefined ? { breakpoint } : {})
+          }
+        }
       } finally {
         this.suppressFrameObserver -= 1
       }
@@ -2067,6 +2121,27 @@ export class ViceControl implements FrameHost {
         } catch (error) {
           restoreFailure = error
         }
+      }
+    }
+
+    if (failure !== undefined || neutralFailure !== undefined || restoreFailure !== undefined) {
+      const failureError =
+        failure?.error ?? neutralFailure ?? restoreFailure ?? new Error('Joystick press failed.')
+      const framesAdvanced =
+        failure?.framesAdvanced ?? (position !== undefined ? frames : undefined)
+      try {
+        await this.inputObserver?.onJoystickFailure?.({
+          port,
+          action: 'press',
+          frames,
+          frameBefore,
+          frameAfter: this.frame,
+          ...(framesAdvanced !== undefined ? { framesAdvanced } : {}),
+          ...(failure?.breakpoint !== undefined ? { breakpoint: failure.breakpoint } : {}),
+          error: failureError
+        })
+      } catch {
+        // Best-effort invalidation never hides the primary joystick failure.
       }
     }
 

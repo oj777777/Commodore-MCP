@@ -34,7 +34,7 @@ AI assistant, an editor with MCP support, or your own script. The client can
 - record SID audio as WAV, and try the experimental `hot_reload` and
   `pal_ntsc_test` workflows.
 
-Version 4.0.1 ships **62 tools**: the original 19 version 1 tools, 26 version 2
+Version 4.0.2 ships **62 tools**: the original 19 version 1 tools, 26 version 2
 tools, 10 version 3 testing and analysis tools and the 7 registered version 4
 tools (`run_frames`, `snapshot_fork`, `memory_checksum`, `memory_compare`,
 `artifact`, `sprite_mux_check` and `sid_compare`). One server process serves one
@@ -62,8 +62,10 @@ capability errors instead of guessing.
 | Project file | Every project needs `commodore-studio.json` at its root                                                |
 | Client       | Any MCP client that launches stdio servers                                                             |
 
-The server is published on npm as `commodore-mcp@4.0.1`. Run it with `npx`,
-install it globally, or install from a source checkout.
+The server is published on npm; `commodore-mcp@4.0.1` is the latest published
+release and `commodore-mcp@4.0.2` is the current release candidate pending
+tag and release approval. After publication, run 4.0.2 with `npx`, install it
+globally, or install from a source checkout.
 
 ---
 
@@ -72,18 +74,18 @@ install it globally, or install from a source checkout.
 Run directly from npm without installing:
 
 ```bash
-npx -y commodore-mcp@4.0.1 --version
-# 4.0.1
+npx -y commodore-mcp@4.0.2 --version
+# 4.0.2
 
-npx -y commodore-mcp@4.0.1 --help
+npx -y commodore-mcp@4.0.2 --help
 ```
 
 Or install it globally:
 
 ```bash
-npm install -g commodore-mcp@4.0.1
+npm install -g commodore-mcp@4.0.2
 commodore-mcp --version
-# 4.0.1
+# 4.0.2
 
 commodore-mcp --help
 ```
@@ -171,7 +173,7 @@ Current release assets and limits:
   installer.
 
 If you already have a working VICE 3.6+ and 64tass on `PATH`, you can skip the
-installer entirely. Version 4.0.1 tools are tested against VICE 3.9.
+installer entirely. Version 4.0.2 tools are tested against VICE 3.9.
 
 ---
 
@@ -562,10 +564,12 @@ emulator, but cannot modify files or drive it.
 `emulator-write` permission covers `memory_write`, `snapshot_load`,
 `sid_audio_record` and `hot_reload`. It is granted by `--full` or `--agent`.
 The `input_replay` tool has static `read` permission and re-checks permissions
-per action: `record_start`, `record_stop`, `play` and `verify` require
-`emulator-control`, `delete` and project export require `write`, `list` is
-read-only, and replaying a snapshot-origin replay requires `emulator-write` to
-restore the snapshot.
+per action: `record_start`, `record_stop`, `record_checkpoint`, `play` and
+`verify` require `emulator-control`, `delete` and project export require
+`write`, `list` is read-only, and replaying a snapshot-origin replay requires
+`emulator-write` to restore the snapshot. For `input_replay`, the dynamic
+permission check runs before schema parsing on the server path; directly called
+handlers check permission first as well.
 
 Flags are additive unless `--read-only` appears after them, which resets the
 permission set to read only and clears any earlier permission flags. A flag
@@ -891,7 +895,7 @@ available with `--full` or `--agent`, and `emulator-control` with
 | ------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `gameplay_test`          | emulator-control | `name?`, `scenario` (v1/v2 object or path), `target?` (`isolated`/`primary`), `source?`, `buildId?`, `snapshot?`, `maxFrames?`, `stopOnFailure?`, `resume?`, `includeImages?`, `includeImage?`, `reportName?`, `exportPath?`, `retry?`, `timeoutMs?`, `vars?`                                                                                        | Run deterministic v1/v2 scenarios with waits, vars/macros/loops/ready, input, capture, assertions, measures and bounded partial/evidence/status results; defaults to isolated temporary VICE; never batch-allowlisted (§9.23)                                                                                                                                    |
 | `frame_budget`           | emulator-control | `frames?`, `warmupFrames?`, `marker?`, `markerPolicy?`, `budgetCycles?`, `reservedCycles?`, `boundaryLine?`, `perFrame?`, `includeWorstTrace?`, `target?` (`primary`/`isolated`), `resume?`, `mode?` (`period`/`active`), `subsystems?`, `budgets?`, `includeVicDmaEstimate?`, `timeoutMs?`                                                          | Measure per-frame VIC-II work cycles between marker checkpoints (period) or active subsystem intervals with optional VIC DMA estimate (active); compare against geometry/explicit or active budgets and report overruns; never batch-allowlisted (§9.15)                                                                                                         |
-| `input_replay`           | read             | `action` (`record_start`/`record_stop`/`list`/`play`/`verify`/`delete`), `id?` (`record_stop` active base-id guard), `name?`, `snapshot?`, `maxFrames?`, `maxEvents?`, `target?` (`record_start` only `primary`; `play`/`verify` `isolated` default or `primary`), `exportPath?`, `source?`, `buildId?`, `force?`, `allowDifferentBuild?`, `resume?` | Record joystick input at frame boundaries and list, play/verify v1/v2 replays (including v2 loop replay) or delete stored replays; dynamic `emulator-control`, `emulator-write` and `write` checks per action; `record_start` rejects `isolated` before side effects and `record_stop` returns the stored collision-suffixed id; never batch-allowlisted (§9.14) |
+| `input_replay`           | read             | `action` (`record_start`/`record_stop`/`record_checkpoint`/`list`/`play`/`verify`/`delete`), `id?` (`record_stop`/`record_checkpoint` active base-id guard), `name?`, `snapshot?`, `maxFrames?`, `maxEvents?`, `checkpoint?` (`record_checkpoint` selectors: `memory?`, `screen?`, `registers?`), `target?` (`record_start` only `primary`; `play`/`verify` `isolated` default or `primary`), `exportPath?`, `source?`, `buildId?`, `force?`, `allowDifferentBuild?`, `allowTimelineOnly?` (`verify` opt-in), `resume?` | Record joystick input at frame boundaries, add state checkpoints with `record_checkpoint`, and list, play/verify v1/v2 replays (including v2 loop replay) or delete stored replays; dynamic `emulator-control`, `emulator-write` and `write` checks per action; strict default verification requires meaningful checkpoints; `record_start` rejects `isolated` before side effects and `record_stop` returns the stored collision-suffixed id; never batch-allowlisted (§9.14) |
 | `raster_heatmap`         | emulator-control | `frames?`, `stepLines?`, `lineRange?`, `sample?` (`auto`/`chis`/`pc`), `includeImage?`, `includeReport?`, `top?`, `target?` (`primary`/`isolated`), `resume?`, `warmupFrames?`, `snapshot?`, `source?` (`last_build`/`build_id`), `buildId?`, `timeoutMs?`                                                                                           | Sample CPU activity across VIC-II raster lines with honest instruction-start or stop-PC accounting, measurement metadata, coverage denominators, routines and DMA estimates plus optional deterministic standalone PNG report; never batch-allowlisted (§9.16)                                                                                                   |
 | `sprite_conflicts`       | emulator-control | `frames?`, `sampleEveryLines?`, `sprites?`, `includeCollisions?`, `resolvePixels?`, `includeImage?`, `includeReport?`, `target?` (`primary`/`isolated`), `resume?`                                                                                                                                                                                   | Analyze VIC-II sprite geometry, overlaps, duplicate pointers/data, visibility and multiplexer hazards with optional opt-in collision latches and deterministic PNG report; never batch-allowlisted (§9.17)                                                                                                                                                       |
 | `sid_analyzer`           | emulator-control | `frames?`, `sampleMode?` (`frame`/`line`), `sampleEvery?`, `voices?` (`1`/`2`/`3`/`all`), `detectInterruptions?`, `includeAudio?`, `seconds?`, `path?`, `maxEvents?`, `target?`, `resume?`                                                                                                                                                           | Analyze observed SID register-latch samples across frames or lines (gate/frequency/waveform/pulse/ADSR/filter/volume changes, retriggers, inferred interruptions) with optional WAV audio analysis; never batch-allowlisted (§9.18)                                                                                                                              |
@@ -1666,7 +1670,10 @@ profiling.` or a profiler capability error; file, build, run, memory,
   `finally`, and stop the child on every success or failure path.
 - `input_replay` creates one `replays/<id>.json` file per recording and accepts
   at most 1,000,000 frames, 1,000,000 events and 16 MB of JSON; press events
-  hold for 1–600 frames.
+  hold for 1–600 frames. Live recordings accept at most 1,024 checkpoints.
+  `record_checkpoint` selectors allow up to 64 memory ranges covering at most
+  65,536 bytes total (inclusive `$0000`–`$ffff`, read in chunks of at most 4096
+  bytes) and up to 64 registers; `screen` is an optional boolean.
 - `frame_budget` isolated runs own one short-lived headless VICE child and
   stop it in `finally`; primary runs keep the live child but clean every
   internal checkpoint and leave the CPU stopped unless `resume: true`.
@@ -1807,6 +1814,24 @@ re-checks action permissions as documented below; it is never batch-allowlisted.
   undump do not produce false failures in v1 or v2 verification; all other FL
   bits and all non-flag registers remain exact. Screen SHA-256 checkpoints and
   captures use the effective crop rule above for v1/v2 uniformly.
+- A meaningful checkpoint has non-empty `memory`, a defined `screenSha256` or
+  non-empty `registers`. Empty legacy checkpoints remain loadable and are
+  skipped with a warning
+  (`checkpointsSkipped`); they never count in `checkpointsChecked`, are never
+  evaluated, and original checkpoint indices are preserved in mismatch reports.
+  Live `record_checkpoint` captures use `cropMode: "standard"`; existing v1/v2
+  files keep their recorded or legacy-effective crop behavior, and schema
+  version, event expansion and artifact serialization are unchanged.
+- `verify` compares only the selected assertions: memory ranges by exact
+  `start`/`end`/SHA-256 (not array position), the screen PNG by exact SHA-256
+  under the effective crop mode, and requested registers by exact value with
+  only `FL` bit-5 normalization. Missing actual evidence in the comparator is a
+  mismatch. Malformed runtime capture evidence (empty or invalid PNG, short
+  memory read, invalid/missing selected register) fails closed and can never
+  return `ok: true`. Screen capture validation proves a non-empty valid PNG and
+  exact byte hash, not pixel-by-pixel intent. `force` and
+  `allowDifferentBuild` govern build/snapshot identity only and never bypass
+  mismatches, missing evidence or the strict zero-checkpoint default.
 - Replay files are written atomically under `replays/<id>.json` with mode
   `0600`. Colliding ids are suffixed deterministically instead of overwriting.
   Project replay exports use the same no-clobber install (atomic hard link with
@@ -1818,11 +1843,12 @@ re-checks action permissions as documented below; it is never batch-allowlisted.
 
 | Action         | Dynamic permission                                            | Behaviour                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | -------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `record_start` | `emulator-control`                                            | Requires a live running emulator with a verified `BuildIdentity`; aligns to the configured frame boundary if needed. Options: `id?` (requested base id), `name?`, `snapshot?`, `maxFrames?`, `maxEvents?`, `target?` (only `"primary"`; omit or use `"primary"`; `"isolated"` is rejected before side effects with `Input replay record_start records the live primary session; omit target or use target "primary".`). Records `joystick_input`/`frame_advance` primitives at exact relative frame boundaries.    |
-| `record_stop`  | `emulator-control` (plus `write` for project `exportPath`)    | Finalizes and atomically writes the replay, returning stored actual id (including any collision suffix), path, build, byte size and SHA-256 metadata. Options: `id?` (must equal the active recording base id; a mismatch error names the active base id and leaves the recording active with no side effects while `exportPath` write permission/confinement is not checked), `exportPath?`. Auto-stopped recordings are returned with `autoStopped: true` and their reason.                                      |
+| `record_start` | `emulator-control`                                            | Requires a live running emulator with a verified `BuildIdentity`; aligns to the configured frame boundary if needed. Options: `id?` (requested base id), `name?`, `snapshot?`, `maxFrames?`, `maxEvents?`, `target?` (only `"primary"`; omit or use `"primary"`; `"isolated"` is rejected before side effects with `Input replay record_start records the live primary session; omit target or use target "primary".`). Records `joystick_input`/`frame_advance` primitives at exact relative frame boundaries. Leave `maxFrames` headroom above the final checkpoint frame.    |
+| `record_checkpoint` | `emulator-control`                                       | Captures selected state at the current stopped frame boundary: `{ "action": "record_checkpoint", "id"?, "checkpoint": { "memory"?, "screen"?, "registers"? } }`. Selectors only; callers never supply hashes, frames or paths. Captures read-only memory/register/screen evidence after live stopped-boundary fingerprint checks and appends synchronously. Response keys are exactly `action`, `ok`, `id`, `frame`, `checkpointCount`, `checkpoint` (actual selected fields only). Rejects capture/stop races and appends nothing on failure; one capture at a time. |
+| `record_stop`  | `emulator-control` (plus `write` for project `exportPath`)    | Finalizes and atomically writes the replay, returning stored actual id (including any collision suffix), path, build, byte size and SHA-256 metadata. Options: `id?` (must equal the active recording base id; a mismatch error names the active base id and leaves the recording active with no side effects while `exportPath` write permission/confinement is not checked), `exportPath?`. Auto-stopped recordings are returned with `autoStopped: true` and their reason. Rejects while a checkpoint capture is in flight. Adds deduplicated `warnings` when there is no meaningful checkpoint or no meaningful checkpoint at the final frame. |
 | `list`         | read-only                                                     | Returns replay metadata only (`id`, name, createdAt, buildId, machine, standard, frames, event/checkpoint counts, bytes, relative path) and warnings for skipped invalid files.                                                                                                                                                                                                                                                                                                                                    |
-| `play`         | `emulator-control` (plus `emulator-write` for snapshot start) | Replays inputs in a fresh isolated headless VICE session from the immutable replay build by default (`target: "isolated"`), or on the live session with `target: "primary"`. Options: `id`, `target?`, `source?` (`auto`/`replay`/`last_build`/`running`/`build_id`, default `auto`), `buildId?`, `resume?` (primary only, default false).                                                                                                                                                                         |
-| `verify`       | `emulator-control` (plus `emulator-write` for snapshot start) | Replays inputs and compares checkpoints at frame boundaries: memory SHA-256 over inclusive ranges, screen PNG SHA-256 under the replay's effective `cropMode`, and registers (`FL` bit 5 normalized for snapshot-origin restores across v1/v2). Returns deterministic `ok`/`passed` with `checkpointsChecked`, `mismatches` and the first mismatch's `frame`, `checkpointIndex`, `kind`, range/register and expected/actual values. Strict build-mismatch refusal unless `force` or `allowDifferentBuild` is true. |
+| `play`         | `emulator-control` (plus `emulator-write` for snapshot start) | Replays inputs in a fresh isolated headless VICE session from the immutable replay build by default (`target: "isolated"`), or on the live session with `target: "primary"`. Options: `id`, `target?`, `source?` (`auto`/`replay`/`last_build`/`running`/`build_id`, default `auto`), `buildId?`, `resume?` (primary only, default false). Timeline playback remains unchanged and omits the new verification fields; it is the migration path for timeline-only playback. |
+| `verify`       | `emulator-control` (plus `emulator-write` for snapshot start) | Replays inputs and compares meaningful checkpoints at frame boundaries: memory SHA-256 over inclusive ranges, screen PNG SHA-256 under the replay's effective `cropMode`, and registers (`FL` bit 5 normalized for snapshot-origin restores across v1/v2). Strict by default: zero meaningful checkpoints fails unless `allowTimelineOnly: true` is passed, which returns an explicit warning-bearing timeline-only pass (never PASS). Returns deterministic `ok`/`passed`, `verificationMode`, `stateVerified`, `checkpointsChecked`, `checkpointsSkipped`, `finalCheckpointChecked`, `warnings` and `mismatches` with the first mismatch's `frame`, `checkpointIndex`, `kind`, range/register and expected/actual values. Strict build-mismatch refusal unless `force` or `allowDifferentBuild` is true. |
 | `delete`       | `write`                                                       | Deletes a confined `replays/<id>.json` artifact; symlinks and missing files are refused.                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 `record_start`'s `id` is the requested base id. If `replays/<id>.json` already
@@ -1872,6 +1898,135 @@ is returned with a warning because the executed build cannot be verified;
 `replayBuild` and `candidateBuild` still report the replay and candidate
 identities. Neither flag ever skips invalid JSON, schema, limit or hash
 validation. All replay/verify results include `serverVersion`.
+
+**Checkpoint workflow and `record_checkpoint`**
+
+- Workflow: `record_start` -> inputs/advances -> `frame_advance` leaving the
+  emulator stopped at a tracked frame boundary -> `record_checkpoint` -> advance
+  at least one frame before any further same-frame input -> `record_stop`.
+  Capture requires a live session with the CPU stopped at a tracked boundary
+  and a usable text monitor; a running frame 0 is not checkpointable. Leave
+  `maxFrames` headroom above the desired final checkpoint frame. Checkpoints are
+  recorded at the actual current relative frame, and joystick input at or below
+  the last committed checkpoint frame is rejected until the frame advances
+  (same-frame ordering is enforced before any joystick device write).
+- `record_checkpoint` request fields are exactly `action`, optional `id` and
+  required `checkpoint`; `checkpoint` fields are exactly `memory`, `screen` and
+  `registers`. Unknown or misspelled fields are rejected at both levels,
+  including caller-supplied hashes, frames or paths. `id`, when present, must
+  equal the active recording base id. Error precedence is permission -> schema/
+  selector validation -> active recording/base id/lifecycle (including a
+  capture already in flight) -> capture state.
+- Selector limits: `memory` is a non-empty array of 1–64 strict
+  `{start,end}` integer ranges within `0..65535`, `start <= end`, inclusive
+  length `end-start+1`, and total length at most 65,536 bytes (duplicates and
+  overlaps are allowed within those limits); `screen` is a boolean (`true` is
+  meaningful, `false` alone is not); `registers` is a non-empty array of 1–64
+  names matching `/^[A-Za-z][A-Za-z0-9_]{0,31}$/` with case-insensitive
+  duplicates rejected. A meaningful selection requires non-empty `memory`,
+  `screen: true` or non-empty `registers`; `{}` and `{screen:false}` are
+  rejected before active/emulator checks. Output register keys are uppercase.
+- A successful response has exactly `{ "action": "record_checkpoint", "ok":
+  true, "id", "frame", "checkpointCount", "checkpoint" }`, where `id` is the
+  active base id, `frame` is the actual relative frame, `checkpointCount` is the
+  count after synchronous append, and `checkpoint` contains only the selected
+  actual fields (`memory` `{start,end,sha256}` entries, `screenSha256`, and
+  uppercase `registers`). Caller hashes/frames are never echoed or copied.
+- Capture is read-only: memory is read in inclusive chunks of at most 4096
+  bytes through `readMemory`, registers through stopped `registers()`, and the
+  screen through `refreshScreenshot({crop:"standard"})` with PNG validation;
+  it never resumes, steps, resets, writes memory, drives joystick input or
+  restores snapshots. Screenshot presentation/snapshot refresh is
+  presentation-only and is ignored by recording/fingerprint observers. Before
+  reads and after the last read, full fingerprints recheck live/stopped state,
+  build id, machine, video standard, boundary line, `stateGeneration`, timing
+  fields, recorder current frame and checkpoint count; only after matching
+  checks is the checkpoint appended synchronously. Any failure appends nothing
+  and clears the `capturing` guard in `finally`.
+- `record_stop` rejects cleanly while a capture is in flight. Auto-stop may fire
+  during capture, but finalizes only checkpoints already synchronously appended
+  and invalidates the in-flight capture. A partial joystick press failure
+  neutralizes/restores input, invalidates/desynchronizes the active recording,
+  and cannot produce a fictitious-frame checkpoint; live recordings reject a
+  checkpoint with a stale/future frame, non-meaningful assertions, frame beyond
+  `maxFrames`, or more than 1,024 checkpoints. `record_stop` returns deduplicated
+  `warnings`: no meaningful checkpoints ->
+  `input_replay recording has no meaningful checkpoints; add memory, screen, or register assertions before record_stop`;
+  otherwise no meaningful checkpoint at final frame `F` ->
+  `input_replay recording has no meaningful checkpoint at final frame F`.
+  Volatile state is never captured automatically.
+
+**Strict verify fields, warnings and migration**
+
+- `verify` responses and `ReplayExecutionSummary` add `verificationMode`
+  (`"state"` or `"timeline_only"`), `stateVerified`, `checkpointsSkipped` and
+  `finalCheckpointChecked`; summary `warnings` is omitted when empty and
+  top-level `warnings` remains `string[]`. `play` omits these fields and keeps
+  its existing response, summary and artifact schema behavior.
+- Outcome contract: meaningful checkpoints all match -> `ok`/`passed` true,
+  `verificationMode: "state"`, `stateVerified: true`,
+  `finalCheckpointChecked` true iff a meaningful checkpoint exists at
+  `replay.frames`; report PASS if no warnings, WARN if missing-final or
+  skipped-empty warnings. Any mismatch or missing actual comparator evidence ->
+  false, state, `stateVerified: false`, `finalCheckpointChecked` true iff a
+  meaningful final checkpoint was evaluated; report FAIL. Zero meaningful
+  checkpoints with default (`allowTimelineOnly` false/omitted) -> false,
+  `timeline_only`, `stateVerified: false`, `finalCheckpointChecked: false`; FAIL
+  with the zero-default warning. Zero meaningful checkpoints with
+  `allowTimelineOnly: true` -> true, `timeline_only`, `stateVerified: false`,
+  `finalCheckpointChecked: false`; WARN, never PASS. Empty legacy checkpoints
+  only follow the zero row plus the skipped-empty warning (`S > 0`). `play` is
+  unchanged.
+- `stateVerified = verify && verificationMode === "state" &&
+  checkpointsChecked > 0 && mismatches.length === 0`. `finalCheckpointChecked`
+  is true when a meaningful checkpoint at `frame === replay.frames` is
+  evaluated, whether it matches or fails; a missing-final warning does not clear
+  `stateVerified`. `checkpointsChecked` counts only meaningful evaluated
+  checkpoints; skipped empty checkpoints increment `checkpointsSkipped` and
+  never `checkpointsChecked`.
+- Validation warnings (merged into top-level warnings with first-occurrence
+  dedupe, ordered zero/timeline -> skipped -> missing-final):
+  - zero meaningful default:
+    `input_replay verification found no meaningful checkpoints; add memory, screen, or register assertions or pass allowTimelineOnly: true for an explicit timeline-only pass`
+  - explicit timeline-only:
+    `input_replay timeline-only verification passed without state assertions (allowTimelineOnly: true)`
+  - skipped empties (`N` decimal):
+    `input_replay skipped N empty legacy checkpoint(s)`
+  - missing final (`F` decimal):
+    `input_replay verification checked no meaningful checkpoint at final frame F`
+- Verification result/report summaries:
+  - zero-checkpoint default failure:
+    `Replay verification failed: no meaningful checkpoints (skipped S empty checkpoint(s)).`
+  - state mode:
+    `Replay verified N checkpoint(s), M mismatch(es), skipped S empty checkpoint(s).`
+  - timeline-only explicit pass:
+    `Replay timeline-only pass: 0 state checkpoints checked, skipped S empty checkpoint(s).`
+- Migration: zero-checkpoint replays previously returned success; now they fail
+  by default. Use `play` for timeline-only playback, re-record with
+  `record_checkpoint`, or pass `allowTimelineOnly: true` to `verify` for an
+  explicit `WARN` timeline-only pass. Legacy v1/v2 manifests with empty
+  checkpoints still load and are skipped with a warning; original checkpoint
+  indices are preserved in mismatches. `test_report` input_replay details carry
+  the new verification fields and use the new summaries; historical results
+  missing `verificationMode` keep the old summary
+  `Replay verified N checkpoint(s), M mismatch(es).` and old readability, and
+  defensive WARN synthesis (when new fields are present, deduplicated) keeps
+  timeline-only passes as WARN, missing-final/skipped-empty state runs as WARN,
+  and zero-default failures as FAIL.
+- Sample runner: `examples/sample-game/scripts/run-sample.mjs` requires live
+  `input_replay verify` checks to have `verificationMode === "state"`,
+  `stateVerified === true`, `finalCheckpointChecked === true`,
+  `checkpointsSkipped === 0`, `checkpointsChecked >= 1`, empty/zero
+  `mismatches`, and no warnings; `checks.input_replay` exposes those fields
+  alongside `passed`, `checkpointsChecked` and `framesAdvanced`. The committed
+  historical report summary stays `{ total: 4, pass: 2, fail: 0, warn: 2 }`.
+- Limits and guards: MCP `input_replay` calls serialize through one
+  emulator queue, and capture uses pre/post timing/fingerprint rechecks.
+  `stateGeneration` bumps lifecycle transitions only, not `step`/`pause`/`run`/
+  `writeMemory`; direct non-MCP or concurrent mutation races are not fully
+  guarded, and there is no session-wide runtime-change event or exhaustive
+  concurrency matrix. Verification proves selected assertions only, not full
+  emulator-state equivalence.
 
 ### 9.15 Frame budget (`frame_budget` core and tool contract)
 
@@ -3679,10 +3834,21 @@ requires every assertion to pass, `frame_budget` is `ok:false` when
 `overrunFrames > 0`, `screenshot_sequence` collects capture/manifest paths,
 `screen_diff` collects `diffPath`, `visual_regression`/`performance_regression`
 preserve metrics and report pointers, `input_replay` preserves checkpoint
-mismatches, `memory_checksum`/`memory_compare` preserve digest/mismatch
-results, `run_frames`/`snapshot_fork` preserve frames/checks/trials pointers,
+mismatches and carries `verificationMode`, `stateVerified`,
+`checkpointsSkipped` and `finalCheckpointChecked`, `memory_checksum`/
+`memory_compare` preserve digest/mismatch results,
+`run_frames`/`snapshot_fork` preserve frames/checks/trials pointers,
 `sid_compare`/`sprite_mux_check` preserve decision/summary pointers, and
-`gameplay_test` collects evidence paths/failure).
+`gameplay_test` collects evidence paths/failure). `input_replay` report
+classification uses the existing rule (`!ok` -> fail, `ok` with warnings ->
+warn, else pass). For result records carrying the new verification fields,
+defensive WARN synthesis also adds deduplicated warnings when
+`verificationMode === "timeline_only"` (zero-default warning when `!ok` and
+`checkpointsChecked === 0`, or explicit timeline-only warning when `ok`),
+`checkpointsSkipped > 0` (skipped warning), and `finalCheckpointChecked ===
+false` in state mode (missing-final warning with final frame from
+`framesRequested`, or `0` if not finite). Historical records missing
+`verificationMode` keep their old summary and readability.
 
 New `test_report` manifests use the shared v4 core fields plus the
 kind payload (`schemaVersion`, `kind`, `tool`, `runId`, `title`, `createdAt`,
@@ -5360,7 +5526,7 @@ by tests against the registry and migration rows:
 | `run_until` timeout/foreign stop              | Immediate stop on any stop, timeout halts CPU, new fields; hidden entry checkpoint is not in the user list                                                                                                                                                                                                                                      | Existing `reason` values preserved; update tests/docs                                                                                                                                                                                           |
 | FL bit 5 register compare                     | Masked (`FL & ~0x20`) in snapshot-origin replay/fork comparisons                                                                                                                                                                                                                                                                                | None (fixes false mismatch)                                                                                                                                                                                                                     |
 | `assert_memory`/gameplay memory scalar        | Values >255 become 16-bit little-endian words; overflow is `address+length-1<=0xffff`, so one byte at `$ffff` is valid                                                                                                                                                                                                                          | Byte arrays unchanged; mask only byte scalar; `$ffff` word rejected                                                                                                                                                                             |
-| `input_replay` actions/formats                | `record_start` accepts target primary only; `record_stop` accepts id match; v1/v2 additive cropMode (new records standard, old v1 absent legacy); v2 repeat/everyFrames (press repeat requires everyFrames > frames)                                                                                                                            | v1 accepts cropMode additive and retains frames 0..1,000,000; rejects only repeat/everyFrames; isolated target rejected clearly; input_replay collected verify-only                                                                             |
+| `input_replay` actions/formats                | Strict default `verify` requires meaningful checkpoints (zero-checkpoint default fails); `record_checkpoint` selectors-only action; `record_start` accepts target primary only; `record_stop` accepts id match; v1/v2 additive cropMode (new records standard, old v1 absent legacy); v2 repeat/everyFrames (press repeat requires everyFrames > frames) | Re-record with `record_checkpoint`, use `play` for timeline-only playback, or opt in with `verify.allowTimelineOnly:true` (explicit WARN); legacy checkpoints remain loadable and empty ones are skipped with warnings; v1 accepts cropMode additive and retains frames 0..1,000,000; rejects only repeat/everyFrames; isolated target rejected clearly; input_replay collected verify-only |
 | `project_list`                                | Pagination metadata/cursor binding with full SHA-256 filtersHash, effective offset, MAX_PROJECT_SCAN_ENTRIES 100000 error                                                                                                                                                                                                                       | Entries shape unchanged; limit up to 500/depth 32; fixed skipped dirs                                                                                                                                                                           |
 | `memory_checksum`/`memory_compare`/conditions | CCITT-FALSE; overflow `$ffff` byte accepted; compare keys all present with no `matches`; memoryHash in v1/v2                                                                                                                                                                                                                                    | Documented vectors; `includeValues:false` omits values everywhere                                                                                                                                                                               |
 | `artifact`/report layouts                     | Flat `reports/<runId>/` bundles with `assets/`; 6 report kinds; status enum completed/failed/timeout/cancelled; deterministic hash rule; only test_report prunable                                                                                                                                                                              | Legacy test_report/gameplay manifests classified; legacy status passed→completed and error→failed; sid/sprite/gameplay/run/fork reports protected                                                                                               |
@@ -5509,12 +5675,20 @@ Omit `snapshot` to dump the primary state automatically. Add `"path":
 input_replay { "action": "record_start", "id": "move-fire", "name": "Move and fire", "target": "primary" }
 joystick_input { "port": 2, "action": "press", "right": true, "fire": true, "frames": 4 }
 frame_advance { "count": 4, "align": false }
+input_replay { "action": "record_checkpoint", "id": "move-fire",
+               "checkpoint": { "memory": [ { "start": 1024, "end": 2023 } ],
+                               "screen": true,
+                               "registers": ["A", "X", "Y", "FL"] } }
+               -> { action:"record_checkpoint", ok:true, id:"move-fire", frame:8,
+                    checkpointCount:1, checkpoint:{ frame:8, memory:[...], screenSha256:"...", registers:{...} } }
 input_replay { "action": "record_stop", "id": "move-fire" }
-               -> { id:"move-fire", path:".../replays/move-fire.json", build:{buildId}, ... }
+               -> { id:"move-fire", path:".../replays/move-fire.json", build:{buildId}, warnings:[], ... }
 input_replay { "action": "list" }
 input_replay { "action": "play", "id": "move-fire" }
 input_replay { "action": "verify", "id": "move-fire" }
-               -> { ok:true, passed:true, checkpointsChecked, build, replayBuild, ... }
+               -> { ok:true, passed:true, verificationMode:"state", stateVerified:true,
+                    checkpointsChecked:1, checkpointsSkipped:0, finalCheckpointChecked:true,
+                    mismatches:[], warnings:[], build, replayBuild, ... }
 input_replay { "action": "delete", "id": "move-fire" }   # requires --project-write
 ```
 
@@ -5522,20 +5696,31 @@ Run `record_start` while the emulator is running (`run`/`start`); it aligns to
 the active frame boundary and records relative event frames. `record_start`
 always records the live primary session: omit `target` or pass
 `"target": "primary"`; `"target": "isolated"` is rejected before any side
-effect. `record_stop` returns the stored id (including a deterministic
-collision suffix) and accepts optional `id` only when it equals the active
-recording base id. `play` and `verify` default to an isolated fresh VICE
-session using the immutable replay build, leaving the primary session
-untouched; pass `"target": "primary"` only when you intentionally want to drive
-the live session. Stored v2 replays use compact `repeat`/`everyFrames` loops
-expanded at runtime. To verify a replay
+effect. Leave `maxFrames` headroom above the final checkpoint frame. Call
+`frame_advance` so the emulator is stopped at a tracked frame boundary, call
+`record_checkpoint`, then advance before any further same-frame input and call
+`record_stop`; a recording with no meaningful checkpoints or no final-frame
+checkpoint still stops but returns warnings, and a capture in flight blocks
+`record_stop`. `record_checkpoint` takes selectors only (no caller hashes,
+frames or paths); selector/request limits and response keys are listed in
+§9.14. `record_stop` returns the stored id (including a deterministic collision
+suffix) and accepts optional `id` only when it equals the active recording base
+id. `play` and `verify` default to an isolated fresh VICE session using the
+immutable replay build, leaving the primary session untouched; pass
+`"target": "primary"` only when you intentionally want to drive the live
+session. Stored v2 replays use compact `repeat`/`everyFrames` loops expanded at
+runtime. To verify a replay
 against a newly built candidate, pass `"buildId": "<buildId>"` (or
 `"source": "last_build"`) and, for `verify`, also
 `"allowDifferentBuild": true` (or `"force": true`); the result reports both
-identities. Snapshot-origin replays need `--full` or `--agent` for
-`emulator-write`, and project exports need `--project-write`. Keyboard replay
-events require a verified `keyboard_matrix` backend and fail with a capability
-error otherwise.
+identities. `verify` is strict by default: zero meaningful checkpoints fails
+unless you pass `"allowTimelineOnly": true`, which returns `ok:true` with a
+warning and report `WARN` (never `PASS`); use `play` for timeline-only playback
+or re-record with `record_checkpoint`. Empty legacy checkpoints are skipped and
+reported with `checkpointsSkipped`. Snapshot-origin replays need `--full` or
+`--agent` for `emulator-write`, and project exports need
+`--project-write`. Keyboard replay events require a verified `keyboard_matrix`
+backend and fail with a capability error otherwise.
 
 ### 11.11 Sample project workflow (Orbit Scoop)
 
@@ -5581,12 +5766,19 @@ sample, or scoped `--project-write`/`--emulator-control`):
    `frame_advance { "count": 97, "align": false }`,
    `joystick_input { "port": 2, "action": "press", "fire": true, "frames": 3 }`,
    `frame_advance { "count": 5, "align": false }`,
+   `input_replay { "action": "record_checkpoint", "id": "orbit-demo",
+   "checkpoint": { "memory": [ { "start": 49152, "end": 49162 } ] } }`,
    `input_replay { "action": "record_stop", "exportPath": "tests/replays/orbit-demo.json" }`.
    The committed replay has 153 frames, 6 joystick events and one end memory
-   checkpoint over `$c000-$c00a`; `input_replay { "action": "verify", "id": "orbit-demo" }`
+   checkpoint over `$c000-$c00a` (frame 153); `input_replay { "action": "verify", "id": "orbit-demo" }`
    in an isolated session (seed a temporary artifact root `replays/` with the
-   committed file) returns `passed: true`, `checkpointsChecked: 1`,
-   `mismatches: []`.
+   committed file) returns `passed: true`, `verificationMode: "state"`,
+   `stateVerified: true`, `checkpointsChecked: 1`, `checkpointsSkipped: 0`,
+   `finalCheckpointChecked: true`, `mismatches: []`, `warnings: []`.
+   `run-sample.mjs` requires those live strict-verification fields and exposes
+   them (plus `passed`, `checkpointsChecked` and `framesAdvanced`) in
+   `checks.input_replay`; the committed report summary remains
+   `{ total: 4, pass: 2, fail: 0, warn: 2 }`.
 5. `performance_regression { "action": "save_baseline", "name": "orbit-scoop", "frames": 120, "warmupFrames": 2, "metrics": ["frameBudget", "profile"] }`
    writes `benchmarks/orbit-scoop.json` and the pinned PRG; compare with the
    same workload/`baseline: "orbit-scoop"` returns `ok: true`,
@@ -5703,7 +5895,7 @@ every request, expected value and skipped/unconfigured note.
 | `Version consistency check failed` from `doctor`                                                                      | Run `node scripts/sync-version.mjs --write` (or `npm run version:write`) and rebuild/reinstall so the MCP package's `VERSION`, `version.ts` and package metadata agree. A user project's own `VERSION` file is not MCP metadata.                                                                                                                                                                                                 |
 | `Artifact root … is inside the project directory` / `not writable`                                                    | Pass a writable `--artifact-dir` outside the project (or omit it for the default cache) and fix directory permissions. Doctor uses a temporary probe file that it removes before returning and removes newly created empty directories only.                                                                                                                                                                                     |
 | `Toolchain download connectivity check failed` from `doctor --check-download`                                         | Check network/proxy access to the pinned toolchain release and retry; the check only fetches `.sha256` metadata for reachability/format and does not download or hash-verify the archive. Default `doctor` runs never use the network.                                                                                                                                                                                           |
-| `Toolchain install is only supported on Linux and macOS.`                                                             | Windows is out of scope in 4.0.1. Use `--toolchain` or `PATH`.                                                                                                                                                                                                                                                                                                                                                                   |
+| `Toolchain install is only supported on Linux and macOS.`                                                             | Windows is out of scope in 4.0.2. Use `--toolchain` or `PATH`.                                                                                                                                                                                                                                                                                                                                                                   |
 | `Toolchain archive checksum does not match the published sha256.`                                                     | Download was corrupted or the release asset changed. Delete the archive and retry.                                                                                                                                                                                                                                                                                                                                               |
 | `Toolchain release has no … asset`                                                                                    | The release lacks an archive for your platform/arch. Check `gh release view toolchain-v3.9 -R oj777777/Commodore-MCP`.                                                                                                                                                                                                                                                                                                           |
 | `The serve command requires --project <dir>.`                                                                         | `--project` is mandatory for `serve`; add it to the client configuration.                                                                                                                                                                                                                                                                                                                                                        |

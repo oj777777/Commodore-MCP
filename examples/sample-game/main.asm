@@ -1,5 +1,5 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
-; ORBIT SCOOP - original sample game for commodore-mcp 4.0.1
+; ORBIT SCOOP - original sample game for commodore-mcp 4.0.2
 ; Written for this repository; no third-party code or art is included.
 ; Concept: move the collector with joystick port 2 under falling stars. Catch
 ; 8 stars to win; miss 3 stars and the run ends. Fire starts/restarts a round.

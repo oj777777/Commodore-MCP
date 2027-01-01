@@ -14,7 +14,7 @@
     "entryAddress": 2064,
     "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
     "createdAt": "2026-12-31T11:39:42.132Z",
-    "serverVersion": "4.0.1"
+    "serverVersion": "4.0.2"
   },
   "labels": {
     "catch_hud_text": 3128,
@@ -1386,5 +1386,5 @@
     }
   },
   "createdAt": "2026-12-31T11:39:42.132Z",
-  "serverVersion": "4.0.1"
+  "serverVersion": "4.0.2"
 }

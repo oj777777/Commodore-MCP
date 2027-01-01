@@ -11,14 +11,17 @@ import {
   MAX_REPLAY_EVENTS,
   MAX_REPLAY_FRAMES,
   ReplayRecorder,
+  captureReplayCheckpointEvidence,
   createIsolatedReplayRuntime,
   deleteReplayArtifact,
   executeReplay,
+  hasReplayCheckpointAssertions,
   installExclusiveFile,
   listReplayArtifacts,
   readReplayArtifact,
   resolveReplaySnapshot,
   serializeInputReplay,
+  validateReplayCheckpointSelection,
   validateReplayId,
   validateReplayName,
   validateReplaySnapshotRef,
@@ -32,7 +35,10 @@ import {
 } from '../../core/main/vice/replay'
 import type {
   ControlFrameAdvanceObservation,
-  ControlJoystickObservation
+  ControlJoystickBeforeObservation,
+  ControlJoystickFailureObservation,
+  ControlJoystickObservation,
+  TimingSnapshot
 } from '../../core/main/vice/control'
 import { readBuildManifest } from '../../core/main/vice/buildStore'
 import {
@@ -138,7 +144,43 @@ const verifyArgs = z
     buildId: z.string().min(1).optional(),
     force: z.boolean().default(false),
     allowDifferentBuild: z.boolean().default(false),
-    resume: z.boolean().default(false)
+    resume: z.boolean().default(false),
+    allowTimelineOnly: z.boolean().default(false)
+  })
+  .strict()
+
+const recordCheckpointArgs = z
+  .object({
+    action: z.literal('record_checkpoint'),
+    id: replayIdSchema.optional(),
+    checkpoint: z
+      .object({
+        memory: z
+          .array(
+            z
+              .object({
+                start: z.number(),
+                end: z.number()
+              })
+              .strict()
+          )
+          .min(1)
+          .max(64)
+          .optional(),
+        screen: z.boolean().optional(),
+        registers: z.array(z.string()).min(1).max(64).optional()
+      })
+      .strict()
+      .superRefine((value, ctx) => {
+        try {
+          validateReplayCheckpointSelection(value)
+        } catch (error) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: error instanceof Error ? error.message : String(error)
+          })
+        }
+      })
   })
   .strict()
 
@@ -153,6 +195,7 @@ const inputReplayArgs = z
   .discriminatedUnion('action', [
     recordStartArgs,
     recordStopArgs,
+    recordCheckpointArgs,
     listArgs,
     playArgs,
     verifyArgs,
@@ -181,11 +224,22 @@ export type InputReplayArgs = z.infer<typeof inputReplayArgs>
 const REPLAY_ACTION_FIELDS = new Map<string, readonly string[]>([
   ['record_start', ['action', 'id', 'name', 'snapshot', 'target', 'maxFrames', 'maxEvents']],
   ['record_stop', ['action', 'id', 'exportPath']],
+  ['record_checkpoint', ['action', 'id', 'checkpoint']],
   ['list', ['action']],
   ['play', ['action', 'id', 'target', 'source', 'buildId', 'resume']],
   [
     'verify',
-    ['action', 'id', 'target', 'source', 'buildId', 'force', 'allowDifferentBuild', 'resume']
+    [
+      'action',
+      'id',
+      'target',
+      'source',
+      'buildId',
+      'force',
+      'allowDifferentBuild',
+      'resume',
+      'allowTimelineOnly'
+    ]
   ],
   ['delete', ['action', 'id']]
 ])
@@ -211,6 +265,18 @@ function parseInputReplayArgs(args: unknown): InputReplayArgs {
   return inputReplayArgs.parse(args)
 }
 
+function preParseInputReplayPermission(args: unknown): 'emulator-control' | undefined {
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) return undefined
+  const action = (args as Record<string, unknown>).action
+  return action === 'record_start' ||
+    action === 'record_stop' ||
+    action === 'record_checkpoint' ||
+    action === 'play' ||
+    action === 'verify'
+    ? 'emulator-control'
+    : undefined
+}
+
 /** Injection seams so tool tests never spawn a real VICE child. */
 export interface ReplayToolDeps {
   createSession?: () => ReplayTempSession | ViceSession
@@ -220,6 +286,16 @@ export interface ReplayToolDeps {
 
 type ActiveRecording = {
   recorder: ReplayRecorder
+  buildId: string
+  machine: MachineId
+  videoStandard: 'PAL' | 'NTSC'
+  boundaryLine: number
+  startAbsoluteFrame: number
+  startStateGeneration: number
+  maxFrames: number
+  capturing: boolean
+  captureToken: number
+  desynced: boolean
   stopped: Promise<ReplayRecorderResult> | undefined
   detached: boolean
   detach: () => void
@@ -227,6 +303,130 @@ type ActiveRecording = {
 }
 
 const activeRecordings = new WeakMap<McpSession, ActiveRecording>()
+
+interface ReplayCaptureFingerprint {
+  capturing: boolean
+  captureToken: number
+  detached: boolean
+  stopped: boolean
+  desynced: boolean
+  recording: boolean
+  live: boolean
+  state: string
+  textAvailable: boolean
+  buildId: string | undefined
+  controlMachine: string | undefined
+  configuredMachine: string | undefined
+  sessionMachine: string | undefined
+  controlVideoStandard: string
+  configuredVideoStandard: string | undefined
+  sessionVideoStandard: string
+  boundaryLine: number
+  stateGeneration: number
+  controlFrame: number
+  timing: {
+    cycles: number
+    frame: number
+    rasterLine: number
+    rasterCycle: number
+    videoStandard: string
+    cyclesPerLine: number | null
+    linesPerFrame: number | null
+    frameBoundaryLine: number
+    atFrameBoundary: boolean
+  }
+  recorderRelativeFrame: number
+  checkpointCount: number
+}
+
+function replayStateGeneration(vice: { stateGeneration?: unknown }): number {
+  return typeof vice.stateGeneration === 'number' && Number.isInteger(vice.stateGeneration)
+    ? vice.stateGeneration
+    : 0
+}
+
+function buildReplayCaptureFingerprint(
+  active: ActiveRecording,
+  ctx: McpToolContext,
+  timing: TimingSnapshot
+): ReplayCaptureFingerprint {
+  const vice = ctx.session.vice
+  const control = ctx.session.control
+  return {
+    capturing: active.capturing,
+    captureToken: active.captureToken,
+    detached: active.detached,
+    stopped: active.stopped !== undefined,
+    desynced: active.desynced || active.recorder.desynced,
+    recording: active.recorder.recording,
+    live: vice.live === true,
+    state: vice.state,
+    textAvailable: vice.textAvailable === true,
+    buildId: vice.runningBuild?.buildId,
+    controlMachine: control.machine,
+    configuredMachine: vice.lastOptions?.machine,
+    sessionMachine: ctx.session.config?.machine,
+    controlVideoStandard: control.videoStandard,
+    configuredVideoStandard: vice.lastOptions?.videoStandard,
+    sessionVideoStandard: ctx.session.videoStandard,
+    boundaryLine: control.boundaryLine,
+    stateGeneration: replayStateGeneration(vice),
+    controlFrame: control.frame,
+    timing: {
+      cycles: timing.cycles,
+      frame: timing.frame,
+      rasterLine: timing.rasterLine,
+      rasterCycle: timing.rasterCycle,
+      videoStandard: timing.videoStandard,
+      cyclesPerLine: timing.cyclesPerLine,
+      linesPerFrame: timing.linesPerFrame,
+      frameBoundaryLine: timing.frameBoundaryLine,
+      atFrameBoundary: timing.atFrameBoundary
+    },
+    recorderRelativeFrame: active.recorder.currentRelativeFrame,
+    checkpointCount: active.recorder.checkpointCount
+  }
+}
+
+function fingerprintValuesEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (
+    typeof left !== 'object' ||
+    left === null ||
+    typeof right !== 'object' ||
+    right === null
+  ) {
+    return false
+  }
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  if (leftKeys.length !== rightKeys.length) return false
+  return leftKeys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(right, key) &&
+      fingerprintValuesEqual(
+        (left as Record<string, unknown>)[key],
+        (right as Record<string, unknown>)[key]
+      )
+  )
+}
+
+async function assertReplayCaptureUnchanged(
+  active: ActiveRecording,
+  ctx: McpToolContext,
+  expected: ReplayCaptureFingerprint
+): Promise<void> {
+  if (activeRecordings.get(ctx.session) !== active) {
+    throw new Error('Input replay recording changed during checkpoint capture; no checkpoint was recorded.')
+  }
+  const timing = await ctx.session.control.timing()
+  const current = buildReplayCaptureFingerprint(active, ctx, timing)
+  if (!fingerprintValuesEqual(expected, current)) {
+    throw new Error(
+      'Input replay state changed during checkpoint capture; no checkpoint was recorded.'
+    )
+  }
+}
 
 function requirePermission(
   ctx: McpToolContext,
@@ -387,6 +587,9 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
         snapshotBuildId: manifest.build?.buildId ?? build.buildId
       }
     }
+    const startAbsoluteFrame = ctx.session.control.frame
+    const startStateGeneration = replayStateGeneration(vice)
+    const maxFrames = args.maxFrames ?? MAX_REPLAY_FRAMES
     const recorder = new ReplayRecorder({
       store,
       serverVersion: SERVER_VERSION,
@@ -396,7 +599,7 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       ...(model !== undefined ? { model } : {}),
       boundaryLine,
       start,
-      startAbsoluteFrame: ctx.session.control.frame,
+      startAbsoluteFrame,
       ...(args.id !== undefined ? { id: args.id } : {}),
       ...(args.name !== undefined ? { name: args.name } : {}),
       ...(args.maxFrames !== undefined ? { maxFrames: args.maxFrames } : {}),
@@ -405,6 +608,16 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
     })
     const active: ActiveRecording = {
       recorder,
+      buildId: build.buildId,
+      machine,
+      videoStandard,
+      boundaryLine,
+      startAbsoluteFrame,
+      startStateGeneration,
+      maxFrames,
+      capturing: false,
+      captureToken: 0,
+      desynced: false,
       stopped: undefined,
       detached: false,
       detach: () => {
@@ -429,6 +642,19 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       vice.runningBuild?.buildId !== build.buildId ||
       (vice.state !== 'running' && vice.state !== 'stopped')
     const observer = {
+      onBeforeJoystick: async (event: ControlJoystickBeforeObservation): Promise<void> => {
+        if (!recorder.recording) return
+        if (mismatch()) {
+          await active.stop('build-change')
+          throw new Error('Input replay recording stopped because the running build changed.')
+        }
+        recorder.assertInputAllowed(event.frameBefore)
+        if (!recorder.recording) active.detach()
+      },
+      onJoystickFailure: async (_event: ControlJoystickFailureObservation): Promise<void> => {
+        active.desynced = true
+        recorder.markDesynced()
+      },
       onJoystick: async (event: ControlJoystickObservation): Promise<void> => {
         if (!recorder.recording) return
         if (mismatch()) {
@@ -506,6 +732,11 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
         `Input replay record_stop id "${args.id}" does not match the active recording base id "${baseId}"; omit id or use the active base id.`
       )
     }
+    if (active.capturing) {
+      throw new Error(
+        'Input replay record_stop cannot stop while a checkpoint capture is in progress; wait for record_checkpoint to finish and retry.'
+      )
+    }
     let exportTarget: string | undefined
     if (args.exportPath !== undefined) {
       requireWrite(ctx, 'export')
@@ -527,6 +758,19 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
     } finally {
       active.detach()
       if (activeRecordings.get(ctx.session) === active) activeRecordings.delete(ctx.session)
+    }
+    const warnings: string[] = []
+    const meaningfulCheckpoints = result.replay.checkpoints.filter((checkpoint) =>
+      hasReplayCheckpointAssertions(checkpoint)
+    )
+    if (meaningfulCheckpoints.length === 0) {
+      warnings.push(
+        'input_replay recording has no meaningful checkpoints; add memory, screen, or register assertions before record_stop'
+      )
+    } else if (!meaningfulCheckpoints.some((checkpoint) => checkpoint.frame === result.replay.frames)) {
+      warnings.push(
+        `input_replay recording has no meaningful checkpoint at final frame ${result.replay.frames}`
+      )
     }
     let exportPath: string | undefined
     if (exportTarget !== undefined) {
@@ -572,7 +816,194 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       checkpointCount: result.replay.checkpoints.length,
       createdAt: result.replay.createdAt,
       autoStopped: result.autoStopped,
-      reason: result.stopReason
+      reason: result.stopReason,
+      warnings
+    }
+  }
+
+  const recordCheckpoint = async (
+    args: Extract<InputReplayArgs, { action: 'record_checkpoint' }>,
+    ctx: McpToolContext
+  ): Promise<unknown> => {
+    requireEmulatorControl(ctx, 'record_checkpoint')
+    const selection = validateReplayCheckpointSelection(args.checkpoint)
+    const active = activeRecordings.get(ctx.session)
+    if (!active) {
+      throw new Error('No input replay recording is active; call input_replay record_start first.')
+    }
+    const baseId = active.recorder.baseId
+    if (args.id !== undefined && args.id !== baseId) {
+      throw new Error(
+        `Input replay record_checkpoint id "${args.id}" does not match the active recording base id "${baseId}"; omit id or use the active base id.`
+      )
+    }
+    if (active.detached || active.stopped !== undefined || !active.recorder.recording) {
+      throw new Error('Input replay recording has already stopped.')
+    }
+    if (active.desynced || active.recorder.desynced) {
+      throw new Error(
+        'Input replay recording is desynchronized; stop the recording and start again.'
+      )
+    }
+    if (active.capturing) {
+      throw new Error(
+        'Input replay record_checkpoint is already capturing a checkpoint; wait for it to finish and retry.'
+      )
+    }
+
+    // Reserve synchronously before the first await so concurrent checkpoints
+    // and manual record_stop see the in-flight capture during timing checks.
+    const captureToken = active.captureToken + 1
+    active.captureToken = captureToken
+    active.capturing = true
+    const assertReservation = (): void => {
+      if (
+        activeRecordings.get(ctx.session) !== active ||
+        !active.capturing ||
+        active.captureToken !== captureToken ||
+        active.detached ||
+        active.stopped !== undefined ||
+        !active.recorder.recording ||
+        active.desynced ||
+        active.recorder.desynced
+      ) {
+        throw new Error(
+          'Input replay recording changed during checkpoint capture; no checkpoint was recorded.'
+        )
+      }
+    }
+
+    try {
+      const vice = ctx.session.vice
+      const control = ctx.session.control
+      requireLiveness(vice, { textMonitor: true, stopped: true })
+      if (vice.state !== 'stopped') {
+        throw new Error('Input replay record_checkpoint requires a stopped emulator.')
+      }
+      if (vice.runningBuild?.buildId !== active.buildId) {
+        throw new Error(
+          `Input replay record_checkpoint requires the recording build "${active.buildId}" but the running build is "${vice.runningBuild?.buildId ?? 'unknown'}".`
+        )
+      }
+      const controlMachine =
+        control.machine ?? vice.lastOptions?.machine ?? ctx.session.config?.machine
+      if (controlMachine !== active.machine) {
+        throw new Error(
+          `Input replay record_checkpoint requires the recording machine "${active.machine}" but the live machine is "${String(controlMachine)}".`
+        )
+      }
+      const configuredMachine = vice.lastOptions?.machine
+      if (configuredMachine !== undefined && configuredMachine !== active.machine) {
+        throw new Error(
+          `Input replay record_checkpoint requires the recording machine "${active.machine}" but the configured machine is "${configuredMachine}".`
+        )
+      }
+      const sessionMachine = ctx.session.config?.machine
+      if (sessionMachine !== undefined && sessionMachine !== active.machine) {
+        throw new Error(
+          `Input replay record_checkpoint requires the recording machine "${active.machine}" but the session machine is "${sessionMachine}".`
+        )
+      }
+      if (
+        ctx.session.videoStandard !== active.videoStandard ||
+        control.videoStandard !== active.videoStandard
+      ) {
+        throw new Error(
+          `Input replay record_checkpoint requires the recording video standard "${active.videoStandard}".`
+        )
+      }
+      const configuredVideoStandard = vice.lastOptions?.videoStandard
+      if (
+        configuredVideoStandard !== undefined &&
+        configuredVideoStandard.toUpperCase() !== active.videoStandard
+      ) {
+        throw new Error(
+          `Input replay record_checkpoint requires the recording video standard "${active.videoStandard}".`
+        )
+      }
+      if (control.boundaryLine !== active.boundaryLine) {
+        throw new Error(
+          `Input replay record_checkpoint requires the recording boundary line ${active.boundaryLine}.`
+        )
+      }
+      if (replayStateGeneration(vice) !== active.startStateGeneration) {
+        throw new Error(
+          'Input replay record_checkpoint requires the emulator lifecycle state to match record_start.'
+        )
+      }
+
+      const timing = await control.timing()
+      assertReservation()
+      if (
+        timing.atFrameBoundary !== true ||
+        timing.frame !== control.frame ||
+        timing.videoStandard !== active.videoStandard ||
+        timing.frameBoundaryLine !== active.boundaryLine
+      ) {
+        throw new Error(
+          'Input replay record_checkpoint requires the emulator stopped at the recording frame boundary.'
+        )
+      }
+      const linesPerFrame = timing.linesPerFrame
+      if (
+        linesPerFrame === null ||
+        !Number.isInteger(linesPerFrame) ||
+        active.boundaryLine < 1 ||
+        active.boundaryLine > linesPerFrame - 1
+      ) {
+        throw new Error(
+          'Input replay record_checkpoint boundary line is not supported by this machine.'
+        )
+      }
+      const relativeFrame = control.frame - active.startAbsoluteFrame
+      if (
+        !Number.isInteger(relativeFrame) ||
+        relativeFrame < 0 ||
+        relativeFrame > active.maxFrames ||
+        relativeFrame !== active.recorder.currentRelativeFrame
+      ) {
+        throw new Error(
+          `Input replay record_checkpoint relative frame ${relativeFrame} does not match the recorder frame ${active.recorder.currentRelativeFrame}.`
+        )
+      }
+
+      const fingerprint = buildReplayCaptureFingerprint(active, ctx, timing)
+      const runtime = {
+        readMemory: async (start: number, end: number): Promise<Buffer> =>
+          Buffer.from(await vice.readMemory(start, end)),
+        registers: () => vice.registers(),
+        screenshot: async (crop: 'legacy' | 'standard'): Promise<Buffer> =>
+          decodeScreenshotDataUrl(await vice.refreshScreenshot({ crop }))
+      }
+      const checkpoint = await captureReplayCheckpointEvidence({
+        runtime,
+        selection,
+        frame: relativeFrame,
+        cropMode: 'standard',
+        beforeRead: () => {
+          assertReservation()
+          return assertReplayCaptureUnchanged(active, ctx, fingerprint)
+        },
+        afterRead: () => {
+          assertReservation()
+          return assertReplayCaptureUnchanged(active, ctx, fingerprint)
+        }
+      })
+      await assertReplayCaptureUnchanged(active, ctx, fingerprint)
+      assertReservation()
+      active.recorder.addCheckpoint(checkpoint)
+      return {
+        action: 'record_checkpoint',
+        ok: true,
+        id: baseId,
+        frame: relativeFrame,
+        checkpointCount: active.recorder.checkpointCount,
+        checkpoint
+      }
+    } finally {
+      if (active.capturing && active.captureToken === captureToken) {
+        active.capturing = false
+      }
     }
   }
 
@@ -750,6 +1181,8 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
     const force = action === 'verify' && 'force' in args && args.force === true
     const allowDifferentBuild =
       action === 'verify' && 'allowDifferentBuild' in args && args.allowDifferentBuild === true
+    const allowTimelineOnly =
+      action === 'verify' && 'allowTimelineOnly' in args && args.allowTimelineOnly === true
     const resolvedCandidate = await resolveCandidate(args, replay, ctx)
     const candidate = resolvedCandidate.identity
     let executedBuild: BuildIdentity | undefined = candidate
@@ -940,7 +1373,8 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
           replay,
           runtime: handle.runtime,
           keyboard,
-          verify: action === 'verify'
+          verify: action === 'verify',
+          ...(action === 'verify' ? { allowTimelineOnly } : {})
         })
       } catch (error) {
         operationFailure = error
@@ -972,7 +1406,6 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       }
       const vice = ctx.session.vice
       const control = ctx.session.control
-      const loadedWarnings: string[] = []
       if (snapshotResolution !== undefined) {
         const loadedSnapshot = await control.loadSnapshot({
           path: snapshotResolution.path,
@@ -982,7 +1415,6 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
         for (const warning of loadedSnapshot.warnings) {
           if (!warnings.includes(warning)) warnings.push(warning)
         }
-        loadedWarnings.push(...loadedSnapshot.warnings)
         executedBuild = loadedSnapshot.manifest.build
       }
       const aligned = await control.frameAdvance({
@@ -1064,7 +1496,8 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
           replay,
           runtime,
           keyboard,
-          verify: action === 'verify'
+          verify: action === 'verify',
+          ...(action === 'verify' ? { allowTimelineOnly } : {})
         })
       } catch (error) {
         operationFailure = error
@@ -1079,10 +1512,14 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
           await vice.pause().catch(() => undefined)
         }
       }
-      warnings.push(...loadedWarnings)
       if (operationFailure !== undefined) throw operationFailure
     }
     const verified = summary as NonNullable<typeof summary>
+    if (action === 'verify') {
+      for (const warning of verified.warnings ?? []) {
+        if (!warnings.includes(warning)) warnings.push(warning)
+      }
+    }
     return {
       action,
       ok: verified.ok,
@@ -1099,6 +1536,14 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       framesAdvanced: verified.framesAdvanced,
       eventsApplied: verified.eventsApplied,
       checkpointsChecked: verified.checkpointsChecked,
+      ...(action === 'verify'
+        ? {
+            verificationMode: verified.verificationMode,
+            stateVerified: verified.stateVerified,
+            checkpointsSkipped: verified.checkpointsSkipped,
+            finalCheckpointChecked: verified.finalCheckpointChecked
+          }
+        : {}),
       ...(verified.mismatches !== undefined ? { mismatches: verified.mismatches } : {}),
       ...(verified.firstMismatch !== undefined ? { firstMismatch: verified.firstMismatch } : {}),
       warnings
@@ -1108,20 +1553,20 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
   return {
     name: 'input_replay',
     description:
-      'Record joystick input at frame boundaries, then list, play, verify against checkpoints, or delete stored replays.',
+      'Record joystick input and checkpoints at frame boundaries, then list, play, verify against checkpoints, or delete stored replays.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['record_start', 'record_stop', 'list', 'play', 'verify', 'delete'],
+          enum: ['record_start', 'record_stop', 'record_checkpoint', 'list', 'play', 'verify', 'delete'],
           description:
-            'Replay action to perform; record_start accepts only target "primary", record_stop accepts an optional active base id, and play/verify accept target "isolated" or "primary".'
+            'Replay action to perform; record_start accepts only target "primary", record_stop/record_checkpoint accept an optional active base id, and play/verify accept target "isolated" or "primary".'
         },
         id: {
           type: 'string',
           description:
-            'Safe flat replay id (up to 80 characters). Required for play/verify/delete; optional requested base id for record_start and optional active base-id guard for record_stop (the record_stop response returns the stored actual id including any collision suffix).'
+            'Safe flat replay id (up to 80 characters). Required for play/verify/delete; optional requested base id for record_start and optional active base-id guard for record_stop/record_checkpoint (the record_stop response returns the stored actual id including any collision suffix).'
         },
         name: {
           type: 'string',
@@ -1146,6 +1591,37 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
         exportPath: {
           type: 'string',
           description: 'Optional project path for exporting the finished replay; requires write.'
+        },
+        checkpoint: {
+          type: 'object',
+          description:
+            'Selectors for actual captured checkpoint evidence: memory ranges, screen boolean, and/or register names. At least one meaningful selector is required.',
+          properties: {
+            memory: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 64,
+              description: 'Inclusive 16-bit memory ranges; total at most 65,536 bytes.',
+              items: {
+                type: 'object',
+                properties: {
+                  start: { type: 'integer', minimum: 0, maximum: 65535 },
+                  end: { type: 'integer', minimum: 0, maximum: 65535 }
+                },
+                required: ['start', 'end'],
+                additionalProperties: false
+              }
+            },
+            screen: { type: 'boolean', description: 'Capture and hash the standard-crop screen PNG.' },
+            registers: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 64,
+              description: 'CPU register names (case-insensitive unique); output keys are uppercase.',
+              items: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_]{0,31}$' }
+            }
+          },
+          additionalProperties: false
         },
         target: {
           type: 'string',
@@ -1177,6 +1653,12 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
           description:
             'Allow verify against a different candidate build and report both identities.'
         },
+        allowTimelineOnly: {
+          type: 'boolean',
+          default: false,
+          description:
+            'Allow verify with zero meaningful state checkpoints as an explicit timeline-only WARN pass.'
+        },
         resume: {
           type: 'boolean',
           default: false,
@@ -1186,6 +1668,7 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
       required: ['action']
     },
     permission: 'read',
+    preParsePermission: (args) => preParseInputReplayPermission(args),
     parse: (args) => parseInputReplayArgs(args),
     execute: async (args, ctx) => {
       if (!ctx.session.projectDir && !ctx.session.artifacts) {
@@ -1196,6 +1679,8 @@ function makeTool(deps: ReplayToolDeps): McpToolDef<InputReplayArgs> {
           return recordStart(args, ctx)
         case 'record_stop':
           return recordStop(args, ctx)
+        case 'record_checkpoint':
+          return recordCheckpoint(args, ctx)
         case 'list':
           return list(ctx)
         case 'delete':

@@ -32,6 +32,11 @@ export interface McpToolDef<A = unknown> {
   description: string
   parameters: Record<string, unknown>
   permission: ToolPermission
+  /**
+   * Optional pure permission derivation from raw arguments, checked before
+   * `parse` so dynamic permissions win over schema errors. Must not throw.
+   */
+  preParsePermission?: (args: unknown) => ToolPermission | undefined
   parse: (args: unknown) => A
   execute: (args: A, ctx: McpToolContext) => Promise<unknown>
 }

@@ -181,7 +181,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels: LABELS,
     entryAddress: MAIN,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.1'
+    serverVersion: '4.0.2'
   })
   if (options.withStoreBuild !== false) {
     await storeBuild(store, identity, PRG_A, LABELS)
@@ -197,7 +197,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       labels: LABELS,
       entryAddress: MAIN,
       createdAt: '2026-01-02T00:00:00.000Z',
-      serverVersion: '4.0.1'
+      serverVersion: '4.0.2'
     })
     await storeBuild(store, identityB, PRG_B, LABELS)
   }
@@ -297,7 +297,7 @@ describe('performance build candidate entry metadata', () => {
       labels: { main: 0x0801 },
       entryAddress: 0x0801,
       createdAt: '2026-01-01T00:00:00.000Z',
-      serverVersion: '4.0.1'
+      serverVersion: '4.0.2'
     })
     await storeBuild(store, identity, PRG_A, { main: 0x0801 })
     const fresh = {
@@ -686,7 +686,7 @@ describe('performance_regression actions', () => {
       action: 'save_baseline',
       ok: true,
       build: { buildId: h.identity.buildId },
-      serverVersion: '4.0.1',
+      serverVersion: '4.0.2',
       baseline: {
         identity: { buildId: h.identity.buildId },
         viceVersion: '3.9.0',
@@ -724,7 +724,7 @@ describe('performance_regression actions', () => {
     })
 
     const listed = await h.invoke({ action: 'list' })
-    expect(listed).toMatchObject({ action: 'list', ok: true, serverVersion: '4.0.1' })
+    expect(listed).toMatchObject({ action: 'list', ok: true, serverVersion: '4.0.2' })
     expect(listed.baselines).toHaveLength(1)
     expect((listed.baselines as Array<Record<string, unknown>>)[0]).toMatchObject({
       name: 'demo',

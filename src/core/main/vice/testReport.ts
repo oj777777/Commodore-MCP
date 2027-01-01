@@ -518,6 +518,135 @@ function collectEvidenceFromGeneric(value: unknown, refs: string[], depth: numbe
   }
 }
 
+const INPUT_REPLAY_ZERO_WARNING =
+  'input_replay verification found no meaningful checkpoints; add memory, screen, or register assertions or pass allowTimelineOnly: true for an explicit timeline-only pass'
+const INPUT_REPLAY_TIMELINE_WARNING =
+  'input_replay timeline-only verification passed without state assertions (allowTimelineOnly: true)'
+
+function mergeReportWarnings(existing: readonly string[], extra: readonly string[]): string[] {
+  const merged: string[] = []
+  for (const warning of [...existing, ...extra]) {
+    if (warning.length === 0 || merged.includes(warning)) continue
+    merged.push(warning.length > 1000 ? `${warning.slice(0, 997)}...` : warning)
+    if (merged.length >= MAX_REPORT_WARNINGS) break
+  }
+  return merged
+}
+
+interface InputReplayVerificationView {
+  action: string
+  hasVerificationFields: boolean
+  verificationMode?: 'state' | 'timeline_only'
+  stateVerified?: boolean
+  checkpointsSkipped?: number
+  finalCheckpointChecked?: boolean
+  checkpointsChecked: number
+  mismatchCount: number
+  framesRequested?: number
+  warnings: string[]
+}
+
+function readInputReplayVerification(
+  source: Record<string, unknown>,
+  record: Record<string, unknown>,
+  ok: boolean
+): InputReplayVerificationView {
+  const verificationMode =
+    source.verificationMode === 'state' || source.verificationMode === 'timeline_only'
+      ? source.verificationMode
+      : undefined
+  const stateVerified =
+    typeof source.stateVerified === 'boolean' ? source.stateVerified : undefined
+  const checkpointsSkipped =
+    typeof source.checkpointsSkipped === 'number' &&
+    Number.isInteger(source.checkpointsSkipped) &&
+    source.checkpointsSkipped >= 0
+      ? source.checkpointsSkipped
+      : undefined
+  const finalCheckpointChecked =
+    typeof source.finalCheckpointChecked === 'boolean'
+      ? source.finalCheckpointChecked
+      : undefined
+  const action =
+    typeof source.action === 'string'
+      ? source.action
+      : typeof record.action === 'string'
+        ? record.action
+        : 'verify'
+  const checkpointsChecked =
+    typeof source.checkpointsChecked === 'number' && Number.isInteger(source.checkpointsChecked)
+      ? source.checkpointsChecked
+      : typeof record.checkpointsChecked === 'number' &&
+          Number.isInteger(record.checkpointsChecked)
+        ? record.checkpointsChecked
+        : 0
+  const mismatches = Array.isArray(source.mismatches)
+    ? source.mismatches
+    : Array.isArray(record.mismatches)
+      ? record.mismatches
+      : []
+  const framesRequested =
+    typeof source.framesRequested === 'number'
+      ? source.framesRequested
+      : typeof record.framesRequested === 'number'
+        ? record.framesRequested
+        : undefined
+  const hasVerificationFields =
+    verificationMode !== undefined ||
+    stateVerified !== undefined ||
+    checkpointsSkipped !== undefined ||
+    finalCheckpointChecked !== undefined
+  const warnings: string[] = []
+  if (action === 'verify' && hasVerificationFields) {
+    if (verificationMode === 'timeline_only') {
+      if (!ok && checkpointsChecked === 0) warnings.push(INPUT_REPLAY_ZERO_WARNING)
+      else if (ok) warnings.push(INPUT_REPLAY_TIMELINE_WARNING)
+    }
+    if (checkpointsSkipped !== undefined && checkpointsSkipped > 0) {
+      warnings.push(`input_replay skipped ${checkpointsSkipped} empty legacy checkpoint(s)`)
+    }
+    if (finalCheckpointChecked === false && verificationMode !== 'timeline_only') {
+      const frame =
+        framesRequested !== undefined && Number.isFinite(framesRequested)
+          ? framesRequested
+          : 0
+      warnings.push(
+        `input_replay verification checked no meaningful checkpoint at final frame ${frame}`
+      )
+    }
+  }
+  return {
+    action,
+    hasVerificationFields,
+    ...(verificationMode !== undefined ? { verificationMode } : {}),
+    ...(stateVerified !== undefined ? { stateVerified } : {}),
+    ...(checkpointsSkipped !== undefined ? { checkpointsSkipped } : {}),
+    ...(finalCheckpointChecked !== undefined ? { finalCheckpointChecked } : {}),
+    checkpointsChecked,
+    mismatchCount: mismatches.length,
+    ...(framesRequested !== undefined ? { framesRequested } : {}),
+    warnings
+  }
+}
+
+function inputReplaySummary(
+  view: InputReplayVerificationView,
+  ok: boolean,
+  legacySummary: string
+): string {
+  if (view.action !== 'verify') return legacySummary
+  const skipped = view.checkpointsSkipped ?? 0
+  if (view.verificationMode === 'timeline_only') {
+    return ok
+      ? `Replay timeline-only pass: 0 state checkpoints checked, skipped ${skipped} empty checkpoint(s).`
+      : `Replay verification failed: no meaningful checkpoints (skipped ${skipped} empty checkpoint(s)).`
+  }
+  if (view.verificationMode === 'state') {
+    return `Replay verified ${view.checkpointsChecked} checkpoint(s), ${view.mismatchCount} mismatch(es), skipped ${skipped} empty checkpoint(s).`
+  }
+  return legacySummary
+}
+
 function normalizeProgressResult(
   tool: string,
   value: unknown
@@ -526,12 +655,14 @@ function normalizeProgressResult(
   summary: string
   evidenceRefs: string[]
   details?: Record<string, unknown>
+  warnings?: string[]
 } {
   const record = isRecord(value) ? value : {}
   const refs: string[] = []
   let ok: boolean
   let summary: string
   let details: Record<string, unknown> | undefined
+  let warnings: string[] | undefined
 
   switch (tool) {
     case 'assert_memory': {
@@ -720,10 +851,13 @@ function normalizeProgressResult(
       const action = typeof record.action === 'string' ? record.action : 'verify'
       const checked = typeof record.checkpointsChecked === 'number' ? record.checkpointsChecked : 0
       const mismatches = Array.isArray(record.mismatches) ? record.mismatches.length : 0
-      summary =
+      const verification = readInputReplayVerification(record, record, ok)
+      const legacySummary =
         action === 'verify'
           ? `Replay verified ${checked} checkpoint${checked === 1 ? '' : 's'}, ${mismatches} mismatch${mismatches === 1 ? '' : 'es'}.`
           : `Replay ${action} ${ok ? 'succeeded' : 'failed'}.`
+      summary = inputReplaySummary(verification, ok, legacySummary)
+      warnings = verification.warnings
       if (typeof record.replayId === 'string' && SAFE_RUN_ID.test(record.replayId)) {
         pushRef(refs, `replays/${record.replayId}.json`)
       }
@@ -737,6 +871,16 @@ function normalizeProgressResult(
         framesAdvanced: record.framesAdvanced,
         eventsApplied: record.eventsApplied,
         checkpointsChecked: record.checkpointsChecked,
+        ...(record.verificationMode !== undefined
+          ? { verificationMode: record.verificationMode }
+          : {}),
+        ...(record.stateVerified !== undefined ? { stateVerified: record.stateVerified } : {}),
+        ...(record.checkpointsSkipped !== undefined
+          ? { checkpointsSkipped: record.checkpointsSkipped }
+          : {}),
+        ...(record.finalCheckpointChecked !== undefined
+          ? { finalCheckpointChecked: record.finalCheckpointChecked }
+          : {}),
         mismatches: record.mismatches,
         firstMismatch: record.firstMismatch
       }
@@ -1004,7 +1148,8 @@ function normalizeProgressResult(
         ? `${summary.slice(0, MAX_REPORT_SUMMARY_LENGTH - 3)}...`
         : summary,
     evidenceRefs: refs.slice(0, MAX_REPORT_EVIDENCE_REFS),
-    ...(details !== undefined ? { details: fitDetails(details) } : {})
+    ...(details !== undefined ? { details: fitDetails(details) } : {}),
+    ...(warnings !== undefined ? { warnings } : {})
   }
 }
 
@@ -1140,7 +1285,7 @@ export class TestReportRun {
                 extractBuild(childResult),
                 normalized.ok,
                 normalized.summary,
-                extractWarnings(childResult),
+                mergeReportWarnings(extractWarnings(childResult), normalized.warnings ?? []),
                 normalized.evidenceRefs,
                 normalized.details
               )
@@ -1183,7 +1328,7 @@ export class TestReportRun {
           extractBuild(value),
           normalized.ok,
           normalized.summary,
-          extractWarnings(value),
+          mergeReportWarnings(extractWarnings(value), normalized.warnings ?? []),
           normalized.evidenceRefs,
           normalized.details
         )
@@ -1323,13 +1468,14 @@ function normalizeResultInput(
     timestamp = raw.timestamp
   }
   const build = validateBuildInput(raw.build, `${label}.build`)
-  const summary =
+  const rawSummary =
     raw.summary === undefined ? (raw.ok ? `${tool} passed.` : `${tool} failed.`) : raw.summary
-  if (typeof summary !== 'string' || summary.length > MAX_REPORT_SUMMARY_LENGTH) {
+  if (typeof rawSummary !== 'string' || rawSummary.length > MAX_REPORT_SUMMARY_LENGTH) {
     throw new Error(
       `${label}.summary must be a string of at most ${MAX_REPORT_SUMMARY_LENGTH} characters.`
     )
   }
+  let summary: string = rawSummary
   let warnings: string[] = []
   if (raw.warnings !== undefined) {
     if (!Array.isArray(raw.warnings) || raw.warnings.length > MAX_REPORT_WARNINGS) {
@@ -1363,7 +1509,16 @@ function normalizeResultInput(
     })
   }
   const details = validateDetailsInput(raw.details, `${label}.details`)
-  return makeEntry(tool, timestamp, build, raw.ok, summary, warnings, evidenceRefs, details)
+  let finalWarnings = warnings
+  if (tool === 'input_replay') {
+    const detailsRecord = isRecord(details) ? details : {}
+    const verification = readInputReplayVerification(detailsRecord, detailsRecord, raw.ok)
+    if (verification.hasVerificationFields) {
+      summary = inputReplaySummary(verification, raw.ok, summary)
+      finalWarnings = mergeReportWarnings(warnings, verification.warnings)
+    }
+  }
+  return makeEntry(tool, timestamp, build, raw.ok, summary, finalWarnings, evidenceRefs, details)
 }
 
 function relativeIfInside(base: string, candidate: string): string | null {

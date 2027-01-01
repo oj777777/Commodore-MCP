@@ -10,11 +10,11 @@ function versionFile(): string {
 }
 
 describe('SERVER_VERSION', () => {
-  test('matches the canonical MCP_VERSION file exactly and is 4.0.1', () => {
+  test('matches the canonical MCP_VERSION file exactly and is 4.0.2', () => {
     const canonical = readFileSync(versionFile(), 'utf8')
-    expect(canonical).toBe('4.0.1\n')
+    expect(canonical).toBe('4.0.2\n')
     expect(SERVER_VERSION).toBe(canonical.trim())
-    expect(SERVER_VERSION).toBe('4.0.1')
+    expect(SERVER_VERSION).toBe('4.0.2')
   })
 })
 
@@ -32,12 +32,12 @@ describe('standalone package identity', () => {
     }
 
     expect(pkg.name).toBe('commodore-mcp')
-    expect(pkg.version).toBe('4.0.1')
+    expect(pkg.version).toBe('4.0.2')
     expect(pkg.bin).toEqual({ 'commodore-mcp': 'bin/commodore-mcp.cjs' })
     expect(lock.name).toBe('commodore-mcp')
-    expect(lock.version).toBe('4.0.1')
+    expect(lock.version).toBe('4.0.2')
     expect(lock.packages['']?.name).toBe('commodore-mcp')
-    expect(lock.packages['']?.version).toBe('4.0.1')
+    expect(lock.packages['']?.version).toBe('4.0.2')
     expect(lock.packages['']?.bin).toEqual({ 'commodore-mcp': 'bin/commodore-mcp.cjs' })
     expect(existsSync(join(process.cwd(), 'bin', 'commodore-mcp.cjs'))).toBe(true)
     const legacyBinName = `${['commodore', 'studio', 'mcp'].join('-')}.cjs`

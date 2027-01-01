@@ -1,20 +1,56 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-# Verification and CI notes (Commodore MCP 4.0.1)
+# Verification and CI notes (Commodore MCP 4.0.2)
 
 This document records the verification actually performed for Commodore MCP
-4.0.1, the pinned real-VICE toolchain, measured versus projected performance
+4.0.2, the pinned real-VICE toolchain, measured versus projected performance
 figures, coverage denominators, and the GitHub Actions gates defined for it.
 The normative upgrade guide is [`migration-v4.md`](migration-v4.md); the
 verification/review workflow is in
-[`development-workflow.md`](development-workflow.md). It separates the 4.0.1
-entry-resolution verification and tagged release proof, the previous tagged
-4.0.0 release proof, current standalone CI observations, the tags/releases
-and npm state observed on 2026-12-31, and the historical 3.0.0 verification
-record. Local, historical, and tagged GitHub Actions results are identified
-separately.
+[`development-workflow.md`](development-workflow.md). It separates the 4.0.2
+input-replay strict verification candidate verification, the previous tagged
+4.0.1 release proof, the previous tagged 4.0.0 release proof, current
+standalone CI observations, the tags/releases and npm state observed on
+2026-12-31, and the historical 3.0.0 verification record. Local, historical,
+and tagged GitHub Actions results are identified separately.
 
-## Current 4.0.1 verification state
+## Current 4.0.2 verification state
+
+- The MCP product version is `4.0.2` (root `VERSION`, `package.json` and
+  generated `src/mcp/version.ts`) with exactly **62 tools** and a **28-tool**
+  `batch_execute` allowlist.
+- **Input replay strict verification repair (candidate):** default isolated
+  `input_replay verify` requires at least one meaningful checkpoint result.
+  Empty legacy checkpoints are skipped and counted; default zero-checkpoint
+  verification fails with `verificationMode: "timeline_only"` and a warning.
+  Explicit `allowTimelineOnly: true` is an opt-in timeline-only pass that
+  remains report WARN, never PASS. `stateVerified`, `checkpointsSkipped`, and
+  `finalCheckpointChecked` distinguish complete, partial, timeline-only, and
+  mismatching results; missing actual evidence fails closed, `force` and
+  `allowDifferentBuild` never bypass state checks, and `play` remains unchanged.
+  `record_checkpoint` captures memory ranges, screen hash, and named registers
+  through read-only chunked capture with strict selector limits, stopped-frame
+  boundary checks, pre/post fingerprints, and stop/capture race handling.
+- **Local mandatory verification (candidate branch
+  `fix/input-replay-state-verification`):** full `REQUIRE_VICE=1 npm run
+  verify` passed **66 test files / 1,413 tests, 0 failed, 0 skipped** with
+  JUnit/JSON reporters; the zero-skip checker confirmed **11 required real-VICE
+  files / 41 required tests, 0 skipped required, 0 allowed baseline skips**.
+  The Orbit Scoop sample passed with `stateVerified: true`,
+  `finalCheckpointChecked: true`, `checkpointsSkipped: 0`, one checkpoint,
+  zero mismatches, and report summary `{ total: 4, pass: 2, fail: 0, warn: 2 }`.
+  The On the Run trial (commit `577f3610c4a1e11a9e821ad751fe6f1da1fccbee`,
+  PRG 2,048 bytes SHA-256
+  `02f4dbbee365f49863d359cc4bd52aa94e4fd096f28ef538ee1232a0df8409ea`,
+  resolved entry `2061` by `basic-sys`) passed positive state verification and
+  failed as expected for a deliberately corrupted memory checkpoint without
+  upstream source edits. Independent Agent B QA returned PASS after fixing
+  legacy-selector and concurrent-capture findings.
+- **Release status:** `4.0.2` is not yet tagged, released, or published to npm;
+  those steps require separate explicit approval. The historical tagged
+  `4.0.1` release record and `4.0.2` npm/CI evidence are kept separate.
+
+## Previous 4.0.1 release record
 
 - The MCP product version is `4.0.1` (root `VERSION`, `package.json` and
   generated `src/mcp/version.ts`) with exactly **62 tools** and a **28-tool**
@@ -510,3 +546,41 @@ npm credentials as guarded in `release.yml`. Local and manual
 `workflow_dispatch` runs remain verification-only. If a future release needs a
 different package name, update the README install command, badge and release
 workflow together.
+
+`commodore-mcp@4.0.2` is prepared on the `fix/input-replay-state-verification`
+branch but is not yet tagged, released, or published to npm; those steps
+require separate explicit approval. The latest published release remains
+`commodore-mcp@4.0.1` as recorded above.
+
+## Input replay strict verification repair (4.0.2 candidate)
+
+This section documents the input-replay repair included in the 4.0.2 release
+candidate; it does not change the published 4.0.1 release record, historical
+run IDs/links or checksum evidence above.
+
+- `input_replay verify` is strict by default: meaningful memory/screen/register
+  checkpoints are required, zero meaningful checkpoints fail with the
+  zero-default warning, and `allowTimelineOnly: true` is the explicit opt-in
+  that returns a warning-bearing timeline-only pass (report WARN, never PASS).
+  `play` is unchanged and remains the timeline-only playback path; migration
+  options are re-recording with `record_checkpoint`, using `play`, or explicit
+  `allowTimelineOnly: true`.
+- `record_checkpoint` captures selected state at a stopped tracked frame
+  boundary using selectors only (memory ranges, screen boolean, registers),
+  with strict unknown-field rejection, live 1,024-checkpoint cap, up to 64
+  memory ranges (<=65,536 bytes total) and up to 64 register names. Capture is
+  read-only chunked memory/register/screenshot access with pre/post
+  fingerprints, no partial append, and stop/capture race handling.
+- `verify` adds `verificationMode`, `stateVerified`, `checkpointsSkipped` and
+  `finalCheckpointChecked` plus merged/deduplicated warnings, and preserves
+  legacy replay readability by skipping empty checkpoints with
+  `checkpointsSkipped` and original mismatch indices. Exact warning and summary
+  literals, the outcome table, selected-assertion semantics, screenshot hash
+  validation, `maxFrames` headroom and serialized-MCP limits are documented in
+  `MANUAL.md` §9.14. Reports and `run-sample.mjs` carry and require the strict
+  fields while the committed sample summary remains
+  `{ total: 4, pass: 2, fail: 0, warn: 2 }`.
+- The coordinator full verified gate on the 4.0.2 candidate tree passed (66
+  test files / 1,413 tests; 11 required real-VICE files / 41 tests, 0 skipped);
+  tagging, GitHub Release creation, and npm publication remain separate
+  approvals.

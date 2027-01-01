@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="300" viewBox="0 0 1120 300" role="img" aria-labelledby="title desc">
-  <title id="title">Commodore MCP 4.0.1 architecture</title>
+  <title id="title">Commodore MCP 4.0.2 architecture</title>
   <desc id="desc">MCP client connects over stdio JSON-RPC to the registry and session, which drives control and artifacts against VICE 3.9, 64tass and core modules. 62 tools.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="strokeWidth">
@@ -21,7 +21,7 @@
 
     <rect x="456" y="80" width="220" height="140" rx="12" fill="#fefce8" stroke="#a16207" stroke-width="2"/>
     <text x="566" y="112" text-anchor="middle" font-weight="700">Registry &amp; session</text>
-    <text x="566" y="136" text-anchor="middle" font-size="12">Commodore MCP 4.0.1 · 62 tools</text>
+    <text x="566" y="136" text-anchor="middle" font-size="12">Commodore MCP 4.0.2 · 62 tools</text>
     <text x="566" y="158" text-anchor="middle" font-size="12">one serialized queue</text>
     <text x="566" y="180" text-anchor="middle" font-size="12">read · write · control · emulator-write</text>
     <text x="566" y="202" text-anchor="middle" font-size="12">permission checks</text>

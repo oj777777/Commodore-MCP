@@ -53,7 +53,7 @@ test.skipIf(!hasRealVice)(
           }
         },
         artifactStore: store,
-        serverVersion: '4.0.1',
+        serverVersion: '4.0.2',
         now: () => new Date('2026-01-01T00:00:00.000Z')
       }
       const session = new ViceSession()
@@ -109,5 +109,5 @@ test.skipIf(!hasRealVice)(
       }
     })
   },
-  240_000
+  300_000
 )

@@ -209,7 +209,7 @@ async function makeHarness(
     labels: LABELS,
     entryAddress: MAIN,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.1'
+    serverVersion: '4.0.2'
   })
   if (options.withBuild !== false) await storeBuild(store, identity, PRG, LABELS)
   const lastBuild: BuildResult = {
@@ -610,7 +610,7 @@ describe('gameplay_test tool execution and result shape', () => {
     expect(result).toMatchObject({
       ok: true,
       target: 'isolated',
-      serverVersion: '4.0.1',
+      serverVersion: '4.0.2',
       scenario: {
         name: 'test scenario',
         stepsTotal: 3,
