@@ -5,7 +5,7 @@
 Orbit Scoop is a one-screen C64 star catcher and a working example of automated game testing. Play a round, replay the same inputs, and check what the game stored in memory and drew on screen.
 
 Orbit Scoop is a small, original C64 game written for this repository to
-exercise the Commodore MCP 4.0.1 deterministic workflow. It is licensed
+exercise the Commodore MCP 4.0.2 deterministic workflow. It is licensed
 under **GPL-3.0-or-later**. All code, design, text and screen art in this
 directory are original to this repository; no third-party code or assets are
 included. The game is intentionally tiny so every mechanism fits in a single
@@ -67,7 +67,7 @@ intentionally not scrubbed; tests assert the run id, result summary and asset
 hashes rather than byte-identical JSON across host runs.
 
 Sample fixture build metadata is normalized to the v4 sample build timestamp
-`2026-12-31T11:39:42.132Z` and serverVersion `4.0.1` (including the replay
+`2026-12-31T11:39:42.132Z` and serverVersion `4.0.2` (including the replay
 top-level `createdAt`/`serverVersion`/build metadata, benchmark build and
 top-level `createdAt`, and report nested input_replay/baseline/candidate build
 metadata); the visual baseline `approvedAt` retains its real approve capture
@@ -120,15 +120,32 @@ Expected results per MCP tool call:
    `frame_advance { "count": 97, "align": false }`,
    `joystick_input { "port": 2, "action": "press", "fire": true, "frames": 3 }`,
    `frame_advance { "count": 5, "align": false }`,
-   then `input_replay { "action": "record_stop", "exportPath": "tests/replays/orbit-demo.json" }`.
+   then `input_replay { "action": "record_checkpoint", "id": "orbit-demo", "checkpoint": { "memory": [ { "start": 49152, "end": 49162 } ] } }`,
+   and `input_replay { "action": "record_stop", "exportPath": "tests/replays/orbit-demo.json" }`.
    Expected `frames: 153`, `eventCount: 6`. The sequence catches the first star,
    moves left to miss the next three stars and reach the `YOU LOSE` result
    screen, then restarts with a fresh fire press; the committed replay has a
-   SHA-256 checkpoint over `$c000-$c00a` at frame 153. Verify it in an isolated
-   VICE with `input_replay { "action": "verify", "id": "orbit-demo" }` (seed a
-   temporary artifact root's `replays/` with the committed file) → expected
-   `ok: true`, `passed: true`, `framesAdvanced: 153`, `eventsApplied: 6`,
-   `checkpointsChecked: 1`, `mismatches: []`.
+   SHA-256 checkpoint over `$c000-$c00a` at frame 153. The checkpoint workflow
+   is `record_start` -> inputs/advances -> `frame_advance` leaving the emulator
+   stopped at a tracked frame boundary -> `record_checkpoint` -> advance before
+   further same-frame input -> `record_stop`; `record_checkpoint` accepts only
+   selectors (`memory`, `screen`, `registers`) and never caller hashes or
+   frames. Leave `maxFrames` headroom above the final checkpoint frame. Strict
+   `verify` by default requires meaningful checkpoints; zero-checkpoint replays
+   fail unless you pass `allowTimelineOnly: true` for an explicit warning/`WARN`
+   timeline-only pass, while `play` is unchanged for timeline-only playback.
+   Legacy replays with empty checkpoints still load, are skipped
+   (`checkpointsSkipped`) and warn.
+   Verify it in an isolated VICE with
+   `input_replay { "action": "verify", "id": "orbit-demo" }` (seed a temporary
+   artifact root's `replays/` with the committed file) → expected
+   `ok: true`, `passed: true`, `verificationMode: "state"`,
+   `stateVerified: true`, `framesAdvanced: 153`, `eventsApplied: 6`,
+   `checkpointsChecked: 1`, `checkpointsSkipped: 0`,
+   `finalCheckpointChecked: true`, `mismatches: []`, `warnings: []`.
+   `run-sample.mjs` requires these live strict-verification fields and exposes
+   them in `checks.input_replay`; the committed historical summary remains
+   `{ total: 4, pass: 2, fail: 0, warn: 2 }`.
 6. Performance baseline: `performance_regression { "action": "save_baseline", "name": "orbit-scoop", "frames": 120, "warmupFrames": 2, "metrics": ["frameBudget", "profile"] }`
    runs fresh isolated VICE sessions and writes `benchmarks/orbit-scoop.json`
    plus the pinned PRG under the artifact root. Compare with

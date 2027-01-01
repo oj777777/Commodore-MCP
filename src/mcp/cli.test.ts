@@ -149,7 +149,7 @@ describe('parseArgs', () => {
     expect(parseArgs(['--help']).command).toBe('help')
     expect(parseArgs(['-h']).command).toBe('help')
     expect(parseArgs(['--project', PROJECT, '--help']).command).toBe('help')
-    expect(SERVER_VERSION).toBe('4.0.1')
+    expect(SERVER_VERSION).toBe('4.0.2')
   })
 
   test('HELP_TEXT identifies commodore-mcp and has no old CLI identity', () => {

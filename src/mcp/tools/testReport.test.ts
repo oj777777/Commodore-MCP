@@ -44,7 +44,7 @@ const FIXED_BUILD: BuildIdentity = {
   machine: 'c64',
   toolchain: '64tass',
   createdAt: '2026-01-01T00:00:00.000Z',
-  serverVersion: '4.0.1'
+  serverVersion: '4.0.2'
 }
 
 function makePng(): Buffer {
@@ -291,7 +291,7 @@ describe('test_report tool contract', () => {
       active: true,
       runId: 'run-test-1',
       title: 'Smoke Run',
-      serverVersion: '4.0.1'
+      serverVersion: '4.0.2'
     })
     expect(existsSync(reportsDir)).toBe(false)
     await expect(harness.invoke({ action: 'start' })).rejects.toThrow(/already active/i)
@@ -339,7 +339,7 @@ describe('test_report tool contract', () => {
       schemaVersion: 1,
       runId: 'run-test-2',
       title: 'Second Run',
-      serverVersion: '4.0.1',
+      serverVersion: '4.0.2',
       machine: 'c64',
       videoStandard: 'PAL',
       summary: { total: 1, pass: 1, fail: 0, warn: 0 }
@@ -1276,5 +1276,260 @@ describe('test_report six-kind list and export tool contract', () => {
     expect(warnings).toContain('assert_memory')
     expect(warnings).toContain('gameplay_test')
     expect(manifest.results.every((entry) => typeof entry.tool === 'string')).toBe(true)
+  })
+})
+
+describe('test_report input_replay verification fields and defensive warnings', () => {
+  const ZERO_WARNING =
+    'input_replay verification found no meaningful checkpoints; add memory, screen, or register assertions or pass allowTimelineOnly: true for an explicit timeline-only pass'
+  const TIMELINE_WARNING =
+    'input_replay timeline-only verification passed without state assertions (allowTimelineOnly: true)'
+
+  test('collects live verify fields, exact summaries/warnings and preserves historical entries', async () => {
+    const harness = makeHarness()
+    await harness.invoke({ action: 'start', title: 'Replay report' })
+    const base = {
+      action: 'verify',
+      target: 'isolated',
+      buildMismatch: false,
+      framesRequested: 4,
+      framesAdvanced: 4,
+      eventsApplied: 0,
+      mismatches: []
+    }
+    harness.session.recordToolResult('input_replay', { action: 'verify' }, {
+      ...base,
+      ok: true,
+      passed: true,
+      verificationMode: 'state',
+      stateVerified: true,
+      checkpointsSkipped: 0,
+      finalCheckpointChecked: true,
+      checkpointsChecked: 1,
+      warnings: []
+    })
+    harness.session.recordToolResult('input_replay', { action: 'verify' }, {
+      ...base,
+      ok: true,
+      passed: true,
+      verificationMode: 'timeline_only',
+      stateVerified: false,
+      checkpointsSkipped: 0,
+      finalCheckpointChecked: false,
+      checkpointsChecked: 0,
+      warnings: []
+    })
+    harness.session.recordToolResult('input_replay', { action: 'verify' }, {
+      ...base,
+      framesRequested: 6,
+      ok: true,
+      passed: true,
+      verificationMode: 'state',
+      stateVerified: true,
+      checkpointsSkipped: 1,
+      finalCheckpointChecked: false,
+      checkpointsChecked: 1,
+      warnings: []
+    })
+    harness.session.recordToolResult('input_replay', { action: 'verify' }, {
+      ...base,
+      framesRequested: 3,
+      ok: false,
+      passed: false,
+      verificationMode: 'timeline_only',
+      stateVerified: false,
+      checkpointsSkipped: 2,
+      finalCheckpointChecked: false,
+      checkpointsChecked: 0,
+      warnings: []
+    })
+    harness.session.recordToolResult('input_replay', { action: 'verify' }, {
+      ...base,
+      ok: true,
+      passed: true,
+      checkpointsChecked: 1,
+      warnings: []
+    })
+    const finished = await harness.invoke({ action: 'finish', title: 'Replay report' })
+    expect(finished.summary).toEqual({ total: 5, pass: 2, fail: 1, warn: 2 })
+    const reportDir = join(harness.artifactsDir, 'reports', String(finished.runId))
+    const manifest = JSON.parse(readFileSync(join(reportDir, 'report.json'), 'utf8')) as {
+      schemaVersion: number
+      results: Array<{
+        tool: string
+        ok: boolean
+        summary: string
+        warnings: string[]
+        details?: Record<string, unknown>
+      }>
+      summary: { total: number; pass: number; fail: number; warn: number }
+    }
+    expect(manifest.schemaVersion).toBe(1)
+    const results = manifest.results
+    expect(results[0]).toMatchObject({
+      ok: true,
+      summary: 'Replay verified 1 checkpoint(s), 0 mismatch(es), skipped 0 empty checkpoint(s).',
+      warnings: [],
+      details: {
+        verificationMode: 'state',
+        stateVerified: true,
+        checkpointsSkipped: 0,
+        finalCheckpointChecked: true
+      }
+    })
+    expect(results[1]).toMatchObject({
+      ok: true,
+      summary: 'Replay timeline-only pass: 0 state checkpoints checked, skipped 0 empty checkpoint(s).',
+      warnings: [TIMELINE_WARNING],
+      details: {
+        verificationMode: 'timeline_only',
+        stateVerified: false,
+        checkpointsSkipped: 0,
+        finalCheckpointChecked: false
+      }
+    })
+    expect(results[2]).toMatchObject({
+      ok: true,
+      summary: 'Replay verified 1 checkpoint(s), 0 mismatch(es), skipped 1 empty checkpoint(s).',
+      warnings: [
+        'input_replay skipped 1 empty legacy checkpoint(s)',
+        'input_replay verification checked no meaningful checkpoint at final frame 6'
+      ],
+      details: {
+        verificationMode: 'state',
+        stateVerified: true,
+        checkpointsSkipped: 1,
+        finalCheckpointChecked: false
+      }
+    })
+    expect(results[3]).toMatchObject({
+      ok: false,
+      summary: 'Replay verification failed: no meaningful checkpoints (skipped 2 empty checkpoint(s)).',
+      warnings: [ZERO_WARNING, 'input_replay skipped 2 empty legacy checkpoint(s)'],
+      details: {
+        verificationMode: 'timeline_only',
+        stateVerified: false,
+        checkpointsSkipped: 2,
+        finalCheckpointChecked: false
+      }
+    })
+    expect(results[4]).toMatchObject({
+      ok: true,
+      summary: 'Replay verified 1 checkpoint, 0 mismatches.',
+      warnings: []
+    })
+    expect(results[4]?.details).not.toHaveProperty('verificationMode')
+    expect(results[4]?.details).not.toHaveProperty('stateVerified')
+  })
+
+  test('explicit generate wakes defensive warnings with F=0 fallback and preserves legacy summaries', async () => {
+    const harness = makeHarness()
+    const generated = await harness.invoke({
+      action: 'generate',
+      title: 'Explicit replay report',
+      results: [
+        {
+          tool: 'input_replay',
+          ok: true,
+          details: {
+            action: 'verify',
+            verificationMode: 'timeline_only',
+            stateVerified: false,
+            checkpointsSkipped: 0,
+            finalCheckpointChecked: false,
+            checkpointsChecked: 0,
+            mismatches: [],
+            framesRequested: 4
+          }
+        },
+        {
+          tool: 'input_replay',
+          ok: true,
+          details: {
+            action: 'verify',
+            verificationMode: 'state',
+            stateVerified: true,
+            checkpointsSkipped: 2,
+            finalCheckpointChecked: false,
+            checkpointsChecked: 1,
+            mismatches: [],
+            framesRequested: 9
+          }
+        },
+        {
+          tool: 'input_replay',
+          ok: false,
+          details: {
+            action: 'verify',
+            verificationMode: 'timeline_only',
+            stateVerified: false,
+            checkpointsSkipped: 1,
+            finalCheckpointChecked: false,
+            checkpointsChecked: 0,
+            mismatches: [],
+            framesRequested: 3
+          }
+        },
+        {
+          tool: 'input_replay',
+          ok: true,
+          summary: 'Legacy explicit summary.',
+          warnings: [],
+          details: {
+            action: 'verify',
+            checkpointsChecked: 1,
+            mismatches: [],
+            framesRequested: 2
+          }
+        },
+        {
+          tool: 'input_replay',
+          ok: true,
+          details: {
+            action: 'verify',
+            verificationMode: 'state',
+            stateVerified: true,
+            checkpointsSkipped: 0,
+            finalCheckpointChecked: false,
+            checkpointsChecked: 0,
+            mismatches: []
+          }
+        }
+      ]
+    })
+    expect(generated.summary).toEqual({ total: 5, pass: 1, fail: 1, warn: 3 })
+    const reportDir = join(harness.artifactsDir, 'reports', String(generated.runId))
+    const manifest = JSON.parse(readFileSync(join(reportDir, 'report.json'), 'utf8')) as {
+      results: Array<{ ok: boolean; summary: string; warnings: string[] }>
+    }
+    const results = manifest.results
+    expect(results[0]).toMatchObject({
+      ok: true,
+      summary: 'Replay timeline-only pass: 0 state checkpoints checked, skipped 0 empty checkpoint(s).',
+      warnings: [TIMELINE_WARNING]
+    })
+    expect(results[1]).toMatchObject({
+      ok: true,
+      summary: 'Replay verified 1 checkpoint(s), 0 mismatch(es), skipped 2 empty checkpoint(s).',
+      warnings: [
+        'input_replay skipped 2 empty legacy checkpoint(s)',
+        'input_replay verification checked no meaningful checkpoint at final frame 9'
+      ]
+    })
+    expect(results[2]).toMatchObject({
+      ok: false,
+      summary: 'Replay verification failed: no meaningful checkpoints (skipped 1 empty checkpoint(s)).',
+      warnings: [ZERO_WARNING, 'input_replay skipped 1 empty legacy checkpoint(s)']
+    })
+    expect(results[3]).toMatchObject({
+      ok: true,
+      summary: 'Legacy explicit summary.',
+      warnings: []
+    })
+    expect(results[4]).toMatchObject({
+      ok: true,
+      summary: 'Replay verified 0 checkpoint(s), 0 mismatch(es), skipped 0 empty checkpoint(s).',
+      warnings: ['input_replay verification checked no meaningful checkpoint at final frame 0']
+    })
   })
 })

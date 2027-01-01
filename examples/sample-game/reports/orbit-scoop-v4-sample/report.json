@@ -5,7 +5,7 @@
   "runId": "orbit-scoop-v4-sample",
   "title": "Orbit Scoop sample workflow",
   "createdAt": "2026-12-31T11:41:24.036Z",
-  "serverVersion": "4.0.1",
+  "serverVersion": "4.0.2",
   "build": {
     "schemaVersion": 1,
     "buildId": "967cb5d99da2d1481b43b3eb6244d7131b249470a208c21f0090095147c2ab5c",
@@ -19,7 +19,7 @@
     "entryAddress": 2064,
     "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
     "createdAt": "2026-12-31T11:39:42.132Z",
-    "serverVersion": "4.0.1"
+    "serverVersion": "4.0.2"
   },
   "machine": "c64",
   "videoStandard": "PAL",
@@ -49,7 +49,7 @@
         "entryAddress": 2064,
         "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
         "createdAt": "2026-12-31T11:39:42.132Z",
-        "serverVersion": "4.0.1"
+        "serverVersion": "4.0.2"
       },
       "ok": true,
       "summary": "orbit-scoop-catch: 95/95 steps passed.",
@@ -280,7 +280,7 @@
         "entryAddress": 2064,
         "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
         "createdAt": "2026-12-31T11:39:42.132Z",
-        "serverVersion": "4.0.1"
+        "serverVersion": "4.0.2"
       },
       "ok": true,
       "summary": "Visual regression title: passed (0 changed pixels).",
@@ -465,7 +465,7 @@
         "entryAddress": 2064,
         "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
         "createdAt": "2026-12-31T11:39:42.132Z",
-        "serverVersion": "4.0.1"
+        "serverVersion": "4.0.2"
       },
       "ok": true,
       "summary": "Replay verified 1 checkpoint, 0 mismatches.",
@@ -502,7 +502,7 @@
         "entryAddress": 2064,
         "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
         "createdAt": "2026-12-31T11:39:42.132Z",
-        "serverVersion": "4.0.1"
+        "serverVersion": "4.0.2"
       },
       "ok": true,
       "summary": "Performance compare: passed, 0 regressions.",
@@ -529,7 +529,7 @@
             "entryAddress": 2064,
             "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
             "createdAt": "2026-12-31T11:39:42.132Z",
-            "serverVersion": "4.0.1"
+            "serverVersion": "4.0.2"
           },
           "artifactRef": {
             "name": "orbit-scoop",
@@ -1840,7 +1840,7 @@
             "entryAddress": 2064,
             "labelsSha256": "f4f276a0886c75e12db08e85b38bde1f930837274070b106e7dc5ba4bbdebb10",
             "createdAt": "2026-12-31T11:39:42.132Z",
-            "serverVersion": "4.0.1"
+            "serverVersion": "4.0.2"
           },
           "metrics": {
             "schemaVersion": 1,

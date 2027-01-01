@@ -13,6 +13,7 @@ import {
   unlink
 } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { PNG } from 'pngjs'
 import type { BuildIdentity, MachineId } from '../../shared/types'
 import type { ArtifactStore } from './artifacts'
 import { verifyBuildArtifact, validateBuildIdentityObject } from './buildStore'
@@ -50,6 +51,7 @@ export const MAX_REPLAY_JSON_BYTES = 16 * 1024 * 1024
 export const MAX_REPLAY_PRESS_FRAMES = 600
 export const MAX_REPLAY_ID_LENGTH = 80
 export const MAX_REPLAY_NAME_LENGTH = 120
+export const MAX_LIVE_REPLAY_CHECKPOINTS = 1024
 export const KEYBOARD_MATRIX_UNAVAILABLE_MESSAGE =
   'Keyboard replay requires a verified keyboard_matrix capability, which is unavailable in this VICE build because KEYBOARD_FEED only fills the KERNAL keyboard buffer and there is no verified public matrix injection; use joystick-only replays or type_text for BASIC/editor input.'
 
@@ -128,6 +130,13 @@ export interface ReplayCheckpoint {
   registers?: Record<string, number>
 }
 
+/** Selectors accepted by `record_checkpoint` before actual evidence is captured. */
+export interface ReplayCheckpointSelection {
+  memory?: Array<{ start: number; end: number }>
+  screen?: boolean
+  registers?: string[]
+}
+
 export type ReplayStart =
   | { kind: 'fresh' }
   | {
@@ -162,7 +171,7 @@ export interface ReplayTimelineEvent extends ReplayEvent {
 export interface ReplayCheckpointMismatch {
   frame: number
   checkpointIndex: number
-  kind: 'memory' | 'screen' | 'register'
+  kind: 'memory' | 'screen' | 'register' | 'frame'
   start?: number
   end?: number
   register?: string
@@ -178,6 +187,11 @@ export interface ReplayExecutionSummary {
   checkpointsChecked: number
   mismatches?: ReplayCheckpointMismatch[]
   firstMismatch?: ReplayCheckpointMismatch
+  verificationMode?: 'state' | 'timeline_only'
+  stateVerified?: boolean
+  checkpointsSkipped?: number
+  finalCheckpointChecked?: boolean
+  warnings?: string[]
 }
 
 export interface ReplayRuntime {
@@ -412,6 +426,91 @@ function validateCheckpoints(value: unknown, frames: number): ReplayCheckpoint[]
   return checkpoints
 }
 
+/**
+ * Strictly validate a live `record_checkpoint` selector object. Callers never
+ * supply hashes, paths, or frame numbers; at least one meaningful selector is
+ * required before the recorder or emulator is touched.
+ */
+export function validateReplayCheckpointSelection(value: unknown): ReplayCheckpointSelection {
+  const record = assertObject(value, 'Replay checkpoint selector')
+  rejectUnknown(record, ['memory', 'screen', 'registers'], 'Replay checkpoint selector')
+  const selection: ReplayCheckpointSelection = {}
+  if (record.memory !== undefined) {
+    if (!Array.isArray(record.memory)) {
+      throw new Error('Replay checkpoint selector memory must be an array.')
+    }
+    if (record.memory.length === 0 || record.memory.length > 64) {
+      throw new Error('Replay checkpoint selector memory must contain 1 to 64 ranges.')
+    }
+    const memory: Array<{ start: number; end: number }> = []
+    let totalBytes = 0
+    for (let index = 0; index < record.memory.length; index += 1) {
+      const label = `Replay checkpoint selector memory range ${index}`
+      const range = assertObject(record.memory[index], label)
+      rejectUnknown(range, ['start', 'end'], label)
+      const start = requireInteger(range.start, `${label} start`, 0, 0xffff)
+      const end = requireInteger(range.end, `${label} end`, 0, 0xffff)
+      if (start > end) {
+        throw new Error(`${label} start must be less than or equal to end.`)
+      }
+      totalBytes += end - start + 1
+      if (totalBytes > 65_536) {
+        throw new Error('Replay checkpoint selector memory may read at most 65,536 bytes.')
+      }
+      memory.push({ start, end })
+    }
+    selection.memory = memory
+  }
+  if (record.screen !== undefined) {
+    if (typeof record.screen !== 'boolean') {
+      throw new Error('Replay checkpoint selector screen must be a boolean.')
+    }
+    selection.screen = record.screen
+  }
+  if (record.registers !== undefined) {
+    if (!Array.isArray(record.registers)) {
+      throw new Error('Replay checkpoint selector registers must be an array.')
+    }
+    if (record.registers.length === 0 || record.registers.length > 64) {
+      throw new Error('Replay checkpoint selector registers must contain 1 to 64 names.')
+    }
+    const seen = new Set<string>()
+    const registers: string[] = []
+    for (const entry of record.registers) {
+      if (typeof entry !== 'string' || !REGISTER_PATTERN.test(entry)) {
+        throw new Error('Replay checkpoint selector register names must be valid CPU register names.')
+      }
+      const upper = entry.toUpperCase()
+      if (seen.has(upper)) {
+        throw new Error(`Replay checkpoint selector registers contain a duplicate "${entry}".`)
+      }
+      seen.add(upper)
+      registers.push(entry)
+    }
+    selection.registers = registers
+  }
+  const meaningful =
+    (selection.memory !== undefined && selection.memory.length > 0) ||
+    selection.screen === true ||
+    (selection.registers !== undefined && selection.registers.length > 0)
+  if (!meaningful) {
+    throw new Error(
+      'Replay checkpoint selector must include memory, screen: true, or registers.'
+    )
+  }
+  return selection
+}
+
+export function hasReplayCheckpointAssertions(
+  checkpoint: Pick<ReplayCheckpoint, 'memory' | 'screenSha256' | 'registers'>
+): boolean {
+  return (
+    (checkpoint.memory !== undefined && checkpoint.memory.length > 0) ||
+    checkpoint.screenSha256 !== undefined ||
+    (checkpoint.registers !== undefined && Object.keys(checkpoint.registers).length > 0)
+  )
+}
+
 function normalizeReplay(value: unknown): InputReplay {
   const record = assertObject(value, 'Input replay')
   rejectUnknown(record, REPLAY_FIELDS, 'Input replay')
@@ -557,31 +656,49 @@ export function expandReplayTimeline(events: readonly ReplayEvent[]): ReplayTime
 }
 
 function lookupRegister(raw: Record<string, number>, name: string): number | undefined {
-  const direct = raw[name]
-  if (direct !== undefined) return direct
-  const upper = name.toUpperCase()
-  for (const [key, value] of Object.entries(raw)) {
-    if (key.toUpperCase() === upper) return value
+  if (!Object.prototype.hasOwnProperty.call(raw, name)) {
+    const upper = name.toUpperCase()
+    for (const key of Object.keys(raw)) {
+      if (key.toUpperCase() === upper) {
+        return Object.prototype.hasOwnProperty.call(raw, key) ? raw[key] : undefined
+      }
+    }
+    return undefined
   }
-  return undefined
+  return raw[name]
+}
+
+function validRegisterValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffff
 }
 
 export function compareReplayCheckpoint(
   checkpoint: ReplayCheckpoint,
   actual: {
     frame: number
-    memory: Array<{ start: number; end: number; sha256: string }>
+    memory?: Array<{ start: number; end: number; sha256: string }>
     screenSha256?: string
     registers?: Record<string, number>
   },
   checkpointIndex: number
 ): ReplayCheckpointMismatch[] {
   const mismatches: ReplayCheckpointMismatch[] = []
+  if (actual.frame !== checkpoint.frame) {
+    mismatches.push({
+      frame: checkpoint.frame,
+      checkpointIndex,
+      kind: 'frame',
+      expected: checkpoint.frame,
+      actual: actual.frame
+    })
+  }
   const memory = checkpoint.memory ?? []
-  for (let index = 0; index < memory.length; index += 1) {
-    const expected = memory[index]
-    const actualHash = actual.memory[index]?.sha256 ?? ''
-    if (!expected) continue
+  const actualMemory = actual.memory ?? []
+  for (const expected of memory) {
+    const matched = actualMemory.find(
+      (entry) => entry.start === expected.start && entry.end === expected.end
+    )
+    const actualHash = matched?.sha256 ?? ''
     if (expected.sha256 !== actualHash) {
       mismatches.push({
         frame: checkpoint.frame,
@@ -594,18 +711,17 @@ export function compareReplayCheckpoint(
       })
     }
   }
-  if (
-    checkpoint.screenSha256 !== undefined &&
-    actual.screenSha256 !== undefined &&
-    checkpoint.screenSha256 !== actual.screenSha256
-  ) {
-    mismatches.push({
-      frame: checkpoint.frame,
-      checkpointIndex,
-      kind: 'screen',
-      expected: checkpoint.screenSha256,
-      actual: actual.screenSha256
-    })
+  if (checkpoint.screenSha256 !== undefined) {
+    const actualHash = actual.screenSha256
+    if (actualHash === undefined || checkpoint.screenSha256 !== actualHash) {
+      mismatches.push({
+        frame: checkpoint.frame,
+        checkpointIndex,
+        kind: 'screen',
+        expected: checkpoint.screenSha256,
+        actual: actualHash ?? null
+      })
+    }
   }
   if (checkpoint.registers !== undefined) {
     const actualRegisters = actual.registers ?? {}
@@ -615,9 +731,8 @@ export function compareReplayCheckpoint(
       // VICE 3.9 sets FL bit 5 during undump even though snapshots do not
       // store that bit; normalize only FL so all other register bits stay exact.
       const matches =
-        name.toUpperCase() === 'FL'
-          ? value !== undefined && cpuFlagsEqual(expected, value)
-          : value === expected
+        validRegisterValue(value) &&
+        (name.toUpperCase() === 'FL' ? cpuFlagsEqual(expected, value) : value === expected)
       if (!matches) {
         mismatches.push({
           frame: checkpoint.frame,
@@ -625,7 +740,7 @@ export function compareReplayCheckpoint(
           kind: 'register',
           register: name,
           expected,
-          actual: value ?? null
+          actual: validRegisterValue(value) ? value : null
         })
       }
     }
@@ -973,24 +1088,168 @@ export interface ReplayCheckpointActual {
   registers?: Record<string, number>
 }
 
-async function captureCheckpoint(
-  runtime: ReplayRuntime,
-  checkpoint: ReplayCheckpoint,
+function validateReplayScreenshot(bytes: Buffer): Buffer {
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+    throw new Error('Replay screenshot evidence must be a non-empty PNG buffer.')
+  }
+  try {
+    PNG.sync.read(bytes)
+  } catch (error) {
+    throw new Error('Replay screenshot evidence is not a valid PNG.', { cause: error })
+  }
+  return bytes
+}
+
+/**
+ * Shared read-only capture helper for verification and live checkpoints.
+ * Reads only selected evidence with exact lengths/PNG validation and records
+ * the actual frame supplied by the caller (never an expected checkpoint frame).
+ */
+/**
+ * Structural validation for capture selections. Verification derives these
+ * from already-normalized persisted checkpoints, so live `record_checkpoint`
+ * limits (64 ranges, 65,536 total bytes, case-insensitive register uniqueness)
+ * must not be re-applied here; malformed capture evidence still fails closed.
+ */
+function validateCaptureSelection(value: unknown): ReplayCheckpointSelection {
+  const record = assertObject(value, 'Replay checkpoint selector')
+  rejectUnknown(record, ['memory', 'screen', 'registers'], 'Replay checkpoint selector')
+  const selection: ReplayCheckpointSelection = {}
+  if (record.memory !== undefined) {
+    if (!Array.isArray(record.memory) || record.memory.length === 0) {
+      throw new Error('Replay checkpoint selector memory must be a non-empty array.')
+    }
+    const memory: Array<{ start: number; end: number }> = []
+    for (let index = 0; index < record.memory.length; index += 1) {
+      const label = `Replay checkpoint selector memory range ${index}`
+      const range = assertObject(record.memory[index], label)
+      rejectUnknown(range, ['start', 'end'], label)
+      const start = requireInteger(range.start, `${label} start`, 0, 0xffff)
+      const end = requireInteger(range.end, `${label} end`, 0, 0xffff)
+      if (start > end) {
+        throw new Error(`${label} start must be less than or equal to end.`)
+      }
+      memory.push({ start, end })
+    }
+    selection.memory = memory
+  }
+  if (record.screen !== undefined) {
+    if (typeof record.screen !== 'boolean') {
+      throw new Error('Replay checkpoint selector screen must be a boolean.')
+    }
+    selection.screen = record.screen
+  }
+  if (record.registers !== undefined) {
+    if (!Array.isArray(record.registers) || record.registers.length === 0) {
+      throw new Error('Replay checkpoint selector registers must be a non-empty array.')
+    }
+    const registers: string[] = []
+    for (const entry of record.registers) {
+      if (typeof entry !== 'string' || !REGISTER_PATTERN.test(entry)) {
+        throw new Error('Replay checkpoint selector register names must be valid CPU register names.')
+      }
+      registers.push(entry)
+    }
+    selection.registers = registers
+  }
+  const meaningful =
+    (selection.memory !== undefined && selection.memory.length > 0) ||
+    selection.screen === true ||
+    (selection.registers !== undefined && selection.registers.length > 0)
+  if (!meaningful) {
+    throw new Error('Replay checkpoint selector must include memory, screen: true, or registers.')
+  }
+  return selection
+}
+
+export async function captureReplayCheckpointEvidence(options: {
+  runtime: Pick<ReplayRuntime, 'readMemory' | 'registers' | 'screenshot'>
+  selection: ReplayCheckpointSelection
+  frame: number
   cropMode: 'legacy' | 'standard'
-): Promise<ReplayCheckpointActual> {
-  const memory: Array<{ start: number; end: number; sha256: string }> = []
-  for (const range of checkpoint.memory ?? []) {
-    const bytes = await runtime.readMemory(range.start, range.end)
-    memory.push({ start: range.start, end: range.end, sha256: sha256Hex(bytes) })
+  beforeRead?: () => void | Promise<void>
+  afterRead?: () => void | Promise<void>
+}): Promise<ReplayCheckpoint> {
+  const selection = validateCaptureSelection(options.selection)
+  const frame = requireInteger(options.frame, 'Replay capture frame', 0, MAX_REPLAY_FRAMES)
+  await options.beforeRead?.()
+
+  let memory: ReplayMemoryHash[] | undefined
+  if (selection.memory !== undefined) {
+    memory = []
+    for (const range of selection.memory) {
+      const chunks: Buffer[] = []
+      for (let address = range.start; address <= range.end; address += 4096) {
+        const chunkEnd = Math.min(range.end, address + 4095)
+        const chunk = await options.runtime.readMemory(address, chunkEnd)
+        if (!Buffer.isBuffer(chunk)) {
+          throw new Error('Replay memory capture must return a Buffer.')
+        }
+        const expectedLength = chunkEnd - address + 1
+        if (chunk.length !== expectedLength) {
+          throw new Error(
+            `Replay memory capture returned ${chunk.length} bytes for range ${address}-${chunkEnd}; expected ${expectedLength}.`
+          )
+        }
+        chunks.push(chunk)
+      }
+      const bytes = Buffer.concat(chunks)
+      const expectedTotal = range.end - range.start + 1
+      if (bytes.length !== expectedTotal) {
+        throw new Error(
+          `Replay memory capture returned ${bytes.length} bytes for range ${range.start}-${range.end}; expected ${expectedTotal}.`
+        )
+      }
+      memory.push({ start: range.start, end: range.end, sha256: sha256Hex(bytes) })
+    }
   }
-  const actual: ReplayCheckpointActual = { frame: checkpoint.frame, memory }
-  if (checkpoint.screenSha256 !== undefined) {
-    actual.screenSha256 = sha256Hex(await runtime.screenshot(cropMode))
+
+  let screenSha256: string | undefined
+  if (selection.screen === true) {
+    const screenshot = await options.runtime.screenshot(options.cropMode)
+    screenSha256 = sha256Hex(validateReplayScreenshot(screenshot))
   }
-  if (checkpoint.registers !== undefined) {
-    actual.registers = await runtime.registers()
+
+  let registers: Record<string, number> | undefined
+  if (selection.registers !== undefined) {
+    const raw = await options.runtime.registers()
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new Error('Replay register capture must return a register object.')
+    }
+    registers = {}
+    const names = [...selection.registers].sort((left, right) =>
+      left.toUpperCase().localeCompare(right.toUpperCase())
+    )
+    for (const name of names) {
+      const value = lookupRegister(raw, name)
+      if (!validRegisterValue(value)) {
+        throw new Error(`Replay capture register "${name}" is missing or invalid.`)
+      }
+      registers[name.toUpperCase()] = value
+    }
   }
-  return actual
+
+  const checkpoint: ReplayCheckpoint = { frame }
+  if (memory !== undefined) checkpoint.memory = memory
+  if (screenSha256 !== undefined) checkpoint.screenSha256 = screenSha256
+  if (registers !== undefined) checkpoint.registers = registers
+  await options.afterRead?.()
+  return checkpoint
+}
+
+function selectionForCheckpoint(checkpoint: ReplayCheckpoint): ReplayCheckpointSelection {
+  const selection: ReplayCheckpointSelection = {}
+  if (checkpoint.memory !== undefined && checkpoint.memory.length > 0) {
+    selection.memory = checkpoint.memory.map((range) => ({
+      start: range.start,
+      end: range.end
+    }))
+  }
+  if (checkpoint.screenSha256 !== undefined) selection.screen = true
+  if (checkpoint.registers !== undefined && Object.keys(checkpoint.registers).length > 0) {
+    selection.registers = Object.keys(checkpoint.registers)
+  }
+  return selection
 }
 
 export async function executeReplay(options: {
@@ -998,6 +1257,7 @@ export async function executeReplay(options: {
   runtime: ReplayRuntime
   keyboard?: ReplayKeyboardBackend
   verify?: boolean
+  allowTimelineOnly?: boolean
 }): Promise<ReplayExecutionSummary> {
   const replay = normalizeReplay(options.replay)
   const verify = options.verify === true
@@ -1022,9 +1282,14 @@ export async function executeReplay(options: {
     number,
     Array<{ checkpoint: ReplayCheckpoint; index: number }>
   >()
+  let checkpointsSkipped = 0
   if (verify) {
     for (let index = 0; index < replay.checkpoints.length; index += 1) {
       const checkpoint = replay.checkpoints[index] as ReplayCheckpoint
+      if (!hasReplayCheckpointAssertions(checkpoint)) {
+        checkpointsSkipped += 1
+        continue
+      }
       const list = checkpointsByFrame.get(checkpoint.frame) ?? []
       list.push({ checkpoint, index })
       checkpointsByFrame.set(checkpoint.frame, list)
@@ -1037,6 +1302,7 @@ export async function executeReplay(options: {
   let checkpointsChecked = 0
   let eventsApplied = 0
   let currentFrame = 0
+  let finalCheckpointChecked = false
   let failure: unknown
 
   try {
@@ -1069,11 +1335,13 @@ export async function executeReplay(options: {
 
       if (verify) {
         for (const entry of checkpointsByFrame.get(currentFrame) ?? []) {
-          const actual = await captureCheckpoint(
-            options.runtime,
-            entry.checkpoint,
-            effectiveReplayCropMode(replay)
-          )
+          if (entry.checkpoint.frame === replay.frames) finalCheckpointChecked = true
+          const actual = await captureReplayCheckpointEvidence({
+            runtime: options.runtime,
+            selection: selectionForCheckpoint(entry.checkpoint),
+            frame: currentFrame,
+            cropMode: effectiveReplayCropMode(replay)
+          })
           checkpointsChecked += 1
           mismatches.push(...compareReplayCheckpoint(entry.checkpoint, actual, entry.index))
         }
@@ -1125,18 +1393,57 @@ export async function executeReplay(options: {
   if (cleanupFailure !== undefined) throw cleanupFailure
 
   const firstMismatch = mismatches[0]
+  if (!verify) {
+    return {
+      ok: true,
+      framesAdvanced: currentFrame,
+      eventsApplied,
+      checkpointsChecked
+    }
+  }
+
+  const meaningful = checkpointsByFrame.size > 0
+  const verificationMode: 'state' | 'timeline_only' = meaningful ? 'state' : 'timeline_only'
+  const warnings: string[] = []
+  let ok: boolean
+  if (verificationMode === 'timeline_only') {
+    if (options.allowTimelineOnly === true) {
+      ok = true
+      warnings.push(
+        'input_replay timeline-only verification passed without state assertions (allowTimelineOnly: true)'
+      )
+    } else {
+      ok = false
+      warnings.push(
+        'input_replay verification found no meaningful checkpoints; add memory, screen, or register assertions or pass allowTimelineOnly: true for an explicit timeline-only pass'
+      )
+    }
+  } else {
+    ok = mismatches.length === 0
+  }
+  if (checkpointsSkipped > 0) {
+    warnings.push(`input_replay skipped ${checkpointsSkipped} empty legacy checkpoint(s)`)
+  }
+  if (meaningful && !finalCheckpointChecked) {
+    warnings.push(
+      `input_replay verification checked no meaningful checkpoint at final frame ${replay.frames}`
+    )
+  }
+
   const summary: ReplayExecutionSummary = {
-    ok: verify ? mismatches.length === 0 : true,
-    ...(verify ? { passed: mismatches.length === 0 } : {}),
+    ok,
+    passed: ok,
     framesAdvanced: currentFrame,
     eventsApplied,
     checkpointsChecked,
-    ...(verify
-      ? {
-          mismatches,
-          ...(firstMismatch !== undefined ? { firstMismatch } : {})
-        }
-      : {})
+    verificationMode,
+    stateVerified:
+      verificationMode === 'state' && checkpointsChecked > 0 && mismatches.length === 0,
+    checkpointsSkipped,
+    finalCheckpointChecked,
+    ...(warnings.length > 0 ? { warnings } : {}),
+    mismatches,
+    ...(firstMismatch !== undefined ? { firstMismatch } : {})
   }
   return summary
 }
@@ -1673,6 +1980,7 @@ export class ReplayRecorder {
   private relativeFrame = 0
   private nextOrder = 0
   private stopped = false
+  private desynchronized = false
   private stopPromise: Promise<ReplayRecorderResult> | undefined
 
   constructor(options: ReplayRecorderOptions) {
@@ -1734,8 +2042,26 @@ export class ReplayRecorder {
     return !this.stopped
   }
 
-  get currentFrame(): number {
+  get currentRelativeFrame(): number {
     return this.relativeFrame
+  }
+
+  /** Backward-compatible alias for `currentRelativeFrame`. */
+  get currentFrame(): number {
+    return this.currentRelativeFrame
+  }
+
+  get checkpointCount(): number {
+    return this.checkpoints.length
+  }
+
+  get desynced(): boolean {
+    return this.desynchronized
+  }
+
+  /** Mark the live recording untrusted after a partial input failure. */
+  markDesynced(): void {
+    this.desynchronized = true
   }
 
   get eventCount(): number {
@@ -1888,13 +2214,60 @@ export class ReplayRecorder {
     await this.afterObservation(framesFull ? 'max-frames' : eventsFull ? 'max-events' : undefined)
   }
 
+  /**
+   * Reject joystick input at or below the last committed checkpoint frame until
+   * the frame advances. `absoluteFrame` is the control layer's absolute frame.
+   */
+  assertInputAllowed(absoluteFrame: number): void {
+    if (this.stopped) throw new Error('Input replay recording has already stopped.')
+    if (this.desynchronized) {
+      throw new Error(
+        'Input replay recording is desynchronized; stop the recording and start again.'
+      )
+    }
+    if (typeof absoluteFrame !== 'number' || !Number.isInteger(absoluteFrame)) {
+      throw new Error('Input replay input frame must be an integer.')
+    }
+    const relative = absoluteFrame - this.startAbsoluteFrame
+    if (relative < 0 || relative !== this.relativeFrame) {
+      throw new Error(
+        `Input replay input frame ${absoluteFrame} does not match the recorder relative frame ${this.relativeFrame}.`
+      )
+    }
+    if (this.checkpoints.length > 0) {
+      const lastCheckpointFrame = Math.max(...this.checkpoints.map((entry) => entry.frame))
+      if (relative <= lastCheckpointFrame) {
+        throw new Error(
+          `Input replay input at frame ${relative} is not allowed at or before the last checkpoint frame ${lastCheckpointFrame}; advance frames before providing more input.`
+        )
+      }
+    }
+  }
+
   addCheckpoint(checkpoint: ReplayCheckpoint): void {
     if (this.stopped) throw new Error('Input replay recording has already stopped.')
-    const [validated] = validateCheckpoints(
-      [checkpoint],
-      Math.max(this.relativeFrame, checkpoint.frame)
-    )
-    if (validated) this.checkpoints.push(validated)
+    if (this.desynchronized) {
+      throw new Error(
+        'Input replay recording is desynchronized; stop the recording and start again.'
+      )
+    }
+    const raw = assertObject(checkpoint, 'Replay checkpoint')
+    const frame = requireInteger(raw.frame, 'Replay checkpoint frame', 0, this.maxFrames)
+    if (frame !== this.currentRelativeFrame) {
+      throw new Error(
+        `Replay checkpoint frame ${frame} must equal the current relative frame ${this.currentRelativeFrame}.`
+      )
+    }
+    const [validated] = validateCheckpoints([checkpoint], this.maxFrames)
+    if (validated === undefined || !hasReplayCheckpointAssertions(validated)) {
+      throw new Error('Replay checkpoint must include memory, screen, or register assertions.')
+    }
+    if (this.checkpoints.length >= MAX_LIVE_REPLAY_CHECKPOINTS) {
+      throw new Error(
+        `Input replay may record at most ${MAX_LIVE_REPLAY_CHECKPOINTS} checkpoints.`
+      )
+    }
+    this.checkpoints.push(validated)
   }
 
   stop(reason = 'user'): Promise<ReplayRecorderResult> {
@@ -1906,6 +2279,22 @@ export class ReplayRecorder {
 
   private async finalize(reason: string): Promise<ReplayRecorderResult> {
     const effectiveFrames = Math.min(Math.max(this.relativeFrame, 0), this.maxFrames)
+    if (this.checkpoints.length > MAX_LIVE_REPLAY_CHECKPOINTS) {
+      throw new Error(
+        `Input replay may record at most ${MAX_LIVE_REPLAY_CHECKPOINTS} checkpoints.`
+      )
+    }
+    for (const checkpoint of this.checkpoints) {
+      if (
+        !Number.isInteger(checkpoint.frame) ||
+        checkpoint.frame < 0 ||
+        checkpoint.frame > effectiveFrames
+      ) {
+        throw new Error(
+          `Replay checkpoint frame ${checkpoint.frame} is outside finalized frames 0..${effectiveFrames}.`
+        )
+      }
+    }
     const ordered = [...this.events].sort(
       (left, right) => left.event.frame - right.event.frame || left.order - right.order
     )
@@ -1920,9 +2309,7 @@ export class ReplayRecorder {
       ...event,
       sequence: index
     }))
-    const checkpoints = [...this.checkpoints]
-      .filter((checkpoint) => checkpoint.frame <= effectiveFrames)
-      .sort((left, right) => left.frame - right.frame)
+    const checkpoints = [...this.checkpoints].sort((left, right) => left.frame - right.frame)
     const replay: InputReplay = {
       schemaVersion: 1,
       id: this.requestedId,

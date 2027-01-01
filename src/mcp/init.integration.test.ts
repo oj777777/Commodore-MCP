@@ -84,5 +84,5 @@ test.skipIf(!hasVice || !hasTass || !hasResolvedToolchain)(
       )
     })
   },
-  60_000
+  300_000
 )

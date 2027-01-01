@@ -369,7 +369,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels: LABELS,
     entryAddress: MAIN,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.1'
+    serverVersion: '4.0.2'
   })
   const stored = await storeBuild(store, identity, PRG, LABELS)
   const lastBuild: BuildResult = options.lastBuild ?? {
@@ -438,7 +438,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     const baselineDeps: SidCompareActionDeps = {
       store,
       projectDir,
-      serverVersion: '4.0.1',
+      serverVersion: '4.0.2',
       videoStandard,
       permissions: new Set(ALL_PERMISSIONS),
       lastBuild,
@@ -1525,7 +1525,7 @@ describe('sid_compare baseline inheritance, source, version and sampling context
       labels: LABELS,
       entryAddress: MAIN,
       createdAt: '2026-01-03T00:00:00.000Z',
-      serverVersion: '4.0.1'
+      serverVersion: '4.0.2'
     })
     const storedB = await storeBuild(h2.store, identityB, PRG_B, LABELS)
     const lastBuildB: BuildResult = {

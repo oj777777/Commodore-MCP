@@ -40,6 +40,12 @@ import {
   type ReplayKeyboardBackend,
   type ReplayTempSession
 } from '../../core/main/vice/replay'
+import {
+  TINY_PNG_ALT_SHA256,
+  TINY_PNG_SHA256,
+  tinyPng,
+  tinyPngDataUrl
+} from '../../core/tests/helpers/tinyPng'
 import type { McpSession } from '../session'
 import type { McpToolContext } from './types'
 import { inputReplayTool, type ReplayToolDeps } from './replay'
@@ -52,7 +58,7 @@ afterEach(() => {
   for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-const ACTUAL_SCREEN = Buffer.from('PNG')
+const ACTUAL_SCREEN = tinyPng()
 const ACTUAL_MEMORY = (address: number): number => (address * 7 + 3) & 0xff
 
 function tempDir(prefix = 'cs-replay-tool-'): string {
@@ -86,7 +92,7 @@ function makeBuild(
       ? { entryAddress: options.entryAddress }
       : { entryAddress: 0x0801 }),
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.1'
+    serverVersion: '4.0.2'
   })
 }
 
@@ -108,7 +114,7 @@ function makeReplay(build: BuildIdentity, overrides: Partial<InputReplay> = {}):
     id: 'demo',
     name: 'Demo',
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.1',
+    serverVersion: '4.0.2',
     build,
     machine: 'c64',
     videoStandard: 'PAL',
@@ -325,7 +331,9 @@ type AsyncMockFn<Args extends unknown[], Result> = ((...args: Args) => Promise<R
 }
 
 interface Observer {
+  onBeforeJoystick?: (event: unknown) => Promise<void> | void
   onJoystick?: (event: unknown) => Promise<void> | void
+  onJoystickFailure?: (event: unknown) => Promise<void> | void
   onFrameAdvance?: (event: unknown) => Promise<void> | void
 }
 
@@ -339,6 +347,7 @@ interface Harness {
     lastOptions?: { machine?: MachineId; model?: string }
     live: boolean
     textAvailable: boolean
+    stateGeneration: number
     stop: (...args: unknown[]) => Promise<unknown>
     pause: (...args: unknown[]) => Promise<unknown>
     run: (...args: unknown[]) => Promise<unknown>
@@ -416,6 +425,7 @@ function makeHarness(
     },
     live: true,
     textAvailable: true,
+    stateGeneration: 0,
     stop: vi.fn(async () => undefined),
     pause: vi.fn(async () => undefined),
     run: vi.fn(async () => undefined),
@@ -535,6 +545,54 @@ async function runTool(h: Harness, args: unknown): Promise<unknown> {
   return h.tool.execute(parsed, h.context)
 }
 
+async function startStoppedRecording(
+  h: Harness,
+  options: { id?: string; advance?: number; maxFrames?: number } = {}
+): Promise<BuildIdentity> {
+  const build = makeBuild(h.projectDir)
+  await seedBuild(h, build)
+  h.vice.runningBuild = build
+  h.vice.state = 'running'
+  await runTool(h, {
+    action: 'record_start',
+    id: options.id ?? 'rec',
+    ...(options.maxFrames !== undefined ? { maxFrames: options.maxFrames } : {})
+  })
+  h.vice.state = 'stopped'
+  const advance = options.advance ?? 2
+  h.control.frame = advance
+  if (advance > 0) {
+    await h.control.observer?.onFrameAdvance?.({
+      framesAdvanced: advance,
+      frameBefore: 0,
+      frameAfter: advance
+    })
+  }
+  return build
+}
+
+function deferred<T>(): {
+  promise: Promise<T>
+  resolve: (value: T) => void
+  reject: (reason?: unknown) => void
+} {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+async function waitForFile(path: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (existsSync(path)) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error(`Timed out waiting for ${path}.`)
+}
+
 describe('input_replay tool metadata', () => {
   test('is a read tool with bounded action schemas and a short description', () => {
     const tool = inputReplayTool()
@@ -547,7 +605,15 @@ describe('input_replay tool metadata', () => {
       properties: {
         action: {
           type: 'string',
-          enum: ['record_start', 'record_stop', 'list', 'play', 'verify', 'delete']
+          enum: [
+            'record_start',
+            'record_stop',
+            'record_checkpoint',
+            'list',
+            'play',
+            'verify',
+            'delete'
+          ]
         }
       }
     })
@@ -767,7 +833,7 @@ describe('input_replay recording', () => {
       id: 'rec',
       name: 'Rec',
       build: { buildId: build.buildId },
-      serverVersion: '4.0.1',
+      serverVersion: '4.0.2',
       machine: 'c64',
       videoStandard: 'PAL',
       boundaryLine: 250
@@ -923,7 +989,7 @@ describe('input_replay recording', () => {
       frames: 4,
       eventCount: 2,
       build: { buildId: build.buildId },
-      serverVersion: '4.0.1',
+      serverVersion: '4.0.2',
       autoStopped: false,
       reason: 'user'
     })
@@ -1169,7 +1235,7 @@ describe('input_replay list and delete', () => {
       serverVersion: string
     }
     expect(listed.action).toBe('list')
-    expect(listed.serverVersion).toBe('4.0.1')
+    expect(listed.serverVersion).toBe('4.0.2')
     expect(listed.count).toBe(2)
     expect(listed.replays.map((entry) => entry.id)).toEqual(['a', 'b'])
     expect(listed.warnings.join(' ')).toMatch(/broken|invalid/i)
@@ -1241,7 +1307,7 @@ describe('input_replay isolated play and verify', () => {
       replayBuild: { buildId: build.buildId },
       candidateBuild: { buildId: build.buildId },
       buildMismatch: false,
-      serverVersion: '4.0.1'
+      serverVersion: '4.0.2'
     })
     expect(h.sessions).toHaveLength(1)
     const temp = h.sessions[0] as FakeTempSession
@@ -1511,7 +1577,8 @@ describe('input_replay isolated play and verify', () => {
       action: 'verify',
       id: 'mismatch',
       buildId: buildB.buildId,
-      allowDifferentBuild: true
+      allowDifferentBuild: true,
+      allowTimelineOnly: true
     })) as {
       buildMismatch: boolean
       ok: boolean
@@ -1541,7 +1608,8 @@ describe('input_replay isolated play and verify', () => {
       action: 'verify',
       id: 'last',
       source: 'last_build',
-      force: true
+      force: true,
+      allowTimelineOnly: true
     })) as { ok: boolean; build: BuildIdentity; buildMismatch: boolean }
     expect(verified.ok).toBe(true)
     expect(verified.build.buildId).toBe(buildB.buildId)
@@ -1690,7 +1758,8 @@ describe('input_replay snapshot origin', () => {
     const allowed = (await runTool(h, {
       action: 'verify',
       id: 'snap',
-      allowDifferentBuild: true
+      allowDifferentBuild: true,
+      allowTimelineOnly: true
     })) as { ok: boolean; warnings: string[]; buildMismatch: boolean }
     expect(allowed.ok).toBe(true)
     expect(allowed.buildMismatch).toBe(true)
@@ -1738,7 +1807,8 @@ describe('input_replay snapshot origin', () => {
       action: 'verify',
       id: 'snap-machine',
       buildId: build128.buildId,
-      force: true
+      force: true,
+      allowTimelineOnly: true
     })) as { ok: boolean; warnings: string[] }
     expect(forced.ok).toBe(true)
     expect(forced.warnings.join(' ')).toMatch(/machine/i)
@@ -1796,7 +1866,8 @@ describe('input_replay snapshot origin', () => {
     const forcedModel = (await runTool(h3, {
       action: 'verify',
       id: 'snap-model-mismatch',
-      force: true
+      force: true,
+      allowTimelineOnly: true
     })) as { ok: boolean; warnings: string[] }
     expect(forcedModel.ok).toBe(true)
     expect(forcedModel.warnings.join(' ')).toMatch(/model/i)
@@ -1838,7 +1909,8 @@ describe('input_replay snapshot origin', () => {
       action: 'verify',
       id: 'pri-machine',
       target: 'primary',
-      force: true
+      force: true,
+      allowTimelineOnly: true
     })) as { ok: boolean; warnings: string[] }
     expect(forced.ok).toBe(true)
     expect(forced.warnings.join(' ')).toMatch(/machine/i)
@@ -1872,7 +1944,8 @@ describe('input_replay snapshot origin', () => {
       action: 'verify',
       id: 'pri-model',
       target: 'primary',
-      force: true
+      force: true,
+      allowTimelineOnly: true
     })) as { ok: boolean; warnings: string[] }
     expect(forcedModel.ok).toBe(true)
     expect(forcedModel.warnings.join(' ')).toMatch(/model/i)
@@ -1904,7 +1977,8 @@ describe('input_replay snapshot origin', () => {
       action: 'verify',
       id: 'pri-video',
       target: 'primary',
-      force: true
+      force: true,
+      allowTimelineOnly: true
     })) as { ok: boolean; warnings: string[] }
     expect(forcedVideo.ok).toBe(true)
     expect(forcedVideo.warnings.join(' ')).toMatch(/video standard/i)
@@ -1982,7 +2056,8 @@ describe('input_replay snapshot origin', () => {
       action: 'verify',
       id: 'pri-actual',
       target: 'primary',
-      allowDifferentBuild: true
+      allowDifferentBuild: true,
+      allowTimelineOnly: true
     })) as { ok: boolean; build: BuildIdentity; candidateBuild: BuildIdentity }
     expect(verified.ok).toBe(true)
     expect(verified.build.buildId).toBe(snapshotBuild.buildId)
@@ -2125,7 +2200,8 @@ describe('input_replay primary target and cleanup', () => {
       id: 'pri',
       target: 'primary',
       source: 'build_id',
-      buildId: buildA.buildId
+      buildId: buildA.buildId,
+      allowTimelineOnly: true
     })) as { ok: boolean; build: BuildIdentity }
     expect(matchedBuildId.ok).toBe(true)
     expect(matchedBuildId.build.buildId).toBe(buildA.buildId)
@@ -2134,7 +2210,8 @@ describe('input_replay primary target and cleanup', () => {
       action: 'verify',
       id: 'pri',
       target: 'primary',
-      source: 'auto'
+      source: 'auto',
+      allowTimelineOnly: true
     })) as { ok: boolean; build: BuildIdentity }
     expect(auto.ok).toBe(true)
     expect(auto.build.buildId).toBe(buildA.buildId)
@@ -2156,7 +2233,8 @@ describe('input_replay primary target and cleanup', () => {
       action: 'verify',
       id: 'pri',
       target: 'primary',
-      source: 'last_build'
+      source: 'last_build',
+      allowTimelineOnly: true
     })) as { ok: boolean; build: BuildIdentity }
     expect(matchedLast.ok).toBe(true)
     expect(matchedLast.build.buildId).toBe(buildA.buildId)
@@ -2165,7 +2243,8 @@ describe('input_replay primary target and cleanup', () => {
       action: 'verify',
       id: 'pri',
       target: 'primary',
-      source: 'replay'
+      source: 'replay',
+      allowTimelineOnly: true
     })) as { ok: boolean; build: BuildIdentity }
     expect(matchedReplay.ok).toBe(true)
     expect(matchedReplay.build.buildId).toBe(buildA.buildId)
@@ -2265,6 +2344,880 @@ describe('input_replay primary target and cleanup', () => {
     )
     expect(pauseMock).toHaveBeenCalledTimes(1)
     expect(runMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('input_replay record_checkpoint schema and handler', () => {
+  test('exposes record_checkpoint and verify-only allowTimelineOnly schema and pre-parse mapping', () => {
+    const tool = inputReplayTool()
+    const properties = tool.parameters.properties as Record<string, Record<string, unknown>>
+    expect(properties.action?.enum).toContain('record_checkpoint')
+    expect(properties.checkpoint).toMatchObject({
+      type: 'object',
+      additionalProperties: false
+    })
+    expect(properties.allowTimelineOnly).toMatchObject({ type: 'boolean' })
+    expect(tool.preParsePermission?.({ action: 'record_checkpoint' })).toBe('emulator-control')
+    expect(tool.preParsePermission?.({ action: 'verify', id: 'demo' })).toBe('emulator-control')
+    expect(tool.preParsePermission?.({ action: 'play', id: 'demo' })).toBe('emulator-control')
+    expect(tool.preParsePermission?.({ action: 'delete', id: 'demo' })).toBeUndefined()
+    expect(tool.preParsePermission?.({ action: 'unknown' })).toBeUndefined()
+    expect(tool.preParsePermission?.(null)).toBeUndefined()
+
+    expect(
+      tool.parse({
+        action: 'record_checkpoint',
+        id: 'rec',
+        checkpoint: {
+          memory: [{ start: 0, end: 3 }],
+          screen: true,
+          registers: ['A', 'x']
+        }
+      })
+    ).toMatchObject({ action: 'record_checkpoint', id: 'rec' })
+    expect(tool.parse({ action: 'verify', id: 'demo', allowTimelineOnly: true })).toMatchObject({
+      allowTimelineOnly: true
+    })
+    expect(() => tool.parse({ action: 'play', id: 'demo', allowTimelineOnly: true })).toThrow(
+      /play.*allowTimelineOnly.*allowed fields/i
+    )
+  })
+
+  test('strictly rejects unknown levels, caller evidence fields, empty/meaningless and invalid selectors', () => {
+    const tool = inputReplayTool()
+    expect(() =>
+      tool.parse({
+        action: 'record_checkpoint',
+        checkpoint: { screen: true },
+        frame: 2
+      })
+    ).toThrow(/record_checkpoint.*frame.*allowed fields/i)
+    expect(() =>
+      tool.parse({
+        action: 'record_checkpoint',
+        checkpoint: { screen: true, sha256: 'a'.repeat(64) }
+      })
+    ).toThrow(/unrecognized|unknown|sha256/i)
+    expect(() =>
+      tool.parse({
+        action: 'record_checkpoint',
+        checkpoint: { memory: [{ start: 0, end: 1, sha256: 'a'.repeat(64) }] }
+      })
+    ).toThrow(/unrecognized|unknown|sha256/i)
+    expect(() => tool.parse({ action: 'record_checkpoint', checkpoint: {} })).toThrow(
+      /selector|memory|screen|register/i
+    )
+    expect(() =>
+      tool.parse({ action: 'record_checkpoint', checkpoint: { screen: false } })
+    ).toThrow(/selector/i)
+    expect(() =>
+      tool.parse({ action: 'record_checkpoint', checkpoint: { memory: [] } })
+    ).toThrow()
+    expect(() =>
+      tool.parse({ action: 'record_checkpoint', checkpoint: { memory: [{ start: 2, end: 1 }] } })
+    ).toThrow(/start.*end/i)
+    expect(() =>
+      tool.parse({
+        action: 'record_checkpoint',
+        checkpoint: { memory: [{ start: 0, end: 0xffff }, { start: 0, end: 0 }] }
+      })
+    ).toThrow(/65,536|bytes/i)
+    expect(() =>
+      tool.parse({
+        action: 'record_checkpoint',
+        checkpoint: { memory: Array.from({ length: 65 }, () => ({ start: 0, end: 0 })) }
+      })
+    ).toThrow()
+    expect(() =>
+      tool.parse({ action: 'record_checkpoint', checkpoint: { registers: ['A', 'a'] } })
+    ).toThrow(/duplicate/i)
+    expect(() =>
+      tool.parse({
+        action: 'record_checkpoint',
+        checkpoint: { registers: Array.from({ length: 65 }, (_v, i) => `R${i}`) }
+      })
+    ).toThrow()
+  })
+
+  test('enforces permission and selector errors before active-recording errors', async () => {
+    const h = makeHarness()
+    h.permissions.clear()
+    h.permissions.add('read')
+    await expect(
+      runTool(h, { action: 'record_checkpoint', checkpoint: { screen: true } })
+    ).rejects.toThrow(/; start the server with --emulator-control or --agent\.$/)
+
+    const h2 = makeHarness()
+    await expect(
+      h2.tool.execute(
+        { action: 'record_checkpoint', checkpoint: {} } as never,
+        h2.context
+      )
+    ).rejects.toThrow(/selector/i)
+    await expect(
+      runTool(h2, { action: 'record_checkpoint', checkpoint: { screen: true } })
+    ).rejects.toThrow(/No input replay recording is active/i)
+  })
+
+  test('records actual memory, screen and uppercase registers read-only with exact response keys', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    const withResume = h.session.withResume as unknown as ReturnType<typeof vi.fn>
+    withResume.mockClear()
+    h.control.frameAdvance.mockClear()
+    h.control.joystick.mockClear()
+    ;(h.vice.run as unknown as ReturnType<typeof vi.fn>).mockClear()
+    ;(h.vice.pause as unknown as ReturnType<typeof vi.fn>).mockClear()
+    ;(h.vice.refreshScreenshot as unknown as ReturnType<typeof vi.fn>).mockClear()
+
+    const result = (await runTool(h, {
+      action: 'record_checkpoint',
+      id: 'rec',
+      checkpoint: {
+        memory: [{ start: 0, end: 3 }],
+        screen: true,
+        registers: ['a', 'pc']
+      }
+    })) as Record<string, unknown>
+    expect(Object.keys(result).sort()).toEqual([
+      'action',
+      'checkpoint',
+      'checkpointCount',
+      'frame',
+      'id',
+      'ok'
+    ])
+    expect(result).toEqual({
+      action: 'record_checkpoint',
+      ok: true,
+      id: 'rec',
+      frame: 2,
+      checkpointCount: 1,
+      checkpoint: {
+        frame: 2,
+        memory: [{ start: 0, end: 3, sha256: actualMemoryHash(0, 3) }],
+        screenSha256: TINY_PNG_SHA256,
+        registers: { A: 7, PC: 0x0801 }
+      }
+    })
+    expect(withResume).not.toHaveBeenCalled()
+    expect(h.control.frameAdvance).not.toHaveBeenCalled()
+    expect(h.control.joystick).not.toHaveBeenCalled()
+    expect(h.vice.run).not.toHaveBeenCalled()
+    expect(h.vice.pause).not.toHaveBeenCalled()
+    expect(h.vice.refreshScreenshot).toHaveBeenCalledWith({ crop: 'standard' })
+    expect(h.control.frame).toBe(2)
+    expect(h.vice.state).toBe('stopped')
+  })
+
+  test('selects only requested evidence fields and supports optional id omission', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    const result = (await runTool(h, {
+      action: 'record_checkpoint',
+      checkpoint: { memory: [{ start: 0, end: 1 }], screen: false }
+    })) as Record<string, unknown>
+    expect(result.checkpoint).toEqual({
+      frame: 2,
+      memory: [{ start: 0, end: 1, sha256: actualMemoryHash(0, 1) }]
+    })
+    expect(h.vice.refreshScreenshot).not.toHaveBeenCalled()
+  })
+
+  test('rejects wrong base id, stopped/desynced recordings and active capture races with no append', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    await expect(
+      runTool(h, {
+        action: 'record_checkpoint',
+        id: 'other',
+        checkpoint: { screen: true }
+      })
+    ).rejects.toThrow(/record_checkpoint id "other".*active.*base id "rec"/i)
+
+    await h.control.observer?.onJoystickFailure?.({
+      port: 2,
+      action: 'press',
+      frames: 1,
+      frameBefore: 0,
+      frameAfter: 0,
+      error: new Error('partial')
+    })
+    await expect(
+      runTool(h, { action: 'record_checkpoint', checkpoint: { screen: true } })
+    ).rejects.toThrow(/desynchronized/i)
+    const stopped = (await runTool(h, { action: 'record_stop' })) as Record<string, unknown>
+    expect(stopped).toMatchObject({ checkpointCount: 0 })
+    expect(stopped.warnings).toEqual([
+      'input_replay recording has no meaningful checkpoints; add memory, screen, or register assertions before record_stop'
+    ])
+    await expect(
+      runTool(h, { action: 'record_checkpoint', checkpoint: { screen: true } })
+    ).rejects.toThrow(/No input replay recording is active/i)
+  })
+
+  test('pre-input guard rejects same-frame joystick input after a checkpoint and allows the next frame', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    await runTool(h, { action: 'record_checkpoint', checkpoint: { screen: true } })
+    await expect(
+      Promise.resolve(
+        h.control.observer?.onBeforeJoystick?.({
+          port: 2,
+          action: 'set',
+          mask: 1,
+          frameBefore: 2
+        })
+      )
+    ).rejects.toThrow(/checkpoint|advance/i)
+    h.control.frame = 3
+    await h.control.observer?.onFrameAdvance?.({
+      framesAdvanced: 1,
+      frameBefore: 2,
+      frameAfter: 3
+    })
+    await expect(
+      Promise.resolve(
+        h.control.observer?.onBeforeJoystick?.({
+          port: 2,
+          action: 'set',
+          mask: 1,
+          frameBefore: 3
+        })
+      )
+    ).resolves.toBeUndefined()
+  })
+
+  test('enforces capture-state checks in order before any emulator read', async () => {
+    const cases: Array<{
+      name: string
+      mutate: (h: Harness) => void
+      pattern: RegExp
+    }> = [
+      {
+        name: 'running state',
+        mutate: (h) => {
+          h.vice.state = 'running'
+        },
+        pattern: /stopped/i
+      },
+      {
+        name: 'build mismatch',
+        mutate: (h) => {
+          h.vice.runningBuild = makeBuild(h.projectDir, { prg: makePrg(0x11) })
+        },
+        pattern: /build/i
+      },
+      {
+        name: 'machine mismatch',
+        mutate: (h) => {
+          h.control.machine = 'c128'
+        },
+        pattern: /machine/i
+      },
+      {
+        name: 'video standard mismatch',
+        mutate: (h) => {
+          h.control.videoStandard = 'NTSC'
+        },
+        pattern: /video standard/i
+      },
+      {
+        name: 'boundary line mismatch',
+        mutate: (h) => {
+          h.control.boundaryLine = 249
+        },
+        pattern: /boundary line/i
+      },
+      {
+        name: 'state generation mismatch',
+        mutate: (h) => {
+          h.vice.stateGeneration += 1
+        },
+        pattern: /lifecycle|match/i
+      },
+      {
+        name: 'text monitor unavailable',
+        mutate: (h) => {
+          h.vice.textAvailable = false
+        },
+        pattern: /text monitor/i
+      },
+      {
+        name: 'off boundary timing',
+        mutate: (h) => {
+          h.control.timing.mockImplementation(async () => ({
+            cycles: 0,
+            frame: h.control.frame,
+            rasterLine: 120,
+            rasterCycle: 0,
+            videoStandard: 'PAL' as const,
+            cyclesPerLine: 63,
+            linesPerFrame: 312,
+            frameBoundaryLine: 250,
+            atFrameBoundary: false
+          }))
+        },
+        pattern: /frame boundary/i
+      },
+      {
+        name: 'frame drift',
+        mutate: (h) => {
+          h.control.frame = 3
+        },
+        pattern: /relative frame|recorder/i
+      }
+    ]
+    for (const definition of cases) {
+      const h = makeHarness()
+      await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+      definition.mutate(h)
+      const readMemory = h.vice.readMemory as unknown as ReturnType<typeof vi.fn>
+      readMemory.mockClear()
+      await expect(
+        runTool(h, { action: 'record_checkpoint', checkpoint: { screen: true } }),
+        definition.name
+      ).rejects.toThrow(definition.pattern)
+      expect(readMemory, definition.name).not.toHaveBeenCalled()
+    }
+  })
+
+  test('pre/post fingerprint detects state changes during capture and appends nothing', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    const readMemory = h.vice.readMemory as unknown as ReturnType<typeof vi.fn>
+    readMemory.mockImplementationOnce(async (start: number, end: number) => {
+      h.vice.stateGeneration += 1
+      return actualMemoryBytes(start, end)
+    })
+    await expect(
+      runTool(h, {
+        action: 'record_checkpoint',
+        checkpoint: { memory: [{ start: 0, end: 1 }] }
+      })
+    ).rejects.toThrow(/changed during checkpoint capture/i)
+    const stopped = (await runTool(h, { action: 'record_stop' })) as {
+      path: string
+      checkpointCount: number
+    }
+    expect(stopped.checkpointCount).toBe(0)
+    expect((JSON.parse(readFileSync(stopped.path, 'utf8')) as InputReplay).checkpoints).toEqual([])
+
+    const h2 = makeHarness()
+    await startStoppedRecording(h2, { id: 'rec', advance: 2, maxFrames: 8 })
+    const refresh = h2.vice.refreshScreenshot as unknown as ReturnType<typeof vi.fn>
+    refresh.mockImplementationOnce(async () => {
+      h2.control.frame += 1
+      return tinyPngDataUrl()
+    })
+    await expect(
+      runTool(h2, { action: 'record_checkpoint', checkpoint: { screen: true } })
+    ).rejects.toThrow(/changed during checkpoint capture/i)
+    const stopped2 = (await runTool(h2, { action: 'record_stop' })) as {
+      checkpointCount: number
+    }
+    expect(stopped2.checkpointCount).toBe(0)
+    expect(TINY_PNG_ALT_SHA256).not.toBe(TINY_PNG_SHA256)
+  })
+
+  test('capture failures append nothing and always clear the capturing guard', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    const readMemory = h.vice.readMemory as unknown as ReturnType<typeof vi.fn>
+    readMemory.mockRejectedValueOnce(new Error('memory read exploded'))
+    await expect(
+      runTool(h, {
+        action: 'record_checkpoint',
+        checkpoint: { memory: [{ start: 0, end: 1 }] }
+      })
+    ).rejects.toThrow('memory read exploded')
+    const retried = (await runTool(h, {
+      action: 'record_checkpoint',
+      checkpoint: { screen: true }
+    })) as Record<string, unknown>
+    expect(retried.ok).toBe(true)
+    const stopped = (await runTool(h, { action: 'record_stop' })) as {
+      path: string
+      checkpointCount: number
+    }
+    expect(stopped.checkpointCount).toBe(1)
+    const stored = JSON.parse(readFileSync(stopped.path, 'utf8')) as InputReplay
+    expect(stored.checkpoints).toHaveLength(1)
+    expect(stored.checkpoints[0]?.screenSha256).toBe(TINY_PNG_SHA256)
+
+    for (const failure of ['invalid-png', 'missing-register'] as const) {
+      const h2 = makeHarness()
+      await startStoppedRecording(h2, { id: 'rec', advance: 2, maxFrames: 8 })
+      if (failure === 'invalid-png') {
+        ;(h2.vice.refreshScreenshot as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+          `data:image/png;base64,${Buffer.from('PNG').toString('base64')}`
+        )
+        await expect(
+          runTool(h2, { action: 'record_checkpoint', checkpoint: { screen: true } })
+        ).rejects.toThrow(/png/i)
+      } else {
+        ;(h2.vice.registers as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+          PC: 0x0801
+        })
+        await expect(
+          runTool(h2, {
+            action: 'record_checkpoint',
+            checkpoint: { registers: ['A'] }
+          })
+        ).rejects.toThrow(/register/i)
+      }
+      const stopped2 = (await runTool(h2, { action: 'record_stop' })) as {
+        path: string
+        checkpointCount: number
+        warnings: string[]
+      }
+      expect(stopped2.checkpointCount, failure).toBe(0)
+      expect(stopped2.warnings, failure).toEqual([
+        'input_replay recording has no meaningful checkpoints; add memory, screen, or register assertions before record_stop'
+      ])
+      expect(
+        (JSON.parse(readFileSync(stopped2.path, 'utf8')) as InputReplay).checkpoints,
+        failure
+      ).toEqual([])
+    }
+  })
+
+  test('record_stop warns for zero checkpoints and missing final checkpoint, but not complete coverage', async () => {
+    const zero = makeHarness()
+    await startStoppedRecording(zero, { id: 'rec', advance: 0, maxFrames: 8 })
+    const zeroStop = (await runTool(zero, { action: 'record_stop' })) as Record<string, unknown>
+    expect(zeroStop).toMatchObject({
+      checkpointCount: 0,
+      warnings: [
+        'input_replay recording has no meaningful checkpoints; add memory, screen, or register assertions before record_stop'
+      ]
+    })
+
+    const missing = makeHarness()
+    await startStoppedRecording(missing, { id: 'rec', advance: 2, maxFrames: 8 })
+    await runTool(missing, {
+      action: 'record_checkpoint',
+      checkpoint: { screen: true }
+    })
+    missing.control.frame = 4
+    await missing.control.observer?.onFrameAdvance?.({
+      framesAdvanced: 2,
+      frameBefore: 2,
+      frameAfter: 4
+    })
+    const missingStop = (await runTool(missing, { action: 'record_stop' })) as Record<
+      string,
+      unknown
+    >
+    expect(missingStop).toMatchObject({
+      frames: 4,
+      checkpointCount: 1,
+      warnings: ['input_replay recording has no meaningful checkpoint at final frame 4']
+    })
+
+    const complete = makeHarness()
+    await startStoppedRecording(complete, { id: 'rec', advance: 4, maxFrames: 8 })
+    await runTool(complete, {
+      action: 'record_checkpoint',
+      checkpoint: { memory: [{ start: 0, end: 1 }] }
+    })
+    const completeStop = (await runTool(complete, { action: 'record_stop' })) as Record<
+      string,
+      unknown
+    >
+    expect(completeStop).toMatchObject({
+      frames: 4,
+      checkpointCount: 1,
+      warnings: []
+    })
+  })
+
+  test('concurrent record_checkpoint rejects while first awaits pre-capture timing', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    const timingGate = deferred<Record<string, unknown>>()
+    const timingMock = h.control.timing as unknown as ReturnType<typeof vi.fn>
+    const currentFrame = h.control.frame
+    timingMock.mockImplementationOnce(async () => timingGate.promise)
+    const first = runTool(h, {
+      action: 'record_checkpoint',
+      checkpoint: { memory: [{ start: 0, end: 1 }] }
+    })
+    await expect(
+      runTool(h, { action: 'record_checkpoint', checkpoint: { screen: true } })
+    ).rejects.toThrow(/already capturing/i)
+    timingGate.resolve({
+      cycles: 0,
+      frame: currentFrame,
+      rasterLine: 250,
+      rasterCycle: 0,
+      videoStandard: 'PAL',
+      cyclesPerLine: 63,
+      linesPerFrame: 312,
+      frameBoundaryLine: 250,
+      atFrameBoundary: true
+    })
+    const recorded = (await first) as Record<string, unknown>
+    expect(recorded).toMatchObject({ ok: true, frame: 2, checkpointCount: 1 })
+    const stopped = (await runTool(h, { action: 'record_stop', id: 'rec' })) as {
+      path: string
+      checkpointCount: number
+      warnings: string[]
+    }
+    expect(stopped).toMatchObject({ checkpointCount: 1, warnings: [] })
+    const stored = JSON.parse(readFileSync(stopped.path, 'utf8')) as InputReplay
+    expect(stored.checkpoints).toHaveLength(1)
+    expect(stored.checkpoints[0]?.memory).toHaveLength(1)
+    expect(stored.checkpoints[0]?.screenSha256).toBeUndefined()
+  })
+
+  test('manual record_stop rejects during the pre-capture timing window and later stops cleanly', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    const timingGate = deferred<Record<string, unknown>>()
+    const timingMock = h.control.timing as unknown as ReturnType<typeof vi.fn>
+    const currentFrame = h.control.frame
+    timingMock.mockImplementationOnce(async () => timingGate.promise)
+    const capture = runTool(h, {
+      action: 'record_checkpoint',
+      checkpoint: { screen: true }
+    })
+    await expect(runTool(h, { action: 'record_stop' })).rejects.toThrow(
+      'Input replay record_stop cannot stop while a checkpoint capture is in progress; wait for record_checkpoint to finish and retry.'
+    )
+    timingGate.resolve({
+      cycles: 0,
+      frame: currentFrame,
+      rasterLine: 250,
+      rasterCycle: 0,
+      videoStandard: 'PAL',
+      cyclesPerLine: 63,
+      linesPerFrame: 312,
+      frameBoundaryLine: 250,
+      atFrameBoundary: true
+    })
+    const recorded = (await capture) as Record<string, unknown>
+    expect(recorded).toMatchObject({ ok: true, frame: 2, checkpointCount: 1 })
+    const stopped = (await runTool(h, { action: 'record_stop' })) as Record<string, unknown>
+    expect(stopped).toMatchObject({ checkpointCount: 1, frames: 2, warnings: [] })
+  })
+
+  test('rejects a concurrent record_checkpoint while another capture is in flight', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    const gate = deferred<number[]>()
+    let readStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      readStarted = resolve
+    })
+    ;(h.vice.readMemory as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      readStarted()
+      return gate.promise
+    })
+    const first = runTool(h, {
+      action: 'record_checkpoint',
+      checkpoint: { memory: [{ start: 0, end: 1 }] }
+    })
+    await started
+    await expect(
+      runTool(h, { action: 'record_checkpoint', checkpoint: { screen: true } })
+    ).rejects.toThrow(/already capturing/i)
+    gate.resolve(actualMemoryBytes(0, 1))
+    const firstResult = (await first) as Record<string, unknown>
+    expect(firstResult).toMatchObject({ ok: true, checkpointCount: 1 })
+    const stopped = (await runTool(h, { action: 'record_stop' })) as {
+      path: string
+      checkpointCount: number
+    }
+    expect(stopped.checkpointCount).toBe(1)
+    const stored = JSON.parse(readFileSync(stopped.path, 'utf8')) as InputReplay
+    expect(stored.checkpoints).toHaveLength(1)
+    expect(stored.checkpoints[0]?.memory).toHaveLength(1)
+    expect(stored.checkpoints[0]?.screenSha256).toBeUndefined()
+  })
+
+  test('manual record_stop rejects while capture is in flight without stopping or mutating', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 2, maxFrames: 8 })
+    const gate = deferred<number[]>()
+    let readStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      readStarted = resolve
+    })
+    ;(h.vice.readMemory as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      readStarted()
+      return gate.promise
+    })
+    const capture = runTool(h, {
+      action: 'record_checkpoint',
+      checkpoint: { memory: [{ start: 0, end: 1 }] }
+    })
+    await started
+    await expect(runTool(h, { action: 'record_stop' })).rejects.toThrow(
+      'Input replay record_stop cannot stop while a checkpoint capture is in progress; wait for record_checkpoint to finish and retry.'
+    )
+    gate.resolve(actualMemoryBytes(0, 1))
+    const recorded = (await capture) as Record<string, unknown>
+    expect(recorded).toMatchObject({ ok: true, checkpointCount: 1, frame: 2 })
+    const stopped = (await runTool(h, { action: 'record_stop' })) as Record<string, unknown>
+    expect(stopped).toMatchObject({ checkpointCount: 1, frames: 2, warnings: [] })
+  })
+
+  test('auto-stop during capture commits only appended checkpoints and invalidates the in-flight capture', async () => {
+    const h = makeHarness()
+    await startStoppedRecording(h, { id: 'rec', advance: 0, maxFrames: 8 })
+    await runTool(h, {
+      action: 'record_checkpoint',
+      checkpoint: { memory: [{ start: 0, end: 1 }] }
+    })
+    h.control.frame = 2
+    await h.control.observer?.onFrameAdvance?.({
+      framesAdvanced: 2,
+      frameBefore: 0,
+      frameAfter: 2
+    })
+    const gate = deferred<number[]>()
+    let readStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      readStarted = resolve
+    })
+    ;(h.vice.readMemory as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      readStarted()
+      return gate.promise
+    })
+    const capture = runTool(h, {
+      action: 'record_checkpoint',
+      checkpoint: { memory: [{ start: 0, end: 1 }] }
+    })
+    await started
+    h.vice.emit(VICE_EMULATOR_CHANGE_EVENT)
+    gate.resolve(actualMemoryBytes(0, 1))
+    await expect(capture).rejects.toThrow(/changed|stopped|recording|capture/i)
+    const path = join(h.store.root, 'replays', 'rec.json')
+    await waitForFile(path)
+    const stored = JSON.parse(readFileSync(path, 'utf8')) as InputReplay
+    expect(stored.frames).toBe(2)
+    expect(stored.checkpoints.map((checkpoint) => checkpoint.frame)).toEqual([0])
+  })
+})
+
+describe('input_replay verify fields, warnings and strict defaults', () => {
+  const ZERO_WARNING =
+    'input_replay verification found no meaningful checkpoints; add memory, screen, or register assertions or pass allowTimelineOnly: true for an explicit timeline-only pass'
+  const TIMELINE_WARNING =
+    'input_replay timeline-only verification passed without state assertions (allowTimelineOnly: true)'
+
+  test('isolated zero-checkpoint verify fails by default, succeeds with warning when opted in, and play stays unchanged', async () => {
+    const h = makeHarness()
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    await writeReplayArtifact(
+      h.store,
+      makeReplay(build, { id: 'zero', frames: 2, checkpoints: [] })
+    )
+
+    const failed = (await runTool(h, { action: 'verify', id: 'zero' })) as Record<
+      string,
+      unknown
+    >
+    expect(failed).toMatchObject({
+      action: 'verify',
+      ok: false,
+      passed: false,
+      verificationMode: 'timeline_only',
+      stateVerified: false,
+      checkpointsSkipped: 0,
+      finalCheckpointChecked: false,
+      checkpointsChecked: 0,
+      mismatches: [],
+      warnings: [ZERO_WARNING]
+    })
+    expect(failed.firstMismatch).toBeUndefined()
+
+    const allowed = (await runTool(h, {
+      action: 'verify',
+      id: 'zero',
+      allowTimelineOnly: true
+    })) as Record<string, unknown>
+    expect(allowed).toMatchObject({
+      action: 'verify',
+      ok: true,
+      passed: true,
+      verificationMode: 'timeline_only',
+      stateVerified: false,
+      checkpointsSkipped: 0,
+      finalCheckpointChecked: false,
+      checkpointsChecked: 0,
+      mismatches: [],
+      warnings: [TIMELINE_WARNING]
+    })
+
+    const played = (await runTool(h, { action: 'play', id: 'zero' })) as Record<string, unknown>
+    expect(played).toMatchObject({ action: 'play', ok: true })
+    expect(played).not.toHaveProperty('verificationMode')
+    expect(played).not.toHaveProperty('stateVerified')
+    expect(played).not.toHaveProperty('checkpointsSkipped')
+    expect(played).not.toHaveProperty('finalCheckpointChecked')
+    expect(played.warnings).toEqual([])
+  })
+
+  test('primary verify forwards fields and deduplicated warnings on both default and timeline-only paths', async () => {
+    const h = makeHarness()
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    h.vice.runningBuild = build
+    h.vice.state = 'running'
+    await writeReplayArtifact(
+      h.store,
+      makeReplay(build, { id: 'zero', frames: 2, checkpoints: [] })
+    )
+    const failed = (await runTool(h, {
+      action: 'verify',
+      id: 'zero',
+      target: 'primary'
+    })) as Record<string, unknown>
+    expect(failed).toMatchObject({
+      ok: false,
+      passed: false,
+      verificationMode: 'timeline_only',
+      stateVerified: false,
+      checkpointsSkipped: 0,
+      finalCheckpointChecked: false,
+      warnings: [ZERO_WARNING]
+    })
+    const allowed = (await runTool(h, {
+      action: 'verify',
+      id: 'zero',
+      target: 'primary',
+      allowTimelineOnly: true
+    })) as Record<string, unknown>
+    expect(allowed).toMatchObject({
+      ok: true,
+      passed: true,
+      verificationMode: 'timeline_only',
+      stateVerified: false,
+      checkpointsSkipped: 0,
+      finalCheckpointChecked: false,
+      warnings: [TIMELINE_WARNING]
+    })
+    const warnings = allowed.warnings as string[]
+    expect(new Set(warnings).size).toBe(warnings.length)
+  })
+
+  test('skipped empty checkpoints and missing final checkpoint produce exact warnings and WARN-able state fields', async () => {
+    const h = makeHarness()
+    const build = makeBuild(h.projectDir)
+    await seedBuild(h, build)
+    await writeReplayArtifact(
+      h.store,
+      makeReplay(build, {
+        id: 'mixed',
+        frames: 4,
+        checkpoints: [
+          { frame: 0 },
+          {
+            frame: 2,
+            memory: [{ start: 0, end: 3, sha256: actualMemoryHash(0, 3) }]
+          }
+        ]
+      })
+    )
+    const verified = (await runTool(h, { action: 'verify', id: 'mixed' })) as Record<
+      string,
+      unknown
+    >
+    expect(verified).toMatchObject({
+      ok: true,
+      passed: true,
+      checkpointsChecked: 1,
+      checkpointsSkipped: 1,
+      verificationMode: 'state',
+      stateVerified: true,
+      finalCheckpointChecked: false,
+      mismatches: [],
+      warnings: [
+        'input_replay skipped 1 empty legacy checkpoint(s)',
+        'input_replay verification checked no meaningful checkpoint at final frame 4'
+      ]
+    })
+  })
+
+  test('force and allowDifferentBuild do not bypass mismatches or timeline-only default failure', async () => {
+    const h = makeHarness()
+    const buildA = makeBuild(h.projectDir, { prg: makePrg(0xea) })
+    const buildB = makeBuild(h.projectDir, { prg: makePrg(0x11) })
+    await seedBuild(h, buildA, makePrg(0xea))
+    await seedBuild(h, buildB, makePrg(0x11))
+    await writeReplayArtifact(
+      h.store,
+      makeReplay(buildA, { id: 'zero', frames: 2, checkpoints: [] })
+    )
+    await writeReplayArtifact(
+      h.store,
+      makeReplay(buildA, {
+        id: 'mismatch',
+        frames: 2,
+        checkpoints: [
+          {
+            frame: 2,
+            memory: [{ start: 0, end: 3, sha256: '0'.repeat(64) }]
+          }
+        ]
+      })
+    )
+    const forcedTimeline = (await runTool(h, {
+      action: 'verify',
+      id: 'zero',
+      force: true
+    })) as Record<string, unknown>
+    expect(forcedTimeline).toMatchObject({
+      ok: false,
+      passed: false,
+      verificationMode: 'timeline_only',
+      stateVerified: false,
+      warnings: expect.arrayContaining([ZERO_WARNING])
+    })
+    const allowedBuildTimeline = (await runTool(h, {
+      action: 'verify',
+      id: 'zero',
+      buildId: buildB.buildId,
+      allowDifferentBuild: true
+    })) as Record<string, unknown>
+    expect(allowedBuildTimeline).toMatchObject({
+      ok: false,
+      passed: false,
+      verificationMode: 'timeline_only',
+      stateVerified: false
+    })
+    expect(allowedBuildTimeline.warnings).toContain(ZERO_WARNING)
+
+    const forcedMismatch = (await runTool(h, {
+      action: 'verify',
+      id: 'mismatch',
+      force: true
+    })) as Record<string, unknown>
+    expect(forcedMismatch).toMatchObject({
+      ok: false,
+      passed: false,
+      verificationMode: 'state',
+      stateVerified: false,
+      finalCheckpointChecked: true
+    })
+    expect(forcedMismatch.mismatches).toHaveLength(1)
+    const allowedBuildMismatch = (await runTool(h, {
+      action: 'verify',
+      id: 'mismatch',
+      buildId: buildB.buildId,
+      allowDifferentBuild: true
+    })) as Record<string, unknown>
+    expect(allowedBuildMismatch).toMatchObject({
+      ok: false,
+      passed: false,
+      verificationMode: 'state',
+      stateVerified: false,
+      finalCheckpointChecked: true
+    })
+    expect(allowedBuildMismatch.mismatches).toHaveLength(1)
   })
 })
 

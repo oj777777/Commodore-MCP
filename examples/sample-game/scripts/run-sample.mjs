@@ -304,13 +304,28 @@ async function main() {
       action: 'verify',
       id: 'orbit-demo'
     })
+    const replayWarnings = Array.isArray(replay.warnings) ? replay.warnings : []
+    const replayMismatches = Array.isArray(replay.mismatches) ? replay.mismatches : []
     requireCondition(
-      replay.ok === true && replay.passed === true && replay.checkpointsChecked >= 1,
+      replay.ok === true &&
+        replay.passed === true &&
+        replay.verificationMode === 'state' &&
+        replay.stateVerified === true &&
+        replay.finalCheckpointChecked === true &&
+        replay.checkpointsSkipped === 0 &&
+        replay.checkpointsChecked >= 1 &&
+        replayMismatches.length === 0 &&
+        replayWarnings.length === 0,
       `Input replay verify failed: ${JSON.stringify(replay.firstMismatch ?? replay)}`
     )
     checks.input_replay = {
       passed: replay.passed,
+      verificationMode: replay.verificationMode,
+      stateVerified: replay.stateVerified,
+      finalCheckpointChecked: replay.finalCheckpointChecked,
       checkpointsChecked: replay.checkpointsChecked,
+      checkpointsSkipped: replay.checkpointsSkipped,
+      warnings: replayWarnings,
       framesAdvanced: replay.framesAdvanced
     }
 

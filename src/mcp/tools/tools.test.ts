@@ -693,7 +693,7 @@ describe('build tool', () => {
         entryFile: 'main.asm',
         machine: 'c64',
         toolchain: '64tass',
-        serverVersion: '4.0.1'
+        serverVersion: '4.0.2'
       })
       expect(result.build?.buildId).toMatch(/^[0-9a-f]{64}$/)
       expect(result.build?.prgSha256).toMatch(/^[0-9a-f]{64}$/)

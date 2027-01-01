@@ -360,6 +360,13 @@ export class McpServer {
     if (!this.session.allows(tool.permission)) {
       return resultReply(request.id, errorContent(permissionMessage(tool.name, tool.permission)))
     }
+    const dynamicPermission = tool.preParsePermission?.(params.arguments)
+    if (dynamicPermission !== undefined && !this.session.allows(dynamicPermission)) {
+      return resultReply(
+        request.id,
+        errorContent(permissionMessage(tool.name, dynamicPermission))
+      )
+    }
 
     let args: unknown
     try {

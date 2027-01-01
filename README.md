@@ -12,23 +12,25 @@ Try the same workflow on a deliberate bug: [debug walkthrough](docs/debug-walkth
 
 [![CI](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
 [![real-VICE CI](https://img.shields.io/badge/real--VICE%20CI-VICE%203.9%20%2B%2064tass-blue)](https://github.com/oj777777/Commodore-MCP/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/badge/npm%20version-4.0.1-blue)](https://www.npmjs.com/package/commodore-mcp)
+[![npm version](https://img.shields.io/badge/npm%20version-4.0.2-blue)](https://www.npmjs.com/package/commodore-mcp)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.22.2-blue)](https://nodejs.org)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or-later-blue)](LICENSE)
 
 ## Try it
 
-`commodore-mcp@4.0.1` is published on npm. Run it directly with `npx`
+`commodore-mcp@4.0.2` is the current release candidate; the latest release
+published on npm is `commodore-mcp@4.0.1`. After 4.0.2 publication, run it
+directly with `npx`
 (Node.js 22.22.2 or newer; `init` can download the pinned Linux x64 / macOS
 arm64 toolchain, or use VICE 3.6+ and 64tass on `PATH`):
 
 ```bash
-npx -y commodore-mcp@4.0.1 init ~/projects/hello-c64 --yes --smoke
-npx -y commodore-mcp@4.0.1 doctor --project ~/projects/hello-c64 --smoke
-npx -y commodore-mcp@4.0.1 --project ~/projects/hello-c64 --full
+npx -y commodore-mcp@4.0.2 init ~/projects/hello-c64 --yes --smoke
+npx -y commodore-mcp@4.0.2 doctor --project ~/projects/hello-c64 --smoke
+npx -y commodore-mcp@4.0.2 --project ~/projects/hello-c64 --full
 ```
 
-Or install globally (`npm install -g commodore-mcp@4.0.1`) and use
+Or install globally (`npm install -g commodore-mcp@4.0.2`) and use
 `commodore-mcp` directly. To build from a source checkout instead:
 
 ```bash
@@ -43,7 +45,7 @@ commodore-mcp --project ~/projects/hello-c64 --full
 ```
 
 Or build and install a local tarball instead of linking: `npm pack` writes
-`commodore-mcp-4.0.1.tgz` and `npm install -g ./commodore-mcp-4.0.1.tgz`
+`commodore-mcp-4.0.2.tgz` and `npm install -g ./commodore-mcp-4.0.2.tgz`
 installs it globally.
 
 To run the full Orbit Scoop sample workflow with one command, without configuring
@@ -119,11 +121,32 @@ or `execution_trace`.
 ## Replay a bug
 
 Drive joystick port 1 or 2 with `joystick_input` and advance exact frames with
-`frame_advance` or `run_frames`. Record the inputs with `input_replay`
-(`record_start` / `record_stop`), then replay or verify the same frame timeline
-and memory checkpoints on the next build. Save and restore machine snapshots
-(`snapshot_save` / `snapshot_load`) or branch one snapshot across trials with
-`snapshot_fork`.
+`frame_advance` or `run_frames`. Record the inputs with `input_replay`:
+`record_start` -> inputs/advances -> `frame_advance` leaving the emulator
+stopped at a tracked frame boundary -> `record_checkpoint` -> advance before
+further same-frame input -> `record_stop`. `record_checkpoint` accepts only
+selectors (`memory` inclusive ranges, `screen: true`, `registers`) and captures
+hashes from the stopped emulator; callers never supply hashes, frames or paths.
+Leave `maxFrames` headroom for the final checkpoint, and capture the final
+checkpoint before stopping. Add state assertions with `record_checkpoint`, then
+play or verify the same frame timeline on the next build.
+
+`verify` is strict by default: at least one meaningful memory, screen or
+register checkpoint is required. Empty legacy checkpoints are skipped and
+reported (`checkpointsSkipped`), a final-frame checkpoint is expected for full
+coverage (`finalCheckpointChecked`), and a replay with zero meaningful
+checkpoints fails verification. Use `play` for timeline-only regression
+playback, or pass `allowTimelineOnly: true` to `verify` for an explicit
+warning-bearing timeline-only pass (reported as `WARN`, never `PASS`).
+Verification reports `verificationMode`, `stateVerified`,
+`checkpointsChecked`, `checkpointsSkipped`, `finalCheckpointChecked`,
+`warnings` and `mismatches`; selected assertions prove only the selected state,
+not full emulator equivalence, and screen checkpoints validate a non-empty PNG
+by exact SHA-256 rather than pixel intent. MCP calls are serialized through one
+emulator queue, and checkpoint capture rechecks timing/state fingerprints before
+appending; direct non-MCP concurrent mutations are outside that guard. Save and
+restore machine snapshots (`snapshot_save` / `snapshot_load`) or branch one
+snapshot across trials with `snapshot_fork`.
 
 ## Catch a regression
 
@@ -136,7 +159,7 @@ behavior, and `test_report` collects results into a self-contained HTML/JSON
 report. Evidence carries a build identity (`BuildIdentity`), so results belong
 to the exact verified PRG rather than an ambiguous rebuild.
 
-Version 4.0.1 exposes 62 tools across these workflows. The complete tool
+Version 4.0.2 exposes 62 tools across these workflows. The complete tool
 inventory, permission details, supported machines and limitations are in
 [`MANUAL.md`](MANUAL.md).
 
@@ -200,8 +223,15 @@ emulator queue.
 
 ## Verification and current status
 
-Version `4.0.1` is tagged
-[`v4.0.1`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.1) and
+Version `4.0.2` is the current input-replay verification repair candidate on
+the `fix/input-replay-state-verification` branch; it has passed local mandatory
+verification with **66 test files / 1,413 tests** and **11 required real-VICE
+files / 41 tests** (0 failed, 0 skipped), plus independent QA and the On the
+Run positive/negative checkpoint acceptance. Tagging, GitHub Release creation,
+and npm publication remain separate approvals.
+
+Version `4.0.1` remains the latest tagged and published release:
+[`v4.0.1`](https://github.com/oj777777/Commodore-MCP/releases/tag/v4.0.1) is
 published on npm as
 [`commodore-mcp@4.0.1`](https://www.npmjs.com/package/commodore-mcp). Release
 workflow run

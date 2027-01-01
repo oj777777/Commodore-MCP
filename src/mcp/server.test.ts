@@ -101,6 +101,7 @@ function fakeVice(): { vice: ViceSession; calls: FakeViceCalls } {
 interface FakeToolOptions {
   name: string
   permission?: ToolPermission
+  preParsePermission?: (args: unknown) => ToolPermission | undefined
   parameters?: Record<string, unknown>
   parse?: (args: unknown) => unknown
   execute?: (args: unknown, ctx: McpToolContext) => Promise<unknown>
@@ -112,6 +113,9 @@ function fakeTool(options: FakeToolOptions): McpToolDef {
     description: `Fake ${options.name} tool.`,
     parameters: options.parameters ?? { type: 'object', properties: {}, required: [] },
     permission: options.permission ?? 'read',
+    ...(options.preParsePermission !== undefined
+      ? { preParsePermission: options.preParsePermission }
+      : {}),
     parse: options.parse ?? ((args) => args),
     execute: options.execute ?? (async () => ({ ok: true }))
   }
@@ -260,7 +264,7 @@ describe('initialize lifecycle', () => {
     expect(readFileSync(user, 'utf8')).toBe('keep')
   })
 
-  test('advertises the canonical 4.0.1 serverInfo version on initialize', async () => {
+  test('advertises the canonical 4.0.2 serverInfo version on initialize', async () => {
     const { server } = makeServer({ version: CANONICAL_SERVER_VERSION })
     const response = await request(server, 'init-version', 'initialize', {
       protocolVersion: '2025-06-18'
@@ -268,7 +272,7 @@ describe('initialize lifecycle', () => {
 
     expect(response.error).toBeUndefined()
     expect(response.result).toMatchObject({
-      serverInfo: { name: 'commodore-mcp', version: '4.0.1' }
+      serverInfo: { name: 'commodore-mcp', version: '4.0.2' }
     })
   })
 
@@ -756,6 +760,63 @@ describe('tools/call', () => {
     const result = callResult(response)
     expect(result.isError).toBe(true)
     expect(result.content).toEqual([{ type: 'text', text: PINNED_WRITE_MESSAGE }])
+  })
+
+  test('reports a pre-parse dynamic permission before schema errors', async () => {
+    let parseCalls = 0
+    let executeCalls = 0
+    const tools = [
+      fakeTool({
+        name: 'input_replay',
+        permission: 'read',
+        preParsePermission: (args) =>
+          typeof args === 'object' &&
+          args !== null &&
+          (args as Record<string, unknown>).action === 'record_checkpoint'
+            ? 'emulator-control'
+            : undefined,
+        parse: () => {
+          parseCalls += 1
+          throw new Error('schema failed')
+        },
+        execute: async () => {
+          executeCalls += 1
+          return { ok: true }
+        }
+      })
+    ]
+    const { server } = makeServer({ tools })
+    await initialize(server)
+    const denied = await request(server, 1, 'tools/call', {
+      name: 'input_replay',
+      arguments: { action: 'record_checkpoint', checkpoint: { bogus: true } }
+    })
+    const deniedResult = callResult(denied)
+    expect(deniedResult.isError).toBe(true)
+    expect(deniedResult.content).toEqual([
+      {
+        type: 'text',
+        text: 'Tool "input_replay" needs the emulator-control permission; start the server with --emulator-control or --agent.'
+      }
+    ])
+    expect(parseCalls).toBe(0)
+    expect(executeCalls).toBe(0)
+
+    const allowedServer = makeServer({ tools, permissions: ALL_PERMISSIONS }).server
+    await initialize(allowedServer)
+    const invalid = await request(allowedServer, 2, 'tools/call', {
+      name: 'input_replay',
+      arguments: { action: 'record_checkpoint', checkpoint: { bogus: true } }
+    })
+    expect(invalid.error?.code).toBe(-32602)
+    expect(parseCalls).toBe(1)
+    expect(executeCalls).toBe(0)
+
+    const unknownAction = await request(allowedServer, 3, 'tools/call', {
+      name: 'input_replay',
+      arguments: { action: 'list' }
+    })
+    expect(unknownAction.error?.code).toBe(-32602)
   })
 
   test('returns a successful result as JSON text', async () => {
@@ -1566,13 +1627,13 @@ describe('documentation', () => {
     expect(manual).toContain('17,095')
     expect(manual).toContain('127.0.0.1')
     expect(manual).toContain('r pc=<addr>')
-    expect(manual).toContain('Version 4.0.1 ships **62 tools**')
+    expect(manual).toContain('Version 4.0.2 ships **62 tools**')
     expect(manual).not.toContain('45 tools')
     expect(manual).not.toContain('45-tool')
     expect(manual).not.toContain('unregistered until')
     expect(manual).not.toContain('registry wiring for the new v3')
-    expect(manual).toContain('commodore-mcp --version\n# 4.0.1')
-    expect(manual).toContain('Version 4.0.1 tools are tested against VICE 3.9')
+    expect(manual).toContain('commodore-mcp --version\n# 4.0.2')
+    expect(manual).toContain('Version 4.0.2 tools are tested against VICE 3.9')
     expect(manual).not.toContain('Version 2.0')
     expect(manual).toContain('equal_time')
     expect(manual).toContain('durationMs')
@@ -1595,7 +1656,7 @@ describe('documentation', () => {
     const manual = readFileSync(manualPath, 'utf8')
 
     expect(readme).toContain('Commodore MCP')
-    expect(readme).toContain('Version 4.0.1 exposes 62 tools')
+    expect(readme).toContain('Version 4.0.2 exposes 62 tools')
     expect(readme).not.toContain('Version 2.0')
     expect(readme).not.toContain('45 tools')
     expect(readme).not.toContain('45-tool')
@@ -1606,7 +1667,7 @@ describe('documentation', () => {
     expect(readme).toContain('docs/assets/hero/orbit-scoop-demo.gif')
     expect(readme).toContain('Orbit Scoop')
 
-    expect(manual).toContain('Version 4.0.1 ships **62 tools**')
+    expect(manual).toContain('Version 4.0.2 ships **62 tools**')
     for (const name of [...V3_TOOL_NAMES, ...V4_TOOL_NAMES]) {
       expect(manual, name).toContain(name)
     }

@@ -237,3 +237,53 @@ standalone gameplay runs; nothing was pruned or failed.
 - Scope `project_analyze` include/label warnings to the selected entry where
   practical, and document build-identity behavior for label-only changes when
   the binary hash is unchanged.
+
+## Follow-up (2027-01-01): input replay checkpoints and strict verification
+
+The original 2026-12-31 trial record above is preserved unchanged. This dated
+follow-up records the input-replay repair direction for friction item 4
+("Replay verification can pass with zero checkpoints") and its proposed
+follow-up: `input_replay` now has an MCP action to capture checkpoints during
+recording and strict default verification of them.
+
+- Checkpoint workflow: `record_start` -> inputs/advances -> `frame_advance`
+  leaving the emulator stopped at a tracked frame boundary ->
+  `record_checkpoint` -> advance before further same-frame input ->
+  `record_stop`. Capture requires a live stopped boundary with a usable text
+  monitor; leave `maxFrames` headroom above the final checkpoint frame. Same
+  frame joystick input after a checkpoint is rejected until the frame advances.
+- `record_checkpoint` accepts selectors only (`memory` inclusive ranges up to
+  64 ranges / 65,536 bytes total, `screen: true`, `registers` up to 64 names);
+  callers cannot supply hashes, frames or paths, unknown fields and
+  meaningless selections are rejected, one capture runs at a time, and
+  `record_stop` rejects while a capture is in flight. Capture is read-only
+  chunked memory/register/screenshot access with pre/post state fingerprints;
+  failures append nothing, and auto-stop commits only already-appended
+  checkpoints. Live recordings cap at 1,024 checkpoints, and partial joystick
+  press failures desynchronize the recording so stale-frame checkpoints cannot
+  succeed.
+- `verify` is strict by default: a replay with no meaningful memory, screen or
+  register checkpoint fails instead of returning `passed: true`. The trial's
+  zero-checkpoint `ontherun-fire` recording can be re-recorded with
+  `record_checkpoint`, verified with explicit `allowTimelineOnly: true` for a
+  warning-bearing timeline-only pass (report WARN, never PASS), or played with
+  `play` (unchanged) for timeline-only playback. Verification reports
+  `verificationMode`, `stateVerified`, `checkpointsChecked`,
+  `checkpointsSkipped`, `finalCheckpointChecked`, `warnings` and `mismatches`;
+  missing actual evidence is a mismatch, malformed capture fails closed, and
+  `force`/`allowDifferentBuild` never bypass mismatches or strict zero-checkpoint
+  failure.
+- Legacy v1/v2 replays remain readable: empty checkpoints are skipped with a
+  warning, counted in `checkpointsSkipped`, never evaluated, and original
+  indices are preserved in mismatch reports; new live captures use
+  `cropMode: "standard"` while old v1 files without `cropMode` keep legacy
+  effective crop. Verification proves only selected assertions, screen
+  checkpoints validate a non-empty valid PNG by exact SHA-256 rather than pixel
+  intent, MCP calls are serialized through one emulator queue with pre/post
+  fingerprints, and direct non-MCP concurrent mutation remains outside that
+  guard.
+- Reports carry the new verification fields with defensive WARN synthesis for
+  timeline-only/missing-final/skipped-empty cases and keep historical summaries
+  readable; `run-sample.mjs` requires the strict live fields and exposes them
+  in `checks.input_replay`, while the committed sample report summary remains
+  `{ total: 4, pass: 2, fail: 0, warn: 2 }`.

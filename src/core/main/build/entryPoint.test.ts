@@ -517,7 +517,7 @@ describe('shared consumer entry helper', () => {
     toolchain: '64tass',
     ...(entryAddress !== undefined ? { entryAddress } : {}),
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.1'
+    serverVersion: '4.0.2'
   })
 
   test('fresh resolvedEntry works without an artifact store and rejects identity mismatch', () => {

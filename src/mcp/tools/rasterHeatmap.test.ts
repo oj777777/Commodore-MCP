@@ -231,7 +231,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
     labels,
     entryAddress: 0x0810,
     createdAt: '2026-01-01T00:00:00.000Z',
-    serverVersion: '4.0.1'
+    serverVersion: '4.0.2'
   })
   const store = new ArtifactStore({
     projectDir,
@@ -252,7 +252,7 @@ async function makeHarness(options: HarnessOptions = {}): Promise<Harness> {
       labels,
       entryAddress: 0x0810,
       createdAt: '2026-01-02T00:00:00.000Z',
-      serverVersion: '4.0.1'
+      serverVersion: '4.0.2'
     })
     await storeBuild(store, secondIdentity, secondPrg, labels)
   }
@@ -549,7 +549,7 @@ describe('raster_heatmap tool execution', () => {
     })
     expect(result).toMatchObject({
       build: h.identity,
-      serverVersion: '4.0.1',
+      serverVersion: '4.0.2',
       target: 'isolated',
       method: 'pc',
       requestedSample: 'pc',
